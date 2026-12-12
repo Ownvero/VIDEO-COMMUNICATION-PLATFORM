@@ -23,6 +23,10 @@ Run `shasum -a 256 -c SHA256SUMS` inside the artifacts directory to check an unc
 
 The verification script is intended for artifacts built from trusted source. It extracts the two archives outside the project, checks the extension manifest and static assets, imports the bundled PostgreSQL driver and starts the packaged server with disposable loopback storage. It runs the packaged CLI with synthetic media, compares the downloaded bytes and checks that revocation prevents another request. Run the browser and native suites separately. The Windows archive-tool path and cross-platform byte reproducibility remain unverified.
 
+## Practice media
+
+The self-hosted and extension builds ship three short generated WebM movies, WebP covers and the library artwork. Builds copy the reviewed files from `public/`. To change the artwork in a development checkout with Playwright Chromium installed, run `node --experimental-strip-types scripts/lessons.mjs`. This replaces those assets. Recording timing and encoded bytes vary between runs. No camera, screen, microphone or remote media is required.
+
 ## Dependency boundaries
 
 - The browser build extracts complete licence text from React, React DOM and Scheduler (MIT) and Lucide React (ISC with MIT attribution for Feather-derived icons). These texts travel inside the bundled JavaScript and in both ZIP archives. The server archive separately includes the PostgreSQL driver's Unlicense.
