@@ -1,0 +1,146 @@
+import Foundation
+import AVFoundation
+import CoreVideo
+
+func expect(_ condition: Bool, _ message: String) throws {
+    if !condition { throw RecorderIssue("Check failed. " + message) }
+}
+
+// One second, 24 fps, a moving stripe and an audible tone. No device access.
+func fixture(_ url: URL, red: Bool) async throws {
+    let base = url.deletingLastPathComponent().appending(path: UUID().uuidString)
+    let video = base.appendingPathExtension("mp4")
+    let audio = base.appendingPathExtension("caf")
+    defer { try? FileManager.default.removeItem(at: video); try? FileManager.default.removeItem(at: audio) }
+    let writer = try AVAssetWriter(outputURL: video, fileType: .mp4)
+    let track = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: track, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180
+    ])
+    writer.add(track)
+    guard writer.startWriting() else { throw writer.error ?? RecorderIssue("Encoder unavailable.") }
+    writer.startSession(atSourceTime: .zero)
+    for frame in 0..<24 {
+        for _ in 0..<1000 where !track.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+        guard track.isReadyForMoreMediaData, let pool = adaptor.pixelBufferPool else {
+            throw writer.error ?? RecorderIssue("Encoder stalled.")
+        }
+        var image: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &image)
+        guard let image else { throw RecorderIssue("Cannot allocate a test frame.") }
+        CVPixelBufferLockBaseAddress(image, [])
+        let pixels = CVPixelBufferGetBaseAddress(image)!.assumingMemoryBound(to: UInt32.self)
+        let stride = CVPixelBufferGetBytesPerRow(image) / 4
+        for y in 0..<180 {
+            for x in 0..<320 {
+                pixels[y * stride + x] = x == frame * 12 ? 0xffffffff : (red ? 0xffff0000 : 0xff0000ff)
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(image, [])
+        try expect(adaptor.append(image, withPresentationTime: CMTime(value: Int64(frame), timescale: 24)), "append frame")
+    }
+    writer.endSession(atSourceTime: CMTime(value: 24, timescale: 24))
+    track.markAsFinished()
+    await writer.finishWriting()
+    try expect(writer.status == .completed, "fixture encoded")
+    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    do {
+        let file = try AVAudioFile(forWriting: audio, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000)!
+        buffer.frameLength = 48000
+        for i in 0..<48000 {
+            let frequency = red ? 220.0 : 440.0
+            buffer.floatChannelData![0][i] = Float(0.1 * sin(Double(i) * 2 * .pi * frequency / 48000))
+        }
+        try file.write(from: buffer)
+    }
+
+    let combo = AVMutableComposition()
+    for (type, assetURL) in [(AVMediaType.video, video), (.audio, audio)] {
+        let destination = combo.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid)!
+        let input = AVURLAsset(url: assetURL)
+        defer { withExtendedLifetime(input) {} }
+        let source = try await input.loadTracks(withMediaType: type).first!
+        try destination.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1)),
+                                        of: source, at: .zero)
+    }
+    guard let export = AVAssetExportSession(asset: combo, presetName: AVAssetExportPresetHighestQuality) else {
+        throw RecorderIssue("Cannot produce the test movie.")
+    }
+    try await export.export(to: url, as: .mp4)
+}
+
+func verifyFrame(_ asset: AVAsset, at second: Double, red: Bool) async throws {
+    let decoder = AVAssetImageGenerator(asset: asset)
+    decoder.requestedTimeToleranceBefore = .zero
+    decoder.requestedTimeToleranceAfter = .zero
+    let (image, _) = try await decoder.image(at: CMTime(seconds: second, preferredTimescale: 600))
+    let target = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    target.draw(image, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+    let rgba = target.data!.assumingMemoryBound(to: UInt8.self)
+    try expect(rgba[red ? 0 : 2] > 200 && rgba[red ? 2 : 0] < 50, "frame at \(second)s has expected color")
+}
+
+@main
+struct MediaTests {
+    @MainActor static func main() async {
+        do { try await run() }
+        catch { print("FAIL  \(error)"); exit(1) }
+    }
+
+    @MainActor static func run() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let library = try Catalogue(at: directory)
+        let abandoned = try library.begin()
+        try library.discardEmpty(abandoned)
+        try expect(try library.list().isEmpty, "cancelled start")
+        let take = try library.begin()
+        try await fixture(take.part(0), red: true)
+        try await fixture(take.part(1), red: false)
+        let reopened = try Catalogue(at: directory)
+        try expect(try reopened.list().first?.id == take.id, "persisted UUID")
+        try expect(try reopened.list().first?.duration == nil, "interrupted take discovered")
+        try await reopened.finish(take)
+        let duration = try await Movie.inspect(take.movie)
+        try expect(abs(duration - 2) < 0.05, "joined duration")
+        try expect(try library.list().first?.duration == duration, "committed duration")
+        try await reopened.finish(take)
+        let movie = AVURLAsset(url: take.movie)
+        try await verifyFrame(movie, at: 0.5, red: true)
+        try await verifyFrame(movie, at: 1.5, red: false)
+        let audio = try await movie.loadTracks(withMediaType: .audio)
+        try expect(audio.count == 1, "retained the audio track")
+        let audioDuration = try await audio[0].load(.timeRange).duration.seconds
+        try expect(abs(audioDuration - duration) < 0.05, "joined audio duration")
+        print("PASS  SQLite recovery, idempotent commit, MP4 join, decoded frame order, video \(duration)s, audio \(audioDuration)s")
+
+        let single = try reopened.begin()
+        try FileManager.default.copyItem(at: take.movie, to: single.part(0))
+        try await reopened.finish(single)
+        try expect(try Data(contentsOf: take.movie) == Data(contentsOf: single.movie), "one-take output is byte-identical")
+
+        let broken = try reopened.begin()
+        try FileManager.default.copyItem(at: take.movie, to: broken.part(0))
+        try Data([0,1,2,3]).write(to: broken.part(1))
+        var rejected = false
+        do { try await reopened.finish(broken) } catch { rejected = true }
+        try expect(rejected && FileManager.default.fileExists(atPath: broken.part(0).path), "retain parts on invalid input")
+        try expect(!FileManager.default.fileExists(atPath: broken.movie.path), "no partial export")
+        print("PASS  lossless single part and interrupted part preservation")
+
+        rejected = false
+        do { try DiskReserve.ensure(free: DiskReserve.minimum + 999, additional: 1000) } catch { rejected = true }
+        try expect(rejected, "insufficient space")
+        try DiskReserve.ensure(free: DiskReserve.minimum + 1000, additional: 1000)
+        let settings = CaptureSettings()
+        try expect(try settings.resolution(size: CGSize(width: 2560, height: 1440), scale: 2) == (1920,1080), "Retina cap")
+        try expect(try settings.resolution(size: CGSize(width: 849, height: 1201), scale: 1) == (848,1200), "portrait")
+        try expect(clockString(7380) == "02:03:00", "time format")
+        print("PASS  disk reserve, sizing and timer")
+    }
+}

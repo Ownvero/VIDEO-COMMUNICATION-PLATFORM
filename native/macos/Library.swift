@@ -1,0 +1,180 @@
+import AVFoundation
+import Foundation
+import SQLite3
+
+struct RecorderIssue: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+struct Take: Identifiable {
+    let id: UUID
+    let created: Date
+    let duration: Double?
+    let directory: URL
+
+    var title: String { created.formatted(date: .abbreviated, time: .standard) }
+    var movie: URL { directory.appending(path: "Ownvero-\(id.uuidString.prefix(8)).mp4") }
+    func part(_ number: Int) -> URL {
+        directory.appending(path: String(format: "part-%06d.mp4", number))
+    }
+}
+
+struct DiskReserve {
+    static let minimum: Int64 = 512 * 1024 * 1024
+
+    static func check(_ url: URL, additional: Int64 = 0) throws {
+        let values = try url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        guard let free = values.volumeAvailableCapacity else {
+            throw RecorderIssue("Unable to check free space on this disk.")
+        }
+        try ensure(free: Int64(free), additional: additional)
+    }
+
+    static func ensure(free: Int64, additional: Int64 = 0) throws {
+        guard free - additional >= minimum else {
+            throw RecorderIssue("Low disk space. Keep 512 MB free in addition to space for your movie. Saved parts stay in the library.")
+        }
+    }
+}
+
+// The catalogue contains local identifiers only. Paths are reconstructed under the app folder.
+@MainActor
+final class Catalogue {
+    let root: URL
+    private var db: OpaquePointer?
+
+    init(at root: URL) throws {
+        self.root = root
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        guard sqlite3_open(root.appending(path: "library.sqlite3").path, &db) == SQLITE_OK else {
+            sqlite3_close(db)
+            db = nil
+            throw RecorderIssue("Unable to open the local library.")
+        }
+        sqlite3_busy_timeout(db, 2000)
+        try execute("CREATE TABLE IF NOT EXISTS takes(id TEXT PRIMARY KEY, created REAL NOT NULL, duration REAL)")
+    }
+
+    deinit { sqlite3_close(db) }
+
+    private var failure: RecorderIssue {
+        RecorderIssue("Library error. " + String(cString: sqlite3_errmsg(db)))
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw failure
+        }
+        return statement
+    }
+
+    private func execute(_ sql: String, id: UUID? = nil, value: Double? = nil) throws {
+        let statement = try prepare(sql)
+        defer { sqlite3_finalize(statement) }
+        if let id {
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(statement, 1, id.uuidString, -1, transient)
+        }
+        if let value { sqlite3_bind_double(statement, 2, value) }
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw failure }
+    }
+
+    func list() throws -> [Take] {
+        let cursor = try prepare("SELECT id, created, duration FROM takes ORDER BY created DESC")
+        defer { sqlite3_finalize(cursor) }
+        var results: [Take] = []
+        while true {
+            switch sqlite3_step(cursor) {
+            case SQLITE_DONE: return results
+            case SQLITE_ROW:
+                guard let text = sqlite3_column_text(cursor, 0),
+                      let id = UUID(uuidString: String(cString: text)) else { throw failure }
+                results.append(Take(id: id,
+                                    created: Date(timeIntervalSince1970: sqlite3_column_double(cursor, 1)),
+                                    duration: sqlite3_column_type(cursor, 2) == SQLITE_NULL ? nil : sqlite3_column_double(cursor, 2),
+                                    directory: root.appending(path: id.uuidString)))
+            default: throw failure
+            }
+        }
+    }
+
+    func begin() throws -> Take {
+        try DiskReserve.check(root)
+        let id = UUID()
+        let take = Take(id: id, created: Date(), duration: nil, directory: root.appending(path: id.uuidString))
+        try FileManager.default.createDirectory(at: take.directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        try execute("INSERT INTO takes(id, created) VALUES (?, ?)", id: id, value: take.created.timeIntervalSince1970)
+        return take
+    }
+
+    // A failed start before any output exists should not leave an empty entry.
+    func discardEmpty(_ take: Take) throws {
+        guard try FileManager.default.contentsOfDirectory(atPath: take.directory.path).isEmpty else { return }
+        try FileManager.default.removeItem(at: take.directory)
+        try execute("DELETE FROM takes WHERE id = ? AND duration IS NULL", id: take.id)
+    }
+
+    func finish(_ take: Take) async throws {
+        let seconds = try await Movie.join(take)
+        try execute("UPDATE takes SET duration = ?2 WHERE id = ?1", id: take.id, value: seconds)
+    }
+}
+
+enum Movie {
+    static func inspect(_ url: URL) async throws -> Double {
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0, try await asset.load(.isPlayable),
+              try await !asset.loadTracks(withMediaType: .video).isEmpty else {
+            throw RecorderIssue("The video is incomplete. Show it in Finder to inspect any saved parts.")
+        }
+        return duration
+    }
+
+    // Handle crashes between exporting, committing the final filename and updating SQLite.
+    // Never silently skip an unreadable part. Retain all originals if any validation fails.
+    static func join(_ take: Take) async throws -> Double {
+        let files = FileManager.default
+        if files.fileExists(atPath: take.movie.path) { return try await inspect(take.movie) }
+        let parts = try files.contentsOfDirectory(at: take.directory, includingPropertiesForKeys: [.fileSizeKey])
+            .filter { $0.lastPathComponent.hasPrefix("part-") && $0.pathExtension == "mp4" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard let first = parts.first else { throw RecorderIssue("No saved parts were found.") }
+        if parts.count == 1 {
+            let duration = try await inspect(first)
+            try files.moveItem(at: first, to: take.movie)
+            return duration
+        }
+
+        let totalBytes = try parts.reduce(Int64(0)) { total, url in
+            total + Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        }
+        try DiskReserve.check(take.directory, additional: totalBytes)
+        let timeline = AVMutableComposition()
+        var position = CMTime.zero
+        for url in parts {
+            _ = try await inspect(url)
+            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            let duration = try await asset.load(.duration)
+            try await timeline.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: asset, at: position)
+            position = position + duration
+        }
+        guard let export = AVAssetExportSession(asset: timeline, presetName: AVAssetExportPresetPassthrough) else {
+            throw RecorderIssue("Cannot join these videos. All parts are available in Finder.")
+        }
+        let staging = take.directory.appending(path: ".render-\(UUID().uuidString).mp4")
+        defer { try? files.removeItem(at: staging) }
+        try await export.export(to: staging, as: .mp4)
+        let actual = try await inspect(staging)
+        guard abs(actual - position.seconds) < 0.15 else {
+            throw RecorderIssue("The export duration check failed. Original parts were kept.")
+        }
+        try files.moveItem(at: staging, to: take.movie)
+        for part in parts { try? files.removeItem(at: part) }
+        return actual
+    }
+}
