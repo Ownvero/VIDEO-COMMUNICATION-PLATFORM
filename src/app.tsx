@@ -1,28 +1,34 @@
+import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useRef } from "react";
 import {
+  Archive,
   ArchiveRestore,
-  ArrowDownAZ,
-  ChevronDown,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  CheckSquare,
   ChevronRight,
   CircleHelp,
-  CloudOff,
-  Command,
   Film,
-  FolderOpen,
+  Folder,
+  FolderInput,
+  FolderPlus,
   HardDrive,
   Hash,
   LayoutGrid,
   LibraryBig,
   Link2,
   List,
-  Monitor,
+  LockKeyhole,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Plus,
   Search,
-  ShieldCheck,
   Star,
   Trash2,
   Upload,
-  Video,
   X,
 } from "lucide-react";
 import type { Project } from "./contracts.ts";
@@ -38,6 +44,7 @@ import {
   Theme,
   extension,
   useEscapeError,
+  errorText,
 } from "./ui.tsx";
 import {
   all,
@@ -49,17 +56,28 @@ import {
   discard,
   media,
   download,
+  organize,
+  get,
+  foldersKey,
 } from "./store.ts";
-import type { Pending } from "./store.ts";
-import { bytes, duration, fmt, project } from "./model.ts";
-import "./styles.css";
+import type { Pending, Folder as Collection } from "./store.ts";
+import { bytes, duration, fmt, project, id } from "./model.ts";
+import { lessons, practice } from "./lessons.ts";
+import "./workspace.css";
 const pages = [
   "Library",
   "Starred",
   ...(extension ? [] : ["Shared links"]),
+  "Archive",
   "Bin",
 ];
-const icons = [LibraryBig, Star, ...(extension ? [] : [Link2]), Trash2];
+const icons = [
+  LibraryBig,
+  Star,
+  ...(extension ? [] : [Link2]),
+  Archive,
+  Trash2,
+];
 const day = (t: number) =>
   new Date(t).toLocaleDateString(undefined, {
     month: "short",
@@ -68,26 +86,46 @@ const day = (t: number) =>
   });
 function App() {
   const [projects, set] = useState<Project[]>([]),
-    [pending, interrupted] = useState<Pending[]>([]);
+    [pending, interrupted] = useState<Pending[]>([]),
+    [folders, setFolders] = useState<Collection[]>([]);
   const [page, go] = useState("Library"),
     [current, open] = useState<Project>(),
-    [list, view] = useState(false),
+    [list, view] = useState(localStorage.getItem("view") === "list"),
     [sort, order] = useState("Last edited");
   const [query, search] = useState(""),
     [panel, show] = useState(""),
     [term, find] = useState(""),
-    [busy, wait] = useState(false),
+    [busy, wait] = useState(""),
     [hover, drag] = useState(false);
+  const [selection, choose] = useState<string[]>([]),
+    [selecting, bulk] = useState(false),
+    [value, entry] = useState(""),
+    [activeIndex, highlight] = useState(0);
   const { error, run } = useEscapeError();
-  const file = useRef<HTMLInputElement>(null);
-  const tags = [
-    ...new Set(projects.filter((p) => !p.trashed).flatMap((p) => p.tags)),
-  ].sort();
-  const library = page === "Library";
+  const file = useRef<HTMLInputElement>(null),
+    palette = useRef<HTMLDivElement>(null);
+  const active = projects.filter((p) => !p.trashed && !p.archived);
+  const tags = [...new Set(active.flatMap((p) => p.tags))].sort();
+  const folder = folders.find((f) => f.id === page);
+  const library = page === "Library",
+    inBin = page === "Bin",
+    examples = page === "Practice projects";
+  const selected = projects.filter((p) => selection.includes(p.id));
+  const shares = page === "Shared links";
+  function clear() {
+    choose([]);
+    bulk(false);
+    show("");
+  }
   function refresh() {
     run(async () => {
-      set(await all<Project>("projects"));
-      const rows = await all<Pending>("pending");
+      const [items, dirs, rows] = await Promise.all([
+        all<Project>("projects"),
+        get<Collection[]>("history", foldersKey),
+        all<Pending>("pending"),
+      ]);
+      set(items);
+      setFolders(dirs ?? []);
       const locks = await navigator.locks?.query().catch(() => null);
       interrupted(
         rows.filter((v) =>
@@ -98,16 +136,21 @@ function App() {
       );
     });
   }
+  function command() {
+    find("");
+    highlight(0);
+    show("Commands");
+  }
   useEffect(() => {
-    if (current) return;
+    if (current || busy) return;
     refresh();
     const onKey = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open],.activeCapture")) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        find("");
-        show("Commands");
+        command();
       }
+      if (e.key === "Escape") clear();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("focus", refresh);
@@ -115,38 +158,139 @@ function App() {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("focus", refresh);
     };
-  }, [current]);
+  }, [current, busy]);
+  useEffect(() => {
+    palette.current
+      ?.querySelectorAll("button")
+      [activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, term]);
+  useEffect(() => {
+    if (panel === "Commands") palette.current?.querySelector("input")?.focus();
+    else if (
+      panel === "Recording options" ||
+      panel.toLowerCase().endsWith("folder")
+    ) {
+      const field =
+        document.querySelector<HTMLInputElement>("dialog[open] input");
+      field?.focus();
+      field?.select();
+    }
+  }, [panel]);
   function navigate(n: string) {
     search("");
     go(n);
-    show("");
+    clear();
   }
-  function importFile(f: File) {
-    if (busy || document.querySelector(".activeCapture")) return;
-    wait(true);
+  function importFiles(files: File[]) {
+    if (
+      busy ||
+      !files.length ||
+      document.querySelector("dialog[open],.activeCapture")
+    )
+      return;
     run(async () => {
+      const failures: string[] = [];
       try {
-        if (f.name.toLowerCase().endsWith(".ownvero")) open(await unpack(f));
-        else {
-          const p = project(await importSource(f));
-          await save(p);
-          open(p);
+        for (const [i, f] of files.entries()) {
+          wait("Importing " + (i + 1) + " of " + files.length);
+          try {
+            const p = f.name.toLowerCase().endsWith(".ownvero")
+              ? await unpack(f)
+              : project(await importSource(f));
+            p.folder = folder?.id;
+            await save(p);
+            if (files.length === 1) open(p);
+          } catch (e) {
+            failures.push(f.name + " — " + errorText(e));
+          }
         }
+        if (files.length > 1) {
+          navigate(folder?.id ?? "Library");
+          refresh();
+        }
+        if (failures.length) throw Error(failures.join(" · "));
       } finally {
-        wait(false);
+        wait("");
       }
     });
   }
-  function change(p: Project, v: Partial<Project>) {
+  function change(rows: Project[], v: Partial<Project>) {
     run(async () => {
-      await save({ ...p, ...v });
+      await organize(rows.map((p) => ({ ...p, ...v })));
+      clear();
+      refresh();
+    });
+  }
+  function lesson(n: number) {
+    if (busy) return;
+    wait("Opening practice project");
+    run(async () => {
+      try {
+        const p = await practice(n);
+        navigate("Library");
+        open(p);
+      } finally {
+        wait("");
+      }
+    });
+  }
+  function createFolder() {
+    entry("");
+    show(panel === "Move recordings" ? "Move to new folder" : "New folder");
+  }
+  function editFolder() {
+    run(async () => {
+      if (
+        !value.trim() ||
+        folders.some(
+          (f) =>
+            f.name.toLowerCase() === value.trim().toLowerCase() &&
+            (panel !== "Rename folder" || f.id !== page),
+        )
+      )
+        throw Error("Use a unique folder name.");
+      const row = {
+        id: panel === "Rename folder" ? page : id(),
+        name: value.trim(),
+      };
+      const list =
+        panel === "Rename folder"
+          ? folders.map((f) => (f.id === page ? row : f))
+          : [...folders, row];
+      await organize(
+        (panel === "Move to new folder" ? selected : []).map((p) => ({
+          ...p,
+          folder: row.id,
+          archived: false,
+        })),
+        list,
+      );
+      setFolders(list);
+      refresh();
+      navigate(row.id);
+    });
+  }
+  function removeFolder() {
+    if (!confirm("Remove this folder? Recordings will stay in your library."))
+      return;
+    run(async () => {
+      await organize(
+        projects
+          .filter((p) => p.folder === page)
+          .map((p) => ({ ...p, folder: undefined })),
+        folders.filter((f) => f.id !== page),
+      );
+      navigate("Library");
       refresh();
     });
   }
   const filtered = projects
     .filter(
       (p) =>
-        (page === "Bin" ? p.trashed : !p.trashed) &&
+        (inBin
+          ? p.trashed
+          : !p.trashed && !!p.archived === (page === "Archive")) &&
+        (!folder || p.folder === page) &&
         (page !== "Starred" || p.favorite) &&
         (!page.startsWith("#") || p.tags.includes(page.slice(1))) &&
         [p.title, p.notes, ...p.tags, ...p.edit.cues.map((c) => c.text)]
@@ -161,20 +305,72 @@ function App() {
           ? a.title.localeCompare(b.title)
           : duration(b.edit.clips) - duration(a.edit.clips),
     );
-  if (current) return <Studio initial={current} back={() => open(undefined)} />;
+  if (current)
+    return (
+      <Studio
+        initial={current}
+        back={() => {
+          clear();
+          open(undefined);
+        }}
+      />
+    );
   const actions = [
-    ...pages.map((n) => ({ name: n, act: () => navigate(n) })),
-    { name: "Import video or project", act: () => file.current?.click() },
-    ...projects
-      .filter((p) => !p.trashed)
-      .map((p) => ({ name: p.title, act: () => open(p) })),
-  ];
+    ...pages
+      .concat("Practice projects")
+      .map((n) => ({ name: n, act: () => navigate(n) })),
+    { name: "Import files", act: () => file.current?.click() },
+    { name: "New folder", act: createFolder },
+    ...folders.map((f) => ({ name: f.name, act: () => navigate(f.id) })),
+    ...active.map((p) => ({ name: p.title, act: () => open(p) })),
+  ].filter((a) => a.name.toLowerCase().includes(term.toLowerCase()));
+  const execute = (i: number) => {
+    if (actions[i]) {
+      show("");
+      actions[i].act();
+    }
+  };
+  const lessonCards = (
+    <section className="examples" aria-label="Practice projects">
+      {!examples && (
+        <div className="between">
+          <h2>Explore Studio</h2>
+          <small>Editable practice projects</small>
+        </div>
+      )}
+      <div className="examplesGrid">
+        {lessons.map((l, i) => (
+          <button
+            key={l.name}
+            className="lesson"
+            disabled={!!busy}
+            onClick={() => lesson(i)}
+          >
+            <div className="sample">
+              <img src={"/lesson-" + i + ".webp"} alt="" />
+              <span>
+                <ArrowUpRight />
+              </span>
+            </div>
+            <div className="between">
+              <strong>{l.title}</strong>
+              <small>0:08</small>
+            </div>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
   return (
     <div
       className="shell"
+      inert={!!busy}
+      aria-busy={!!busy}
       onDragOver={(e) => {
-        e.preventDefault();
-        drag(true);
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          drag(true);
+        }
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) drag(false);
@@ -182,19 +378,19 @@ function App() {
       onDrop={(e) => {
         e.preventDefault();
         drag(false);
-        const f = e.dataTransfer.files[0];
-        if (f) importFile(f);
+        importFiles([...e.dataTransfer.files]);
       }}
     >
       <input
+        multiple
         hidden
         type="file"
         accept="video/*,audio/*,.ownvero"
         ref={file}
         onChange={(e) => {
-          const f = e.target.files?.[0];
+          const files = [...(e.target.files ?? [])];
           e.target.value = "";
-          if (f) importFile(f);
+          importFiles(files);
         }}
       />
       <aside className="sidebar">
@@ -205,34 +401,68 @@ function App() {
             return (
               <button
                 key={n}
+                aria-label={n}
                 aria-current={page === n ? "page" : undefined}
                 onClick={() => navigate(n)}
               >
                 <Glyph />
                 {n}
-                {n === "Library" && (
-                  <span>{projects.filter((p) => !p.trashed).length}</span>
-                )}
+                {n === "Library" && <span>{active.length}</span>}
               </button>
             );
           })}
         </nav>
-        {!!tags.length && (
-          <nav className="tags" aria-label="Tags">
-            <small>Tags</small>
-            {tags.map((t) => (
+        <div className="directory">
+          <div className="between">
+            <h3>Folders</h3>
+            <Icon label="New folder" onClick={createFolder}>
+              <Plus />
+            </Icon>
+          </div>
+          <nav aria-label="Local folders">
+            {folders.map((f) => (
               <button
-                key={t}
-                aria-current={page === "#" + t ? "page" : undefined}
-                onClick={() => navigate("#" + t)}
+                key={f.id}
+                aria-current={page === f.id ? "page" : undefined}
+                onClick={() => navigate(f.id)}
               >
-                <Hash />
-                {t}
+                <Folder />
+                <b>{f.name}</b>
+                <span>{active.filter((p) => p.folder === f.id).length}</span>
               </button>
             ))}
           </nav>
-        )}
+          {!folders.length && (
+            <button className="create" onClick={createFolder}>
+              <FolderPlus />
+              Create folder
+            </button>
+          )}
+          {!!tags.length && (
+            <nav className="tags" aria-label="Tags">
+              <h3>Tags</h3>
+              {tags.map((t) => (
+                <button
+                  key={t}
+                  aria-current={page === "#" + t ? "page" : undefined}
+                  onClick={() => navigate("#" + t)}
+                >
+                  <Hash />
+                  {t}
+                </button>
+              ))}
+            </nav>
+          )}
+        </div>
         <div className="grow" />
+        <button
+          className="learn"
+          aria-current={examples ? "page" : undefined}
+          onClick={() => navigate("Practice projects")}
+        >
+          <BookOpen />
+          Practice projects
+        </button>
         <div className="storage">
           <HardDrive />
           <div>
@@ -250,19 +480,22 @@ function App() {
       </aside>
       <div className="workspace">
         <header className="between">
+          <button
+            className="command"
+            aria-label="Quick actions"
+            onClick={command}
+          >
+            <Search />
+            Quick actions{" "}
+            <kbd>
+              {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
+            </kbd>
+          </button>
           <div className="row">
-            <button
-              className="command"
-              onClick={() => {
-                find("");
-                show("Commands");
-              }}
-            >
-              <Command />
-              Quick actions <kbd>⌘ K</kbd>
+            <button className="private" onClick={() => show("Help")}>
+              <LockKeyhole />
+              Local storage
             </button>
-          </div>
-          <div className="row">
             <Theme />
             <Icon label="Help and shortcuts" onClick={() => show("Help")}>
               <CircleHelp />
@@ -271,13 +504,62 @@ function App() {
         </header>
         <main>
           <div className="between heading">
-            <h1>{page}</h1>
-            <button disabled={busy} onClick={() => file.current?.click()}>
-              <Upload />
-              {busy ? "Importing…" : "Import"}
-            </button>
+            <div className="row">
+              <h1>{folder?.name ?? page}</h1>
+              {folder && (
+                <>
+                  <Icon
+                    label="Rename folder"
+                    onClick={() => {
+                      entry(folder.name);
+                      show("Rename folder");
+                    }}
+                  >
+                    <Pencil />
+                  </Icon>
+                  <Icon label="Remove folder" onClick={removeFolder}>
+                    <Trash2 />
+                  </Icon>
+                </>
+              )}
+            </div>
+            <div className="row">
+              <Icon
+                label="Create a folder"
+                className="smallFolder"
+                onClick={createFolder}
+              >
+                <FolderPlus />
+              </Icon>
+              {!shares && !examples && (
+                <button disabled={!!busy} onClick={() => file.current?.click()}>
+                  <Upload />
+                  Import
+                </button>
+              )}
+            </div>
           </div>
-          <Notice error={error} />
+          {!!folders.length && !shares && !examples && (
+            <select
+              className="mobileFolder"
+              aria-label="Browse folders"
+              value={folder?.id ?? ""}
+              onChange={(e) => navigate(e.target.value || "Library")}
+            >
+              <option value="">All folders</option>
+              {folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {!panel && <Notice error={error} />}
+          {busy && (
+            <p role="status" className="loading">
+              {busy}…
+            </p>
+          )}
           {library && <Recorder complete={open} refresh={refresh} />}
           {library &&
             pending.map(({ source: s }) => (
@@ -320,187 +602,408 @@ function App() {
                 </Icon>
               </div>
             ))}
-          {page === "Shared links" ? (
+          {shares ? (
             <Links />
+          ) : examples ? (
+            <>
+              <p>
+                Open a copy to practise with a real timeline. Changes stay in
+                your library.
+              </p>
+              {lessonCards}
+            </>
           ) : (
             <>
-              <div className="between sectionTitle">
-                {library && <h2>Recordings</h2>}
-                <div className="row filters">
-                  <label className="filter">
-                    <Search />
-                    <input
-                      aria-label="Search recordings"
-                      placeholder="Search recordings"
-                      value={query}
-                      onChange={(e) => search(e.target.value)}
-                    />
-                  </label>
-                  <select
-                    aria-label="Sort recordings"
-                    value={sort}
-                    onChange={(e) => order(e.target.value)}
+              {library && !active.length && !query ? (
+                <>
+                  {lessonCards}
+                  <button
+                    className="dropCompact"
+                    onClick={() => file.current?.click()}
                   >
-                    <option>Last edited</option>
-                    <option>Name</option>
-                    <option>Duration</option>
-                  </select>
-                  <div className="tabs">
-                    <Icon
-                      label="Grid view"
-                      aria-pressed={!list}
-                      onClick={() => view(false)}
-                    >
-                      <LayoutGrid />
-                    </Icon>
-                    <Icon
-                      label="List view"
-                      aria-pressed={list}
-                      onClick={() => view(true)}
-                    >
-                      <List />
-                    </Icon>
-                  </div>
-                </div>
-              </div>
-              {!filtered.length ? (
-                <div className="empty">
-                  <div className="emptyIcon">
-                    <Film />
-                  </div>
-                  <h3>
-                    {query
-                      ? "No matching recordings"
-                      : library
-                        ? "Your library is empty"
-                        : page === "Starred"
-                          ? "No starred recordings"
-                          : page === "Bin"
-                            ? "Your bin is empty"
-                            : "No recordings with this tag"}
-                  </h3>
-                  <p>
-                    {query
-                      ? "Try a different title, tag or transcript phrase."
-                      : library
-                        ? "Record your first video or drag a file here."
-                        : page === "Starred"
-                          ? "Use the star on a recording to keep it here."
-                          : "Move a video here from your library."}
-                  </p>
-                  {library && !query && (
-                    <button
-                      className="text"
-                      onClick={() => file.current?.click()}
-                    >
-                      Import a file
-                      <ChevronRight />
-                    </button>
-                  )}
-                </div>
+                    <Upload />
+                    Drop videos here or <strong>browse files</strong>
+                  </button>
+                </>
               ) : (
-                <div className={"collection " + (list ? "list" : "")}>
-                  {filtered.map((p) => (
-                    <article className="card" key={p.id}>
-                      <button
-                        className="open"
-                        disabled={p.trashed}
-                        onClick={() => open(p)}
+                <>
+                  <div className="between sectionTitle">
+                    {library && <h2>Recordings</h2>}
+                    <div className="row filters">
+                      <label className="filter">
+                        <Search />
+                        <input
+                          aria-label="Search recordings"
+                          placeholder="Search recordings"
+                          value={query}
+                          onChange={(e) => search(e.target.value)}
+                        />
+                      </label>
+                      <select
+                        aria-label="Sort recordings"
+                        value={sort}
+                        onChange={(e) => order(e.target.value)}
                       >
-                        <div className="thumb">
-                          <Poster source={p.edit.clips[0].source} />
-                          <time>{fmt(duration(p.edit.clips))}</time>
-                        </div>
-                        <div>
-                          <h3>{p.title}</h3>
-                          <p>
-                            {day(p.updated)}
-                            {p.tags.length ? " · " + p.tags.join(", ") : ""}
-                          </p>
-                        </div>
-                      </button>
-                      <div className="row actions">
-                        {p.trashed ? (
-                          <>
-                            <Icon
-                              label="Restore"
-                              onClick={() => change(p, { trashed: false })}
-                            >
-                              <ArchiveRestore />
-                            </Icon>
-                            <Icon
-                              label="Delete permanently"
-                              onClick={() =>
-                                run(async () => {
-                                  if (
-                                    confirm(
-                                      "Permanently erase this project and local media? Shared links remain until revoked separately.",
-                                    )
-                                  ) {
-                                    await erase(p);
-                                    refresh();
-                                  }
-                                })
-                              }
-                            >
-                              <Trash2 />
-                            </Icon>
-                          </>
-                        ) : (
-                          <>
-                            <Icon
-                              label="Star"
-                              aria-pressed={p.favorite}
-                              onClick={() =>
-                                change(p, { favorite: !p.favorite })
-                              }
-                            >
-                              <Star
-                                fill={p.favorite ? "currentColor" : "none"}
-                              />
-                            </Icon>
-                            <Icon
-                              label="Move to bin"
-                              onClick={() => change(p, { trashed: true })}
-                            >
-                              <Trash2 />
-                            </Icon>
-                          </>
-                        )}
+                        <option>Last edited</option>
+                        <option>Name</option>
+                        <option>Duration</option>
+                      </select>
+                      <Icon
+                        label="Select recordings"
+                        aria-pressed={selecting}
+                        onClick={() => {
+                          choose([]);
+                          bulk(!selecting);
+                        }}
+                      >
+                        <CheckSquare />
+                      </Icon>
+                      <div className="tabs">
+                        {[false, true].map((v) => (
+                          <Icon
+                            key={String(v)}
+                            label={v ? "List view" : "Grid view"}
+                            aria-pressed={list === v}
+                            onClick={() => {
+                              view(v);
+                              localStorage.setItem("view", v ? "list" : "grid");
+                            }}
+                          >
+                            {v ? <List /> : <LayoutGrid />}
+                          </Icon>
+                        ))}
                       </div>
-                    </article>
-                  ))}
-                </div>
+                    </div>
+                  </div>
+                  {selecting && (
+                    <div className="row wrap choices">
+                      <button onClick={() => choose(filtered.map((p) => p.id))}>
+                        Select all
+                      </button>
+                      <b>{selected.length} selected</b>
+                      <div className="grow" />
+                      {inBin ? (
+                        <button
+                          disabled={!selection.length}
+                          onClick={() => change(selected, { trashed: false })}
+                        >
+                          Restore selected
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            disabled={!selection.length}
+                            onClick={() => show("Move recordings")}
+                          >
+                            <FolderInput />
+                            Move
+                          </button>
+                          <button
+                            disabled={!selection.length}
+                            onClick={() =>
+                              change(selected, { archived: page !== "Archive" })
+                            }
+                          >
+                            {page === "Archive"
+                              ? "Unarchive"
+                              : "Archive selected"}
+                          </button>
+                          <button
+                            disabled={!selection.length}
+                            onClick={() => change(selected, { trashed: true })}
+                          >
+                            Move to bin
+                          </button>
+                        </>
+                      )}
+                      <Icon label="Cancel selection" onClick={clear}>
+                        <X />
+                      </Icon>
+                    </div>
+                  )}
+                  {!filtered.length ? (
+                    <div className="empty">
+                      <div className="emptyIcon">
+                        <Film />
+                      </div>
+                      <h3>
+                        {query
+                          ? "No matching recordings"
+                          : folder
+                            ? "This folder is empty"
+                            : page === "Starred"
+                              ? "No starred recordings"
+                              : inBin
+                                ? "Your bin is empty"
+                                : page === "Archive"
+                                  ? "Nothing archived"
+                                  : "No matching recordings"}
+                      </h3>
+                      <p>
+                        {query
+                          ? "Try a different title, tag or transcript phrase."
+                          : folder
+                            ? "Import a video or move one here from your library."
+                            : inBin
+                              ? "Videos you move to the bin can be restored here."
+                              : "Manage recordings from the library."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className={"collection " + (list ? "list" : "")}>
+                      {filtered.map((p) => (
+                        <article className="card" key={p.id}>
+                          <button
+                            className="open"
+                            disabled={p.trashed && !selecting}
+                            onClick={() =>
+                              selecting
+                                ? choose(
+                                    selection.includes(p.id)
+                                      ? selection.filter((v) => v !== p.id)
+                                      : [...selection, p.id],
+                                  )
+                                : open(p)
+                            }
+                            aria-pressed={
+                              selecting ? selection.includes(p.id) : undefined
+                            }
+                          >
+                            <div className="thumb">
+                              <Poster source={p.edit.clips[0].source} />
+                              <time>{fmt(duration(p.edit.clips))}</time>
+                              {selecting ? (
+                                <div className="selectBox">
+                                  {selection.includes(p.id) && <Check />}
+                                </div>
+                              ) : (
+                                !p.trashed && (
+                                  <div className="openArrow">
+                                    <Play fill="currentColor" />
+                                  </div>
+                                )
+                              )}
+                            </div>
+                            <div>
+                              <h3>{p.title}</h3>
+                              <p>
+                                {day(p.updated)}{" "}
+                                {p.tags.length ? " · " + p.tags.join(", ") : ""}
+                              </p>
+                            </div>
+                          </button>
+                          {!selecting && (
+                            <div className="row actions">
+                              {inBin ? (
+                                <>
+                                  <Icon
+                                    label="Restore"
+                                    onClick={() =>
+                                      change([p], { trashed: false })
+                                    }
+                                  >
+                                    <ArchiveRestore />
+                                  </Icon>
+                                  <Icon
+                                    label="Delete permanently"
+                                    onClick={() =>
+                                      run(async () => {
+                                        if (
+                                          confirm(
+                                            "Permanently erase this project and local media? Shared links remain until revoked separately.",
+                                          )
+                                        ) {
+                                          await erase(p);
+                                          refresh();
+                                        }
+                                      })
+                                    }
+                                  >
+                                    <Trash2 />
+                                  </Icon>
+                                </>
+                              ) : (
+                                <>
+                                  <Icon
+                                    label="Star"
+                                    aria-pressed={p.favorite}
+                                    onClick={() =>
+                                      change([p], { favorite: !p.favorite })
+                                    }
+                                  >
+                                    <Star
+                                      fill={
+                                        p.favorite ? "currentColor" : "none"
+                                      }
+                                    />
+                                  </Icon>
+                                  <Icon
+                                    label="Recording options"
+                                    onClick={() => {
+                                      choose([p.id]);
+                                      entry(p.title);
+                                      show("Recording options");
+                                    }}
+                                  >
+                                    <MoreHorizontal />
+                                  </Icon>
+                                  <Icon
+                                    className="binAction"
+                                    label="Move to bin"
+                                    onClick={() =>
+                                      change([p], { trashed: true })
+                                    }
+                                  >
+                                    <Trash2 />
+                                  </Icon>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </>
           )}
         </main>
       </div>
-      {panel === "Commands" && (
-        <Modal title="Quick actions" close={() => show("")}>
+      {panel === "Recording options" && selected[0] && (
+        <Modal title={panel} close={clear}>
+          <div className="stack">
+            <form
+              className="row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                change(selected, { title: value.trim() });
+              }}
+            >
+              <input
+                aria-label="Recording name"
+                maxLength={140}
+                value={value}
+                onChange={(e) => entry(e.target.value)}
+              />
+              <button disabled={!value.trim()}>Rename</button>
+            </form>
+            <button onClick={() => show("Move recordings")}>
+              <FolderInput />
+              Move to folder
+            </button>
+            <button
+              onClick={() =>
+                change(selected, { archived: !selected[0].archived })
+              }
+            >
+              <Archive />
+              {selected[0].archived ? "Unarchive" : "Archive recording"}
+            </button>
+            <button onClick={() => change(selected, { trashed: true })}>
+              <Trash2 />
+              Move to bin
+            </button>
+          </div>
+        </Modal>
+      )}
+      {panel === "Move recordings" && (
+        <Modal title={panel} close={clear}>
           <div className="stack tight">
+            <button
+              className="action"
+              onClick={() => change(selected, { folder: undefined })}
+            >
+              Library root
+              <ChevronRight />
+            </button>
+            {folders.map((f) => (
+              <button
+                key={f.id}
+                className="action"
+                onClick={() =>
+                  change(selected, { folder: f.id, archived: false })
+                }
+              >
+                {f.name}
+                <ChevronRight />
+              </button>
+            ))}
+            <button onClick={createFolder}>
+              <FolderPlus />
+              Move into a new folder
+            </button>
+          </div>
+        </Modal>
+      )}
+      {["New folder", "Rename folder", "Move to new folder"].includes(
+        panel,
+      ) && (
+        <Modal title={panel} close={clear}>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              editFolder();
+            }}
+          >
+            <Notice error={error} />
+            <label>
+              Folder name
+              <input
+                required
+                autoFocus
+                maxLength={55}
+                value={value}
+                onChange={(e) => entry(e.target.value)}
+              />
+            </label>
+            <button className="primary" disabled={!value.trim()}>
+              {panel === "Rename folder" ? "Save name" : "Create folder"}
+            </button>
+          </form>
+        </Modal>
+      )}
+      {panel === "Commands" && (
+        <Modal title="Quick actions" close={clear}>
+          <div className="stack tight" ref={palette}>
             <input
               aria-label="Find action"
-              placeholder="Go to a page or project"
               autoFocus
               value={term}
-              onChange={(e) => find(e.target.value)}
+              placeholder="Go to a page, folder or project"
+              onChange={(e) => {
+                find(e.target.value);
+                highlight(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  execute(activeIndex);
+                }
+                if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                  e.preventDefault();
+                  highlight(
+                    (activeIndex +
+                      (e.key === "ArrowUp" ? -1 : 1) +
+                      actions.length) %
+                      (actions.length || 1),
+                  );
+                }
+              }}
             />
-            {actions
-              .filter((a) => a.name.toLowerCase().includes(term.toLowerCase()))
-              .map((a, i) => (
-                <button
-                  className="action"
-                  key={i}
-                  onClick={() => {
-                    show("");
-                    a.act();
-                  }}
-                >
-                  {a.name}
-                  <ChevronRight />
-                </button>
-              ))}
+            {!actions.length && <p>No actions match your search.</p>}
+            {actions.map((a, i) => (
+              <button
+                key={i}
+                className="action"
+                aria-current={i === activeIndex}
+                onClick={() => execute(i)}
+              >
+                {a.name}
+                <ChevronRight />
+              </button>
+            ))}
           </div>
         </Modal>
       )}

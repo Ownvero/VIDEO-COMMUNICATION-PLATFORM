@@ -12,6 +12,7 @@ await rm("dist", { recursive: true, force: true });
 await cp("public", "dist", { recursive: true });
 const result = await build({
   metafile: true,
+  define: { __OWNVERO_MAC__: "false" },
   entryPoints: ["src/app.tsx"],
   bundle: true,
   outfile: "dist/app.js",
@@ -20,7 +21,7 @@ const result = await build({
   minify: true,
   jsx: "automatic",
   legalComments: "inline",
-  external: ["/ribbon.svg"],
+  external: ["/lens.webp"],
 });
 // Preserve complete runtime notices in every JS distribution, including
 // static hosting, offline cache, Docker and the Chromium extension.
@@ -52,36 +53,6 @@ if (!notice || notice.includes("*/"))
 await appendFile(
   "dist/app.js",
   "\n/*! Ownvero third-party notices\n" + notice + "\n*/\n",
-);
-// A single original contour drawing scaled by the recorder panel.
-const paths = Array.from({ length: 110 }, (_, i) => {
-  const t = i / 109;
-  const d =
-    "M -20 " +
-    (250 - 100 * t) +
-    " C 185 " +
-    (395 - 530 * t) +
-    " 290 " +
-    (-270 + 580 * t) +
-    " 450 " +
-    (142 - 100 * t) +
-    " S 675 " +
-    (240 - 440 * t) +
-    " 820 " +
-    (-40 + 305 * t);
-  return (
-    '<path d="' +
-    d +
-    '" opacity="' +
-    (0.3 + 0.7 * Math.sin(Math.PI * t)) +
-    '"/>'
-  );
-});
-await writeFile(
-  "dist/ribbon.svg",
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 260" preserveAspectRatio="none"><defs><linearGradient id="r"><stop stop-color="#75243b" stop-opacity="0"/><stop offset=".26" stop-color="#bf3e35"/><stop offset=".53" stop-color="#ff8768"/><stop offset=".69" stop-color="#ffd096"/><stop offset=".82" stop-color="#ff6652"/><stop offset="1" stop-color="#97244a"/></linearGradient></defs><g fill="none" stroke="url(#r)" stroke-width="1.25">' +
-    paths.join("") +
-    "</g></svg>",
 );
 const hash = createHash("sha256");
 for (const file of (await readdir("dist")).sort())

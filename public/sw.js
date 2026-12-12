@@ -1,4 +1,4 @@
-// Exact, same-origin app shell only. No shares, media, API calls or user data.
+// Exact, same-origin app shell only. Includes built-in examples. No shares, personal media, API calls or user data.
 const name = "ownvero-__REVISION__";
 const shell = [
   "/",
@@ -6,10 +6,21 @@ const shell = [
   "/app.css",
   "/icon.svg",
   "/manifest.webmanifest",
-  "/ribbon.svg",
+  "/lens.webp",
+  "/lesson-0.webp",
+  "/lesson-0.webm",
+  "/lesson-1.webp",
+  "/lesson-1.webm",
+  "/lesson-2.webp",
+  "/lesson-2.webm",
 ];
 self.addEventListener("install", (e) =>
-  e.waitUntil(caches.open(name).then((cache) => cache.addAll(shell))),
+  e.waitUntil(
+    caches
+      .open(name)
+      .then((cache) => cache.addAll(shell))
+      .then(() => self.skipWaiting()),
+  ),
 );
 self.addEventListener("activate", (e) =>
   e.waitUntil(
@@ -21,7 +32,8 @@ self.addEventListener("activate", (e) =>
             .filter((k) => k.startsWith("ownvero-") && k !== name)
             .map((k) => caches.delete(k)),
         ),
-      ),
+      )
+      .then(() => self.clients.claim()),
   ),
 );
 self.addEventListener("fetch", (e) => {

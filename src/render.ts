@@ -1,3 +1,4 @@
+import { geometry } from "./framing.ts";
 import { withDuration } from "./webm.ts";
 import { GIFEncoder, quantize, applyPalette } from "./gif.ts";
 import { duration, defaultMix, defaults, locate, focusAt } from "./model.ts";
@@ -77,16 +78,24 @@ export function draw(
 ) {
   const { width: w, height: h } = ctx.canvas,
     l = edit.layout;
-  ctx.fillStyle = l.background;
+  if (l.gradient) {
+    const grad = ctx.createLinearGradient(0, h, w, 0);
+    grad.addColorStop(0, l.background);
+    grad.addColorStop(1, l.gradient);
+    ctx.fillStyle = grad;
+  } else ctx.fillStyle = l.background;
   ctx.fillRect(0, 0, w, h);
   if (v.videoWidth && v.readyState >= 2) {
-    const scale =
-      (1 - (l.padding / 100) * 2) *
-      Math.min(w / v.videoWidth, h / v.videoHeight);
-    const sw = v.videoWidth * scale,
-      sh = v.videoHeight * scale,
-      x = (w - sw) / 2,
-      y = (h - sh) / 2;
+    const { clip, at } = locate(edit.clips, t);
+    const f = focusAt(clip.focus, at);
+    const { sw, sh, x, y, dw, dh, dx, dy } = geometry(
+      w,
+      h,
+      v.videoWidth,
+      v.videoHeight,
+      l,
+      f,
+    );
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(x, y, sw, sh, (l.radius * h) / 720);
@@ -97,13 +106,12 @@ export function draw(
       ctx.fill();
       ctx.shadowColor = "transparent";
     }
+    if (l.border) {
+      ctx.strokeStyle = "#ffffffbd";
+      ctx.lineWidth = h / 180;
+      ctx.stroke();
+    }
     ctx.clip();
-    const { clip, at } = locate(edit.clips, t);
-    const f = focusAt(clip.focus, at);
-    const dw = sw * f.scale,
-      dh = sh * f.scale,
-      dx = x + ((sw - dw) * f.x) / 100,
-      dy = y + ((sh - dh) * f.y) / 100;
     ctx.drawImage(v, dx, dy, dw, dh);
     const cam = v.layers?.camera,
       mix = l.mix ?? defaultMix;
@@ -145,13 +153,22 @@ export function draw(
   ctx.font = "600 " + size + "px system-ui";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  function label(text: string, y: number) {
+  function label(
+    text: string,
+    y: number,
+    style: typeof l.captionStyle = "Classic",
+  ) {
     const bw = Math.min(w * 0.94, ctx.measureText(text).width + size);
-    ctx.fillStyle = "rgba(0,0,0,0.85)";
+    ctx.fillStyle =
+      style === "Highlight"
+        ? "#fce161"
+        : style === "Paper"
+          ? "#fffffff2"
+          : "rgba(0,0,0,0.85)";
     ctx.beginPath();
     ctx.roundRect((w - bw) / 2, y - size * 0.85, bw, size * 1.7, size * 0.2);
     ctx.fill();
-    ctx.fillStyle = "white";
+    ctx.fillStyle = style === "Classic" ? "white" : "#13141b";
     ctx.fillText(text, w / 2, y, w * 0.9);
   }
   if (!v.videoWidth && !l.title) {
@@ -161,7 +178,32 @@ export function draw(
   if (l.title) label(l.title, h * 0.1);
   if (l.captions) {
     const cue = edit.cues.find((c) => c.start <= t && t < c.end);
-    if (cue) label(cue.text, h * 0.89);
+    if (cue) {
+      const lines: string[] = [];
+      for (const para of cue.text.split(/\r?\n/)) {
+        let line = "";
+        for (const word of para.split(/\s+/)) {
+          const next = line ? line + " " + word : word;
+          if (line && ctx.measureText(next).width > w * 0.84) {
+            lines.push(line);
+            line = word;
+          } else line = next;
+        }
+        if (line) lines.push(line);
+      }
+      const max = Math.max(1, Math.floor((h * 0.72) / (size * 1.78)));
+      const scale = Math.min(1, max / lines.length);
+      if (lines.length) {
+        ctx.save();
+        ctx.translate(w / 2, h * 0.89);
+        ctx.scale(scale, scale);
+        ctx.translate(-w / 2, 0);
+        lines.forEach((line, i) =>
+          label(line, -(lines.length - 1 - i) * size * 1.78, l.captionStyle),
+        );
+        ctx.restore();
+      }
+    }
   }
 }
 export async function paint(

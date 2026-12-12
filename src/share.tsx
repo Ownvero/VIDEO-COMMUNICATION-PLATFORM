@@ -55,7 +55,6 @@ import {
   Theme,
   CopyText,
   Notice,
-  errorText,
   useEscapeError,
 } from "./ui.tsx";
 class HttpError extends Error {

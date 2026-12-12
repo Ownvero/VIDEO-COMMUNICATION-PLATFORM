@@ -1,7 +1,14 @@
+import { nativeStudio } from "./runtime.ts";
+import { Timeline } from "./timeline.tsx";
+import { Looks, Draw, type Tool } from "./canvasTools.tsx";
+import "./editor.css";
 import { useState, useEffect, useRef } from "react";
 import {
   ArrowLeft,
-  ArrowRight,
+  Magnet,
+  History,
+  Replace,
+  MousePointerClick,
   ArrowLeftToLine,
   Redo2,
   Undo2,
@@ -18,17 +25,10 @@ import {
   Image,
   ChevronLeft,
   ChevronRight,
-  FileVideo,
-  Music2,
   Subtitles,
   Check,
-  Clock3,
   SquareDashed,
   FolderOpen,
-  Film,
-  RefreshCw,
-  Search,
-  Star,
 } from "lucide-react";
 import type { Project, Edit, Source, Layout, Cue, Focus } from "./contracts.ts";
 import {
@@ -62,10 +62,9 @@ import {
 } from "./render.ts";
 import type { Deck, Format } from "./render.ts";
 import {
-  save,
+  saveEdit,
   importSource,
   get,
-  put,
   download,
   pack,
   playable,
@@ -89,8 +88,14 @@ function Export({ p, close }: { p: Project; close: () => void }) {
   const { error, run } = useEscapeError();
   useEffect(() => () => scope.current.abort(), []);
   const formats: Format[] = [];
-  if (mimeFor().includes("webm")) formats.push("WebM");
-  if (mimeFor(false, true)) formats.push("MP4");
+  if (nativeStudio) {
+    // WebKit MediaRecorder padded edits and lost leading frames in native tests.
+    if (original(p) && p.sources[0].mime.startsWith("video/mp4"))
+      formats.push("MP4");
+  } else {
+    if (mimeFor().includes("webm")) formats.push("WebM");
+    if (mimeFor(false, true)) formats.push("MP4");
+  }
   formats.push("WAV");
   if (duration(p.edit.clips) <= 30) formats.push("GIF");
   function start(f: string) {
@@ -131,8 +136,9 @@ function Export({ p, close }: { p: Project; close: () => void }) {
         ) : (
           <>
             <p>
-              Save on this device. Edited video renders in real time. Keep
-              Studio visible.
+              {nativeStudio
+                ? "For an edited movie, save an editable project and import the .ownvero file in Ownvero Studio in Chrome or Edge. Unedited MP4s can be saved directly."
+                : "Save on this device. Edited video renders in real time. Keep Studio visible."}
             </p>
             <div className="row wrap">
               {formats.map((f) => (
@@ -166,49 +172,6 @@ function Export({ p, close }: { p: Project; close: () => void }) {
       </div>
     </Modal>
   );
-}
-function Wave({ s, start, end }: { s: Source; start: number; end: number }) {
-  const [d, set] = useState("");
-  useEffect(() => {
-    let active = true;
-    if (s.bytes < 50 * 1024 ** 2 && s.duration <= 300)
-      void decoded(s)
-        .then((b) => {
-          if (!active) return;
-          const samples = b.getChannelData(0),
-            step = samples.length / 160;
-          let path = "";
-          for (let i = 0; i < 160; i++) {
-            let peak = 0;
-            for (
-              let j = Math.floor(i * step);
-              j < (i + 1) * step;
-              j += Math.max(1, Math.floor(step / 500))
-            )
-              peak = Math.max(peak, Math.abs(samples[j] || 0));
-            path +=
-              "M" + i + " " + (10 - peak * 10) + "v" + Math.max(0.4, peak * 20);
-          }
-          set(path);
-        })
-        .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [s.id]);
-  return d ? (
-    <svg
-      preserveAspectRatio="none"
-      viewBox={
-        (160 * start) / s.duration +
-        " 0 " +
-        (160 * (end - start)) / s.duration +
-        " 20"
-      }
-    >
-      <path d={d} stroke="currentColor" strokeWidth=".65" />
-    </svg>
-  ) : null;
 }
 type InspectorProps = {
   p: Project;
@@ -287,6 +250,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
       <Notice error={error} />
       {tab === "Canvas" ? (
         <>
+          <Looks l={l} apply={layout} />
           <label>
             Aspect ratio
             <select
@@ -310,9 +274,13 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                     title={color}
                     aria-label={"Background " + color}
                     style={{ background: color }}
-                    aria-pressed={color === l.background}
+                    aria-pressed={!l.gradient && color === l.background}
                     onClick={() =>
-                      layout({ background: color, padding: l.padding || 7 })
+                      layout({
+                        gradient: undefined,
+                        background: color,
+                        padding: l.padding || 7,
+                      })
                     }
                   />
                 ),
@@ -323,6 +291,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                 value={l.background}
                 onChange={(e) =>
                   layout({
+                    gradient: undefined,
                     background: e.target.value,
                     padding: l.padding || 7,
                   })
@@ -345,6 +314,14 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             max={80}
             change={(radius) => layout({ radius })}
           />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!l.border}
+              onChange={(e) => layout({ border: e.target.checked })}
+            />
+            Frame border
+          </label>
           <label>
             Text overlay
             <input
@@ -510,6 +487,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
           </details>
           <hr />
           <button
+            disabled={l.masks.length >= 100}
             onClick={() =>
               layout({
                 masks: [...l.masks, { x: 0.1, y: 0.1, w: 0.3, h: 0.2 }],
@@ -564,7 +542,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                 !l.masks.length ||
                 confirm("Reset canvas and remove all masks?")
               )
-                layout({ ...defaults, mix: l.mix });
+                change({ ...edit, layout: { ...defaults, mix: l.mix } });
             }}
           >
             Reset canvas
@@ -620,6 +598,23 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             />
             Burn into video
           </label>
+          {l.captions && (
+            <label>
+              Caption style
+              <select
+                value={l.captionStyle ?? "Classic"}
+                onChange={(e) =>
+                  layout({
+                    captionStyle: e.target.value as Layout["captionStyle"],
+                  })
+                }
+              >
+                <option>Classic</option>
+                <option>Highlight</option>
+                <option>Paper</option>
+              </select>
+            </label>
+          )}
           {!!cues.length && (
             <input
               placeholder="Search transcript"
@@ -803,6 +798,8 @@ export function Studio({
     [future, ahead] = useState<Edit[]>([]);
   const [time, clock] = useState(0),
     [isPlaying, playing] = useState(false),
+    [snap, magnet] = useState(true),
+    [tool, draw] = useState<Tool>(""),
     [zoom, magnify] = useState(1),
     [deck, ready] = useState<Deck>();
   const [panel, show] = useState(""),
@@ -854,6 +851,7 @@ export function Studio({
   }, [deck, time, edit, isPlaying]);
   function pause() {
     transport.current?.abort();
+    draw("");
     playing(false);
   }
   function jump(n: number) {
@@ -861,6 +859,7 @@ export function Studio({
     clock(Math.max(0, Math.min(total, n)));
   }
   function toggle() {
+    draw("");
     if (isPlaying) {
       pause();
       return;
@@ -889,7 +888,7 @@ export function Studio({
     const token = ++revision.current;
     set(next);
     report("Saving…");
-    Promise.all([save(next), put("history", p.id, stack)]).then(
+    saveEdit(next, stack).then(
       () => {
         if (revision.current === token) report("Saved locally");
       },
@@ -952,22 +951,25 @@ export function Studio({
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
+      if (e.key === "Escape") draw("");
       if (
         panel ||
         busy ||
         (e.target as HTMLElement).matches(
-          "input,textarea,select,button,[contenteditable]",
+          "input,textarea,select,[contenteditable]",
         )
       )
         return;
       if (e.code === "Space") {
+        if ((e.target as HTMLElement).closest("button")) return;
         e.preventDefault();
         toggle();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
-      } else if (e.key === "s") change(split(edit, time));
+      } else if (e.key === "s" && !e.metaKey && !e.ctrlKey && !e.altKey)
+        change(split(edit, time));
       else if (e.key === "ArrowLeft" || e.key === "ArrowRight")
         jump(
           time + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 1 : 1 / 30),
@@ -1015,6 +1017,16 @@ export function Studio({
         <Icon label="Redo" disabled={!future.length} onClick={redo}>
           <Redo2 />
         </Icon>
+        <Icon
+          label="Edit history"
+          disabled={!history.length}
+          onClick={() => {
+            pause();
+            show("History");
+          }}
+        >
+          <History />
+        </Icon>
         <Theme />
         <button
           onClick={() => {
@@ -1025,7 +1037,7 @@ export function Studio({
           <Download />
           Export
         </button>
-        {!extension && (
+        {!nativeStudio && !extension && (
           <button
             className="primary"
             onClick={() => {
@@ -1096,6 +1108,21 @@ export function Studio({
                 <Plus />
                 Insert after clip
               </button>
+              <button
+                className="text"
+                onClick={() =>
+                  change(
+                    arrange(
+                      edit,
+                      clips.map((c) => (c === current ? clip(s) : c)),
+                    ),
+                    offset + 0.001,
+                  )
+                }
+              >
+                <Replace />
+                Replace selected clip
+              </button>
             </div>
           ))}
           <small>
@@ -1112,6 +1139,12 @@ export function Studio({
               height={height}
               onClick={toggle}
             />
+            {tool && (
+              <Draw
+                {...{ tool, edit, time, selected, canvas, change, warn }}
+                exit={() => draw("")}
+              />
+            )}
           </div>
           <div className="row transport">
             <Icon label="Go to start" onClick={() => jump(0)}>
@@ -1128,6 +1161,30 @@ export function Studio({
             <time>
               {fmt(time, true)} <span>/ {fmt(total, true)}</span>
             </time>
+            <Icon
+              label="Draw privacy mask"
+              disabled={
+                !deck || !selected.width || edit.layout.masks.length >= 100
+              }
+              aria-pressed={tool === "mask"}
+              onClick={() => {
+                pause();
+                draw(tool === "mask" ? "" : "mask");
+              }}
+            >
+              <SquareDashed />
+            </Icon>
+            <Icon
+              label="Zoom to a point"
+              disabled={!deck || !selected.width}
+              aria-pressed={tool === "focus"}
+              onClick={() => {
+                pause();
+                draw(tool === "focus" ? "" : "focus");
+              }}
+            >
+              <MousePointerClick />
+            </Icon>
             <Icon
               label="Save current frame"
               disabled={!deck}
@@ -1147,7 +1204,12 @@ export function Studio({
       <section className="timeline">
         <div className="row toolbar">
           <button
-            disabled={split(edit, time) === edit}
+            disabled={
+              Math.min(
+                time - offset,
+                offset + current.end - current.start - time,
+              ) < 0.05
+            }
             onClick={() => change(split(edit, time))}
           >
             <Scissors />
@@ -1235,6 +1297,13 @@ export function Studio({
           </div>
           <div className="grow" />
           <Icon
+            label="Snap to playhead and captions"
+            aria-pressed={snap}
+            onClick={() => magnet(!snap)}
+          >
+            <Magnet />
+          </Icon>
+          <Icon
             label="Zoom out timeline"
             onClick={() => magnify(zoom / 2)}
             disabled={zoom === 1}
@@ -1249,78 +1318,48 @@ export function Studio({
             <ZoomIn />
           </Icon>
         </div>
-        <div className="tracks">
-          <div style={{ width: zoom * 100 + "%" }} className="ruler">
-            <div className="between">
-              {Array.from({ length: 8 * zoom + 1 }, (_, i) => (
-                <time key={i}>{fmt((total * i) / (8 * zoom), total < 10)}</time>
-              ))}
-            </div>
-            <input
-              aria-label="Playhead"
-              type="range"
-              min={0}
-              max={total}
-              step={0.001}
-              value={time}
-              onChange={(e) => jump(+e.target.value)}
-            />
-            <div className="clips">
-              {clips.map((c, i) => (
-                <button
-                  key={c.id}
-                  className="clip"
-                  aria-label={"Clip " + (i + 1)}
-                  aria-pressed={index === i}
-                  style={{ width: (100 * (c.end - c.start)) / total + "%" }}
-                  onClick={(e) => {
-                    const r = e.currentTarget.getBoundingClientRect();
-                    jump(
-                      duration(clips.slice(0, i)) +
-                        (c.end - c.start) *
-                          (e.detail ? (e.clientX - r.left) / r.width : 0.01),
-                    );
-                  }}
-                >
-                  <span>
-                    <Poster source={c.source} />
-                    {source(c.source).name}
-                  </span>
-                  <div className="wave">
-                    <Wave
-                      s={source(
-                        source(c.source).tracks?.mic ??
-                          source(c.source).tracks?.system ??
-                          c.source,
-                      )}
-                      start={c.start}
-                      end={c.end}
-                    />
-                  </div>
-                </button>
-              ))}
-            </div>
-            <div className="cueTrack">
-              {edit.cues.map((c, i) => (
+        <Timeline
+          {...{ edit, time, zoom, deck, snap, jump, change, pause }}
+          sources={p.sources}
+          playing={isPlaying}
+        />
+      </section>
+      {panel === "History" && (
+        <Modal title="Edit history" close={() => show("")}>
+          <div className="stack tight">
+            <small>
+              Restore a previous timeline and canvas. Notes and imported files
+              stay as they are. You can undo the restore.
+            </small>
+            {history
+              .slice()
+              .reverse()
+              .map((entry, i) => (
                 <button
                   key={i}
-                  onClick={() => jump(c.start)}
-                  style={{
-                    left: (100 * c.start) / total + "%",
-                    width: (100 * (c.end - c.start)) / total + "%",
+                  className="historyRow"
+                  onClick={() => {
+                    change(entry);
+                    show("");
                   }}
                 >
-                  {c.text}
+                  <History />{" "}
+                  <b>
+                    {i + 1} {i ? "edits" : "edit"} ago
+                  </b>{" "}
+                  <span>
+                    {fmt(duration(entry.clips), true)} · {entry.clips.length}{" "}
+                    {entry.clips.length === 1 ? "clip" : "clips"} ·{" "}
+                    {entry.cues.length}{" "}
+                    {entry.cues.length === 1 ? "caption" : "captions"} ·{" "}
+                    {entry.layout.masks.length}{" "}
+                    {entry.layout.masks.length === 1 ? "mask" : "masks"}
+                  </span>
                 </button>
               ))}
-            </div>
-            <div
-              className="cursor"
-              style={{ left: (100 * time) / total + "%" }}
-            />
           </div>
-        </div>
-      </section>
+        </Modal>
+      )}
       {panel === "Export" && <Export p={p} close={() => show("")} />}
       {panel === "Share" && <Publish p={p} close={() => show("")} />}
     </div>

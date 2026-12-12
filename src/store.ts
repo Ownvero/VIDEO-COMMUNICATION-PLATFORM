@@ -1,3 +1,5 @@
+import { nativeStudio } from "./runtime.ts";
+import { webkitSeek } from "./webkit.ts";
 import { withDuration } from "./webm.ts";
 import type { Project, Source } from "./contracts.ts";
 import { id, project, defaults } from "./model.ts";
@@ -119,7 +121,8 @@ export function event(target: HTMLMediaElement, name: string, timeout = 12000) {
     const timer = setTimeout(fail, timeout);
   });
 }
-export async function seek(v: HTMLVideoElement, t: number) {
+export const seek = nativeStudio ? webkitSeek(seekToPosition) : seekToPosition;
+async function seekToPosition(v: HTMLVideoElement, t: number) {
   if (Math.abs(v.currentTime - t) < 0.0001 && v.readyState >= 2) return;
   const wait = event(v, "seeked");
   v.currentTime = t;
@@ -234,6 +237,12 @@ export async function unpack(file: File) {
     l.ratio > 4 ||
     (l.ratio > 0 && l.ratio < 0.2) ||
     !/^#[0-9a-f]{6}$/i.test(l.background) ||
+    (l.gradient !== undefined &&
+      (typeof l.gradient !== "string" ||
+        !/^#[0-9a-f]{6}$/i.test(l.gradient))) ||
+    (l.border !== undefined && typeof l.border !== "boolean") ||
+    (l.captionStyle !== undefined &&
+      !["Paper", "Classic", "Highlight"].includes(l.captionStyle)) ||
     !Array.isArray(l.masks) ||
     l.masks.length > 100 ||
     l.masks.some(
@@ -338,4 +347,23 @@ export async function unpack(file: File) {
     await Promise.all(sources.map(discard));
     throw e;
   }
+}
+
+// Keep the existing v1 object stores so previous installations can upgrade
+// without blocking other tabs on a schema change. Project IDs are UUIDs.
+export type Folder = { id: string; name: string };
+export const foldersKey = "@ownvero/folders";
+export function organize(rows: Project[], folders?: Folder[]) {
+  return transaction(["projects", "history"], true, (t) => {
+    if (folders) t("history").put(folders, foldersKey);
+    for (const row of rows) t("projects").put(row, row.id);
+    return t("projects").count();
+  });
+}
+export function saveEdit(p: Project, undo: Project["edit"][]) {
+  return transaction(["projects", "history", "pending"], true, (t) => {
+    t("history").put(undo, p.id);
+    for (const s of p.sources) t("pending").delete(s.id);
+    return t("projects").put(p, p.id);
+  });
 }

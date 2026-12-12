@@ -1,0 +1,494 @@
+/* The library uses the same colours and density scale as Studio. */
+.shell {
+  grid-template-columns: clamp(211px, 17.5vw, 265px) minmax(0, 1fr);
+}
+.shell .sidebar {
+  gap: 20px;
+  padding: 24px 16px 20px;
+}
+.sidebar .brand {
+  margin-bottom: 18px;
+}
+.sidebar button {
+  height: 37px;
+  letter-spacing: -0.012em;
+}
+.sidebar button[aria-current="page"]:not(.icon) svg {
+  color: var(--accent);
+  stroke-width: 2;
+}
+.sidebar .icon {
+  padding: 0;
+  justify-content: center;
+}
+.sidebar h3 {
+  font-size: 12px;
+  color: var(--sub);
+  letter-spacing: 0;
+  font-weight: 570;
+}
+.sidebar .directory {
+  min-height: 64px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  overflow: auto;
+}
+.directory .between {
+  padding-left: 13px;
+  margin-bottom: 6px;
+}
+.directory button b {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.directory .tags {
+  margin-top: 18px;
+}
+.directory .tags h3 {
+  padding-left: 13px;
+  margin-bottom: 6px;
+}
+.directory .create {
+  font-size: 13px;
+  line-height: 1.2;
+}
+.sidebar .learn {
+  width: 100%;
+  font-size: 13px;
+  flex: none;
+}
+.workspace > header {
+  padding-inline: clamp(28px, 4vw, 72px);
+  height: 70px;
+  border: 0;
+}
+.workspace main {
+  padding: 20px clamp(28px, 4vw, 72px) 48px;
+  max-width: 1510px;
+}
+.workspace .heading {
+  margin-bottom: 22px;
+}
+.workspace h1 {
+  font-size: 32px;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+.workspace .heading > button,
+.heading .row:last-child button:not(.icon) {
+  background: var(--ink);
+  color: var(--paper);
+  border: 0;
+}
+.workspace .heading button:hover {
+  opacity: 0.82;
+}
+.command {
+  font-size: 13px;
+  gap: 10px;
+  font-weight: 470;
+}
+.command kbd {
+  background: transparent;
+  color: var(--sub);
+  font-size: 11px;
+  margin-left: 8px;
+}
+.private {
+  font-size: 12px;
+  color: var(--sub);
+  border: 0;
+  box-shadow: none;
+  background: none;
+  font-weight: 450;
+  min-height: 30px;
+}
+.private svg {
+  height: 14px;
+  width: 14px;
+}
+.workspace .recorder {
+  min-height: clamp(224px, 19vw, 293px);
+  background: #121215;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  padding: clamp(24px, 3vw, 46px);
+  border-radius: 17px;
+}
+.workspace .recorder::before {
+  inset: 0;
+  background: #121215 url(/lens.webp) center 48% / cover;
+  opacity: 1;
+}
+.workspace .recorder::after {
+  background: linear-gradient(
+    90deg,
+    #12121577 0%,
+    #12121544 31%,
+    transparent 65%
+  );
+}
+.recordControls h2 {
+  font-size: clamp(23px, 2vw, 29px);
+  letter-spacing: -0.04em;
+  font-weight: 570;
+}
+.recordControls {
+  gap: 21px;
+}
+.recordControls .inputs {
+  gap: 8px;
+}
+.recordControls .inputs button,
+.recordControls .mode {
+  height: 40px;
+  background: #252527;
+  border-color: #ffffff24;
+}
+.recordControls .inputs button:hover,
+.recordControls .mode:hover {
+  background: #37373b;
+}
+.recordControls .recordButton {
+  color: #1e1011;
+  background: #ff725b;
+  height: 43px;
+  font-weight: 630;
+  box-shadow: inset 0 1px #ffffff36;
+}
+.recordControls .recordButton span {
+  width: 13px;
+  height: 13px;
+}
+.recordControls small {
+  font-size: 12px;
+  color: #dadadb;
+}
+.examples {
+  margin-top: 36px;
+}
+.examples h2,
+.sectionTitle h2 {
+  font-size: 20px;
+}
+.examples > .between {
+  margin-bottom: 17px;
+}
+.examplesGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.55vw, 26px);
+}
+.lesson,
+.lesson:hover {
+  background: none;
+  box-shadow: none;
+  border: none;
+  display: grid;
+  padding: 0;
+  gap: 13px;
+  text-align: left;
+  justify-content: stretch;
+  letter-spacing: -0.012em;
+  font-size: 14px;
+}
+.lesson strong {
+  font-weight: 570;
+}
+.lesson small {
+  font-variant-numeric: tabular-nums;
+}
+.lesson .sample {
+  position: relative;
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--rail);
+}
+.sample img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  transition: transform 0.4s ease;
+}
+.sample span,
+.openArrow,
+.selectBox {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  border-radius: 50%;
+  background: #111116ab;
+  color: white;
+  width: 32px;
+  height: 32px;
+  top: 12px;
+  right: 12px;
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+.sample span {
+  background: #17171c80;
+  backdrop-filter: blur(8px);
+}
+.lesson:hover .sample img,
+.lesson:focus-visible .sample img {
+  transform: scale(1.055);
+}
+.lesson:hover .sample span {
+  transform: translate(2px, -2px);
+}
+.dropCompact {
+  width: 100%;
+  box-shadow: none;
+  border: 1.5px dashed var(--line);
+  background: var(--rail);
+  margin-top: 32px;
+  padding: 20px 12px;
+  color: var(--sub);
+  font-weight: 400;
+  border-radius: 12px;
+  gap: 5px;
+}
+.dropCompact svg {
+  margin-right: 6px;
+}
+.dropCompact strong {
+  font-weight: 570;
+  color: var(--ink);
+}
+.loading {
+  border-radius: 8px;
+  padding: 10px 15px;
+  background: var(--hover);
+  margin-bottom: 14px;
+}
+.choices {
+  margin: 0 0 16px;
+  padding: 10px;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.choices button {
+  font-size: 12px;
+  min-height: 32px;
+}
+.action[aria-current="true"] {
+  background: var(--hover);
+}
+.openArrow {
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  width: 42px;
+  height: 42px;
+}
+.card .open:hover .openArrow,
+.card .open:focus-visible .openArrow {
+  opacity: 1;
+}
+.card .selectBox {
+  border-radius: 6px;
+  top: 8px;
+  left: 8px;
+  width: 24px;
+  height: 24px;
+  background: #0008;
+  border: 1px solid #fff;
+}
+.open[aria-pressed="true"] .thumb {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.open[aria-pressed="true"] .selectBox {
+  background: var(--accent);
+}
+.open > div:last-child {
+  padding-right: 102px;
+}
+.actions {
+  gap: 0;
+}
+.actions .icon {
+  width: 31px;
+}
+.shell .smallFolder,
+.shell .mobileFolder {
+  display: none;
+}
+@media (max-width: 1024px) {
+  .examplesGrid {
+    gap: 14px;
+  }
+  .workspace .recorder {
+    min-height: 226px;
+  }
+  .lesson {
+    font-size: 13px;
+  }
+  .sample span {
+    top: 8px;
+    right: 8px;
+    width: 26px;
+    height: 26px;
+  }
+}
+@media (max-width: 850px) {
+  .shell {
+    display: block;
+  }
+  .shell .sidebar {
+    padding: 14px 18px;
+    gap: 10px;
+  }
+  .sidebar .brand {
+    margin-bottom: 0;
+  }
+  .directory,
+  .shell .sidebar .learn {
+    display: none;
+  }
+  .shell .smallFolder {
+    display: flex;
+  }
+  .shell .mobileFolder {
+    display: block;
+    margin-bottom: 12px;
+  }
+  .workspace > header {
+    height: 52px;
+  }
+  .workspace main {
+    padding-top: 16px;
+  }
+  .workspace h1 {
+    font-size: 28px;
+  }
+}
+@media (max-width: 640px) {
+  .shell .private {
+    display: none;
+  }
+  .workspace main {
+    padding: 20px 16px 32px;
+  }
+  .workspace .heading {
+    margin-bottom: 16px;
+  }
+  .shell .sidebar {
+    padding: 15px 12px 5px;
+  }
+  .sidebar nav {
+    padding-bottom: 3px;
+  }
+  .sidebar button {
+    height: 34px;
+    padding: 6px 7px;
+    font-size: 12px;
+  }
+  .workspace .recorder {
+    padding: 21px 18px;
+    min-height: 216px;
+  }
+  .workspace .recorder::before {
+    background-position: 60% center;
+    background-size: cover;
+  }
+  .workspace .recorder::after {
+    background: linear-gradient(90deg, #121215ee, #12121533);
+  }
+  .recordControls h2 {
+    font-size: 21px;
+  }
+  .recordControls .inputs {
+    gap: 6px;
+  }
+  .recordControls .mode {
+    flex: 1;
+    max-width: 165px;
+  }
+  .recordControls .mode select {
+    width: 100%;
+  }
+  .examples {
+    margin-top: 26px;
+  }
+  .examples h2 {
+    font-size: 17px;
+  }
+  .examples > .between {
+    align-items: baseline;
+    margin-bottom: 13px;
+  }
+  .examples > .between small {
+    font-size: 11px;
+  }
+  .examplesGrid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .lesson {
+    grid-template-columns: minmax(90px, 31%) minmax(0, 1fr);
+    gap: 14px;
+    align-items: center;
+    font-size: 13px;
+  }
+  .lesson > .between {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .sample span {
+    display: none;
+  }
+  .lesson .sample {
+    border-radius: 8px;
+  }
+  .workspace .sectionTitle {
+    margin-top: 22px;
+  }
+  .filters {
+    gap: 4px;
+  }
+  .filters .filter input {
+    font-size: 12px;
+  }
+  .dropCompact {
+    margin-top: 16px;
+    font-size: 12px;
+  }
+  .command {
+    font-size: 0;
+  }
+}
+.workspace .heading > .row:first-child {
+  min-width: 0;
+}
+.workspace .heading > .row:last-child {
+  flex: none;
+}
+@media (max-width: 640px) {
+  .shell .heading h1 {
+    font-size: 24px;
+  }
+  .shell .heading:has([aria-label="Rename folder"]) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .shell .heading:has([aria-label="Rename folder"]) .row:first-child {
+    flex: 1 1 100%;
+  }
+  .shell .heading:has([aria-label="Rename folder"]) h1 {
+    margin-right: auto;
+  }
+  .shell .heading:has([aria-label="Rename folder"]) .row:last-child {
+    width: 100%;
+    justify-content: space-between;
+  }
+}

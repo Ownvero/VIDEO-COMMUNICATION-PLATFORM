@@ -21,6 +21,9 @@ export type Mix = {
 export type Layout = {
   mix?: Mix;
   background: string;
+  gradient?: string;
+  border?: boolean;
+  captionStyle?: "Classic" | "Paper" | "Highlight";
   padding: number;
   radius: number;
   ratio: number;
@@ -42,6 +45,9 @@ export type Source = {
   bytes: number;
 };
 export type Project = {
+  folder?: string;
+  archived?: boolean;
+  lesson?: number;
   version: 1;
   id: string;
   title: string;

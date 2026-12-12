@@ -57,7 +57,7 @@ test("Mac MP4 → edit → private archive → rendered WebM → review → revo
   await click(page, "Play");
   await expect(button(page, "Pause")).toBeVisible();
   await click(page, "Pause");
-  await page.getByLabel("Playhead").fill("1");
+  await page.getByLabel("Playhead", { exact: true }).fill("1");
   await click(page, "Split");
   await expect(button(page, "Clip 2")).toBeVisible();
   await click(page, "Delete clip");

@@ -475,7 +475,7 @@ main > .error {
   inset: 0 0 0 25%;
   background:
     radial-gradient(ellipse at 70% 85%, #752b3044, transparent 70%),
-    url("/ribbon.svg") right center/100% 100% no-repeat;
+    url("/lens.webp") right center/100% 100% no-repeat;
   z-index: -2;
 }
 .recorder::after {
