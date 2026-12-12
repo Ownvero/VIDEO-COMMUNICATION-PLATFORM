@@ -1,0 +1,72 @@
+# Browser recording measurements
+
+The [real-time recorder harness](../scripts/soak.mjs) runs only on explicit invocation. It drives the built app with Playwright, using an isolated Chromium profile, a temporary data directory and an ephemeral loopback listener. It generates its own picture and audio. No screen, camera or microphone permissions are requested. The test disables service workers, skips device enumeration, rejects physical media requests and blocks network requests outside the local app. It never publishes the recording.
+
+## Run
+
+Use Node 22.23.4, the locked dependencies and Playwright Chromium. Build once and leave that build unchanged through a run. The commands below start short synthetic runs.
+
+```sh
+npm ci
+npx playwright install chromium
+npm run build
+node scripts/soak.mjs --seconds 15
+node scripts/soak.mjs --seconds 15 --recover
+```
+
+For a dedicated machine with sufficient storage, the longer trials are separate commands. Keep the machine awake and avoid unrelated workloads. Standard output contains a JSON report. Progress and warnings go to standard error. Compare results only under similar system load, browser version, resolution and frame rate.
+
+```sh
+node scripts/soak.mjs --seconds 3600 --height 1080 --fps 30 > one-hour.json
+node scripts/soak.mjs --seconds 7200 --height 1080 --fps 30 > two-hour.json
+```
+
+- Duration is required in whole seconds from 5 to 86,400. Supported heights are 720 and 1080 at 16:9. Frame rates are 24, 30 and 60. Defaults are 720p and 30 fps.
+- The initial disk check budgets 1.1 MB per second for media, twice that amount plus 1 GiB for the temporary filesystem, and one media allocation plus 128 MiB against the [browser storage estimate](https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/estimate). For two hours, allow more than 17 GB of free space and 8.1 GB of available browser quota. Estimates are approximate. During capture the harness checks both at least every five seconds under normal scheduling. It aborts below 1 GiB free disk or 128 MiB browser quota remaining.
+- A normal run clicks Start and Stop, waits for Studio and reads the persisted recording. With `--recover`, the test closes the recording tab without Stop, immediately opens the library in a new tab and clicks Recover. Chromium releases the recorder’s Web Lock when the original tab closes. The last in-flight fragment can be lost. In recovery mode the block counter reports incomplete trailing bytes separately. Normal completion rejects any incomplete trailing block. Both runs reload the library and play the saved project near the beginning and near the end.
+- A nonzero exit indicates a failed check, browser problem, unsupported format, cancellation or insufficient storage. The acceptance checks require stored bytes to match catalogue size, audio and video blocks, correct dimensions, advancing playback after reopening and at least the requested duration minus one second on both encoded tracks. Recovery allows 2.5 seconds of tail loss. The temporary profile, media and local service are removed at normal exit, including handled failures. A forced process kill can leave a temporary directory.
+
+## Reading the report
+
+The deterministic source draws a moving bar, frame number and periodic flash at absolute real-time deadlines. It calls [requestFrame](https://developer.mozilla.org/en-US/docs/Web/API/CanvasCaptureMediaStreamTrack/requestFrame) on a canvas capture track. The audio track is a 660 Hz pulse lasting 100 ms each second from a 48 kHz Web Audio buffer. Browser scheduling and encoder output can vary. The production recording, audio mix, WebM encoding, IndexedDB storage, recovery and Studio playback paths are used.
+
+| Field | Interpretation |
+| --- | --- |
+| loadMs | Navigation until the Start recording button appears. Browser and server startup are excluded. |
+| recordingUiMs, previewMs | Time from the Playwright click action until the recording dialog and then a decoded preview are visible. A real permission picker would add user-dependent latency. |
+| finalizeMs | Time from Stop to Studio being playable, or from tab closure through opening the recovery control to Studio. |
+| requests, missed | Synthetic frames requested and deadlines skipped by the generator. Skipped deadlines are separate from encoder losses. |
+| saved.video, saved.audio | Counts and first and last presentation timestamps in milliseconds, measured directly from the stored WebM blocks. The parser reads one chunk at a time and expects non-laced Chromium WebM. |
+| requestShortfallPercent | Positive gap between requested frames and stored video blocks divided by requests. Estimates source-to-encoder losses, including startup and stop boundaries. Omitted as null on recovery because the missing final fragment is expected. |
+| previewDroppedPercent | [Dropped preview frames](https://developer.mozilla.org/en-US/docs/Web/API/VideoPlaybackQuality/droppedVideoFrames) divided by total preview frames. This measures display performance. |
+| endpointDeltaMs | Video timestamp span minus audio timestamp span. Different audio packet and video frame lengths affect this value. It cannot establish lip sync or the 50 ms drift gate. |
+| chromiumCpuPercentOneCore | Chromium DevTools SystemInfo process CPU seconds divided by elapsed sampling time. 100% represents one fully occupied logical core. Short-lived processes between samples can be missed. |
+| peakSampledRssMiB | Largest sum of browser process RSS collected via ps on macOS or Linux. Shared pages can be counted more than once. Null means unavailable. |
+| encodedFps, encodedKbps | Encoded video blocks and total container kilobits per second of saved project duration. |
+
+Resource samples exclude the Node controller and start after preview. Timing thresholds and frame-loss targets are reported for review. They are not automatically declared passed by a successful smoke run.
+
+## Observations on 12 December 2026
+
+These are short smoke checks on one 8 GiB Apple M2 running macOS 27.2.1, Node 22.23.4 and headless Playwright Chromium 160.0.8195.19. Each recording requested 15 seconds at 1280 × 720 and 30 fps, with Opus and VP8. Other workloads were running. The measurements cannot be generalized to an idle desktop or native capture.
+
+| Observation | Standard stop | Standard stop with Web Locks | Immediate recovery with Web Locks |
+| --- | ---: | ---: | ---: |
+| Navigation to Start button | 240 ms | 290 ms | 713 ms |
+| Start action to recording dialog | 326 ms | 396 ms | 702 ms |
+| Start action to preview | 347 ms | 425 ms | 729 ms |
+| Completion to Studio | 215 ms | 678 ms | 1,691 ms |
+| Saved duration | 14.962 s | 15.081 s | 14.149 s |
+| Fragments | 15 | 15 | 14 |
+| Video blocks | 433 | 455 | 427 |
+| Audio blocks | 249 | 251 | 235 |
+| Preview frame drops | 56 / 451 | 14 / 454 | 45 / 454 |
+| Endpoint span difference | 48 ms | 70 ms | 111 ms |
+| CPU relative to one logical core | 169.62% | 117.24% | 135.32% |
+| Peak sampled RSS sum | 539.39 MiB | 525.73 MiB | 483.11 MiB |
+
+The first normal run generated 452 frame requests and missed one generator deadline. Its 433 stored video blocks imply a 4.20% request shortfall, above the 1% target. A second trial following the change to Web Locks generated 455 requests, missed two generator deadlines and stored 455 video blocks. The trials were too short and variable to attribute the difference to the code change or establish a reliable frame-loss rate.
+
+The recovery check opened a new library tab immediately after closing the recorder. One trailing partial byte remained after the last complete WebM element. All three listed recordings reopened and played at both sampled positions. During harness development, an initial recovery assertion rejected partial trailing data. Recovery mode now reports those bytes, requires complete persisted audio and video blocks, and checks tail playback. Standard stop still rejects trailing partial data. Keep the build unchanged during a trial. A separate attempt during a rebuild timed out waiting for the initial page.
+
+The one-hour synchronization trial, two-hour endurance run and physical capture measurements remain open. A calibrated audio and visual marker comparison is required to assess drift. Neither the timestamp span comparison nor a brief playable recording establishes those gates.
