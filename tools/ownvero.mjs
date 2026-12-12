@@ -31,10 +31,30 @@ const requireOption = (options, key) => {
 async function main() {
   const string = { type: "string" },
     bool = { type: "boolean" };
+  // A base64url ID can begin with a hyphen. Only shield the ID slot of
+  // commands expecting a token. Option parsing stays strict everywhere else.
+  const args = process.argv.slice(2);
+  const tokenCommands = [
+    "status",
+    "complete",
+    "cancel",
+    "show",
+    "summary",
+    "comments",
+    "captions",
+    "download",
+    "revoke",
+  ];
+  const leadingId =
+    tokenCommands.includes(args[0]) && /^-[\w-]{31}$/.test(args[1])
+      ? args[1]
+      : undefined;
+  if (leadingId) args[1] = "token";
   const {
     values: v,
-    positionals: [command, arg, target, ...rest],
+    positionals: [command, parsedArg, target, ...rest],
   } = parseArgs({
+    args,
     allowPositionals: true,
     options: {
       help: bool,
@@ -54,6 +74,7 @@ async function main() {
       "confirm-cancel": bool,
     },
   });
+  const arg = leadingId ?? parsedArg;
   if (v.help || !command) return help;
   const uploadOptions = [
     "title",

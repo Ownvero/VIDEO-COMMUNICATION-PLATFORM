@@ -350,3 +350,11 @@ test("Authorised CLI download streams original bytes and refuses overwrite or ig
     /COMMAND/,
   );
 });
+
+test("CLI keeps hyphen-prefixed link IDs positional while preserving confirmation flags", async (t) => {
+  const { env } = await services(t);
+  const token = "--" + "b".repeat(30);
+  await assert.rejects(cli(env, "show", token), /HTTP 404/);
+  await assert.rejects(cli(env, "revoke", token), /Specify --confirm-revoke/);
+  await assert.rejects(cli(env, "show", token, "--bogus"), /Unknown option/);
+});
