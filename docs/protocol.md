@@ -10,3 +10,9 @@ JSON over same-origin HTTP. Errors are {error:string}. Browser writes include X-
 - GET /api/shares → Share[] owned by session. DELETE /api/shares/{token} revokes.
 - GET /api/shares/{token} → Share. 401 if locked. POST /api/shares/{token}/unlock {password} grants viewer cookie. GET /api/shares/{token}/media supports byte ranges. Optional ?download=1 if permitted.
 - GET /api/shares/{token}/comments → Discussion[]. POST same with {author,body,time,parent?} → Discussion. PATCH .../comments/{id} {resolved:boolean} owner only.
+
+## Editable archive
+
+An `.ownvero` file begins with the ASCII bytes OVR1 and an unsigned 32-bit big-endian byte length. The following UTF-8 JSON is a version 1 Project. Each source follows in array order for exactly its declared byte count. The source chunk count describes the original journal. A reader may re-chunk. Imports generate fresh local IDs and remap clip and linked track references.
+
+The optional Source.tracks object maps camera, mic and system to other source IDs. A linked source contains an individual stream. Clip.focus keys hold time in source seconds, magnification from 1× to 4× and horizontal and vertical percentages of available pan. Layout masks use fractions of the unzoomed source. Linked camera coordinates are percentages of free space and size is a percentage of the shorter image dimension. Clip start is inclusive and end is exclusive. Retain original media for editing. Never treat an archive as redacted output.

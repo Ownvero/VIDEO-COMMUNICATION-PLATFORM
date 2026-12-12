@@ -1,14 +1,59 @@
-# Ownvero build log
+# Ownvero V1 delivery register
 
-Initial state on 12 December 2026 was an empty main branch. No existing data or code. Baseline host is Apple Silicon macOS 27.2.1, Swift 6.2.3 Command Line Tools, Node 22.23.4. Shared project schema and HTTP contract defined. No release gates passed yet.
+**12 December 2026 · 0.1.0 evaluation build · production gate open.** Work started from an empty public main branch. All work can be resumed from the Git history. Run the [README verification commands](README.md#verification-and-distribution) on a clean checkout. The [release report](docs/release.md) links the detailed evidence. Local projects and publishing data are outside the source distribution.
 
-Workstreams are capture and recovery, local library and studio, transcript tools, collaboration and deployment, native packaging, and verification. Prioritise the offline record to explicit publish path. No production release until the remaining gates are verified.
+**Tested** means that at least one automated check exercised the described behaviour. **Implemented** denotes a working code path whose complete acceptance checks remain open. **Platform-verified** refers only to the specific target and action named. **Blocked** identifies a missing environment or authority. **Incomplete** means absent or missing a substantial requested capability. Each status applies to the named subset in its cell.
 
-## Integrated milestone
+## Foundation, deployment and devices
 
-- Compared eight pinned upstreams and seven products. Reference only. See docs/references.md and docs/competition.md.
-- Browser capture, local recovery, Studio, project packages, transcript tools, responsive reviews and self-hosted publishing now run together. Chromium completed the generated native MP4 to edit, archive, render, protected playback and revocation path. Camera and microphone tests used Chromium's synthetic inputs. Interrupted-tab recovery passed on the short fixture.
-- Native macOS Swift recorder and universal DMG built. See docs/macos.md for test boundaries and open risks.
-- Server verification covers SQLite and PostgreSQL operations, recovery and access controls. See docs/operations.md. The Compose container remains untested.
-- Offline Whisper adapter, scoped tools, encrypted snapshots and offline licence verification are optional. No remote AI calls.
-- Next verify packaging, browser extension, additional permission and recovery cases, accessibility and licensing artefacts. Platform builds and extended media qualification remain open. No production approval.
+| Area | Delivered | Open |
+| --- | --- | --- |
+| Reference and design work | Tested build from a clean dependency install. Implemented a seven-product [workflow matrix](docs/competition.md), eight-source [licence register](docs/references.md) and [architecture decisions](docs/architecture.md). | Incomplete comparative measurements on competitors, independent legal and codec patent review. |
+| Mac | Platform-verified on macOS 27.2.1 Apple Silicon for Swift compilation, media join, recovery, UI renders and disk image mount. Universal SwiftUI application, menu bar, SQLite library, MP4 drag out. | Blocked Intel execution and trusted release signing. Incomplete real picker, mic, live capture and hardware tests. |
+| Other OS targets | Implemented standalone web and PWA path. Tested Chromium MV3 local recorder and export on Mac. Tested responsive viewer at 390 pixels. | Incomplete native Windows Graphics Capture and audio, Linux PipeWire/portal, iOS ReplayKit and Android MediaProjection companions. Blocked native OS validation and signed installers on those targets. See [platform plan](docs/platforms.md). |
+| Shared contracts | Tested OVR1 archive import/export, source remapping, timeline, linked tracks, API, shared components, theme tokens. | Incomplete direct native project synchronization, cloud sync and automatic package migration. Mac interchanges MP4. |
+| Service | Tested Node HTTP service, SQLite and PostgreSQL, filesystem live bytes, idempotent completion, offset resume and recovered uploads. Tested local and S3-compatible encrypted snapshots. | Incomplete live S3 playback, distributed jobs, replication and hosted deployment. Compose provided. Container execution blocked by absent Docker. |
+| Encoding | Tested browser MP4, WebM, WAV and GIF plus native AVFoundation. All encoders provided by the system or browser except original JS GIF. | Incomplete explicit hardware scheduling, measured software fallback matrix, high-resolution qualification and codec clearance. |
+
+## Capture
+
+| Area | Delivered | Open |
+| --- | --- | --- |
+| Sources | Implemented Mac display/window/application picker and browser display/window/tab picker where offered. Tested generated display with synthetic webcam, microphone and shared audio. Implemented camera-only, screen-only, combined and audio-only. | Incomplete native region and multiple simultaneous displays, dedicated presentation and instant share capture flows. No named bug or AI capture mode. The matching text workflows live in Studio. |
+| Controls | Tested pause, resume, timer, stop, device cleanup and interrupted-tab recovery. Implemented countdown, device choice, input level, preview, speaker notes, auto-scroll, shortcuts, pointer and Mac click indicators. | Incomplete one-click restart, live drawing, highlighting, arrows, shapes, spotlight, live zoom, scrolling screenshots and clipboard image capture. Studio saves a still PNG. |
+| Tracks | Tested optional separate screen, webcam, microphone and shared audio sources, adjustable camera position, size, circle/square and independent audio levels. Implemented requested 720p to 2160p and 24/30/60 fps presets. | Incomplete higher native settings, draggable floating bubble, virtual backgrounds and long-session synchronization. Defaults combine sources. Requested device settings can be downscaled. |
+| Durability | Tested fragment journal, recovery, low-space refusal, Mac segment join, failed join preservation and WebM header handling. | Incomplete real full-disk and device-interruption tests, periodic Mac segments, live fragment upload during capture and durable cross-session offline upload queues before staging. Browser recovery restores available tracks individually. |
+| Privacy | Tested permission rejection handling and export masks. Implemented explicit capture and publication controls, browser and OS source selection. | Incomplete live hidden regions, application exclusion rules, automatic PII scanning and verified participant consent workflow. Obtain consent before starting. |
+
+## Studio and intelligence
+
+| Area | Delivered | Open |
+| --- | --- | --- |
+| Timeline | Tested split, ripple deletion, undo/redo, clip mapping, zoom interpolation and moved captions. Implemented trim, reorder, duplicate, stitching, insertion, thumbnail, bounded waveforms, playhead, timeline zoom and local edit history. | Incomplete dedicated replace, snapping, fully independent layer lanes, source relinking, reusable templates and named versions. |
+| Visual tools | Tested shared preview/render draw path, burned opaque mask, camera composition and zoom. Implemented padding, corners, shadow, colours, headline, landscape, portrait, square and 4:3 layouts. | Incomplete cursor telemetry, auto-zoom, cursor smoothing, click animations, camera layout automation, tracked blur, keyframed redaction, logos, timed graphics, gradients, intro/outro templates, arbitrary aspect ratio and intelligent reframing. Masks cover primary-source pixels for all clips. |
+| Sound and captions | Tested independent mute and mixdown, silence candidate logic, timed cue conversion, cut mapping, transcript import and text search. Implemented capture noise suppression request, volume, manual cue editing, burn-in and VTT/SRT downloads. | Incomplete loudness normalization, compressor, fades, offline denoiser, caption style editor, independent track offsets and timing verification over long recordings. |
+| Exports | Tested rendered WebM and MP4, GIF browser decode, WAV, editable archives, VTT/SRT transforms and PNG frame save path implemented. Progress, manual retry and cancellation implemented. | Incomplete MP3, background render queue, resumable export jobs, specialized presets and exhaustive redaction and frame-equivalence verification. Foreground rendering only. |
+| Speech and questions | Tested optional local whisper.cpp CLI with generated speech, recording search, lexical ranking of cited transcript excerpts. Implemented selectable language with a compatible model. | Incomplete bundled model setup, verified multilingual accuracy, speaker identification, semantic search, model-generated Q&A and transcript confidence UI. |
+| Drafts and editing | Tested timestamped excerpts, pattern masking and reviewable notes. Implemented summary, title suggestion, highlights, possible decisions/actions, meeting, procedure, bug and agent drafts, transcript-based cuts and silence review. | Incomplete chapter generation, automatic fillers/repetitions/mistakes, tutorials and knowledge/training article workflows, requirements/plans/stories, screenshot and interaction evidence. No external AI providers, consent/budget controls or provider quotas. No automatic paid calls. |
+
+## Sharing, workflow and operations
+
+| Area | Delivered | Open |
+| --- | --- | --- |
+| Access | Tested unlisted links, password grants, expiration, revocation, optional download attachment, range playback and protected resources. | Incomplete public listing, private account, workspace-only and recipient restrictions, signed media URLs, pre-completion playback and transcoded qualities. A link is a bearer secret. |
+| Player and review | Tested responsive playback, comments, replies, resolution, transcript search and caption delivery. Implemented timestamp links and browser player controls. | Incomplete chapters, mentions, reactions, video replies, formal review assignments, approval, acknowledgment, embeds, QR codes and custom branded thumbnail. Custom host via operator proxy. |
+| Library | Tested local projects, stars, bin and restore. Implemented tags, search across titles/notes/captions, recent ordering, grid and list, compatible MP4/WebM imports including exported files. | Incomplete folders, collections, playlists, shared knowledge spaces, activity feeds, archive tier, replacement and transfer, bulk actions and brand settings. |
+| Analytics | Tested optional anonymous open count. No tracking pixels. | Incomplete unique viewers, authenticated viewer profiles, completion, retention and engagement reports. Opens include repeated metadata reads. |
+| Workflows | Implemented general recording, import, narration, review, text-based SOP, client update and training workflows. Tested offline Gmail, Outlook, Slack, Teams, Notion, Jira, Linear and GitHub draft outputs. | Incomplete personalized sales production, meeting consent management, opt-in diagnostics, live connectors, OAuth, signed webhooks and delivery history. No messages were sent. |
+| Developers | Tested REST, Node SDK, CLI, scoped MCP search, transcript access, summary, subtitle export, project cut and operator-approved publication. | Incomplete general media rendering through MCP, full change approval UI and broad agent integration. Recording and deletion are unavailable to MCP. |
+| Identity and licensing | Tested encrypted signing keys for optional offline perpetual licence verification, configured owner/publisher roles, workspace isolation, sessions, audit and unauthorized request rejection. | Incomplete invitation flows, OIDC, SAML, account onboarding, purchases and seat enforcement. No certification or compliance claim. |
+| Security and operations | Tested upload bounds and signatures, host and origin restrictions, encrypted backups, restore and retention controls. Implemented schema initialization, health, operations, HTTPS proxy instructions and optional anonymous counters. | Incomplete independent security review, comprehensive media validation, isolated decoder service, GDPR processes, enterprise key management, migration rehearsal and external TLS verification. |
+| Design | Implemented responsive themes, keyboard shortcuts, native dialogs, reduced motion and command search. Tested accessible names on Studio controls, keyboard and mobile widths. Reviewed actual browser and native screenshots. | Incomplete WCAG 2.2 AA audit, screen reader, keyboard-only and touch-device qualification. |
+| Shipping | Tested macOS DMG, extracted self-hosted ZIP, MV3 archive, runtime SBOM, checksums and opt-in verified downloads. | Blocked Developer ID, notarization, target OS signing and Docker execution. Incomplete full platform packages, long-run drift, sustained drop target, two-hour endurance and production launch. |
+
+## Next verification sequence
+
+1. Repeat the [performance checks](docs/performance.md) on dedicated hardware and trace frame loss. Run calibrated one-hour A/V and two-hour endurance tests. Retain real measurements and failure logs.
+2. Exercise permission grants, cancellation, hardware changes, disk exhaustion, power loss and recovery with consenting testers. Verify rendered cuts, audio and mask coverage on the actual outputs.
+3. Verify Compose, real HTTPS, backup restoration, credentials, expiry and revocation in a private test deployment. Complete security, accessibility and release-licence reviews.
+4. Build the outstanding native clients on supported toolchains, complete remaining functionality in the tables, then sign, install and verify on real devices. Release approval remains open.
