@@ -1,0 +1,286 @@
+import type { Project, Source } from "./contracts.ts";
+import { id, project, defaults } from "./model.ts";
+
+const tables = [
+  "projects",
+  "chunks",
+  "pending",
+  "uploads",
+  "history",
+  "posters",
+] as const;
+type Store = (typeof tables)[number];
+const database = new Promise<IDBDatabase>((resolve, reject) => {
+  const req = indexedDB.open("ownvero", 1);
+  req.onupgradeneeded = () =>
+    tables.forEach((t) => req.result.createObjectStore(t));
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+async function transaction<T>(
+  stores: Store[],
+  write: boolean,
+  action: (table: (name: Store) => IDBObjectStore) => IDBRequest,
+): Promise<T> {
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(stores, write ? "readwrite" : "readonly");
+    tx.onabort = () => reject(tx.error || Error("Storage transaction aborted"));
+    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => resolve(request.result);
+    let request: IDBRequest;
+    try {
+      request = action((name) => tx.objectStore(name));
+    } catch (e) {
+      tx.abort();
+      reject(e);
+    }
+  });
+}
+export const get = <T>(name: Store, key: string) =>
+  transaction<T | undefined>([name], false, (t) => t(name).get(key));
+export const all = <T>(name: Store) =>
+  transaction<T[]>([name], false, (t) => t(name).getAll());
+export const put = (name: Store, key: string, value: unknown) =>
+  transaction([name], true, (t) => t(name).put(value, key));
+export const remove = (name: Store, key: string) =>
+  transaction([name], true, (t) => t(name).delete(key));
+const range = (key: string) =>
+  IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]);
+export type Pending = { source: Source; updated: number };
+export async function append(source: Source, blob: Blob) {
+  const next = {
+    ...source,
+    chunks: source.chunks + 1,
+    bytes: source.bytes + blob.size,
+  };
+  await transaction(["chunks", "pending"], true, (t) => {
+    t("chunks").add(blob, [next.id, source.chunks]);
+    return t("pending").put({ source: next, updated: Date.now() }, next.id);
+  });
+  Object.assign(source, next);
+}
+export async function media(s: Source) {
+  const chunks = await transaction<Blob[]>(["chunks"], false, (t) =>
+    t("chunks").getAll(range(s.id)),
+  );
+  if (chunks.length !== s.chunks || !chunks.length)
+    throw Error("Missing media fragments");
+  return new Blob(chunks, { type: s.mime });
+}
+export async function discard(s: Source) {
+  await transaction(["chunks", "pending", "posters"], true, (t) => {
+    t("chunks").delete(range(s.id));
+    t("posters").delete(s.id);
+    return t("pending").delete(s.id);
+  });
+}
+export async function erase(p: Project) {
+  await transaction(
+    ["projects", "chunks", "posters", "history", "uploads"],
+    true,
+    (t) => {
+      for (const s of p.sources) {
+        t("chunks").delete(range(s.id));
+        t("posters").delete(s.id);
+      }
+      t("history").delete(p.id);
+      t("uploads").delete(p.id);
+      return t("projects").delete(p.id);
+    },
+  );
+}
+export const save = (p: Project) =>
+  transaction(["projects", "pending"], true, (t) => {
+    for (const s of p.sources) t("pending").delete(s.id);
+    return t("projects").put(p, p.id);
+  });
+export function event(target: HTMLMediaElement, name: string, timeout = 12000) {
+  return new Promise<void>((resolve, reject) => {
+    const clear = () => {
+      clearTimeout(timer);
+      target.removeEventListener(name, done);
+      target.removeEventListener("error", fail);
+    };
+    const fail = () => {
+      clear();
+      reject(Error("Media could not be decoded. Try a playable WebM or MP4."));
+    };
+    const done = () => {
+      clear();
+      resolve();
+    };
+    target.addEventListener(name, done);
+    target.addEventListener("error", fail);
+    const timer = setTimeout(fail, timeout);
+  });
+}
+export async function seek(v: HTMLVideoElement, t: number) {
+  if (Math.abs(v.currentTime - t) < 0.0001 && v.readyState >= 2) return;
+  const wait = event(v, "seeked");
+  v.currentTime = t;
+  await wait;
+}
+export async function inspect(blob: Blob, s: Source) {
+  const v = document.createElement("video");
+  const url = URL.createObjectURL(blob);
+  v.muted = true;
+  v.playsInline = true;
+  try {
+    v.src = url;
+    await event(v, "loadeddata");
+    if (!Number.isFinite(v.duration)) {
+      try {
+        await seek(v, 1e7);
+      } catch {
+        if (!s.duration) throw Error("No playable duration found.");
+      }
+    }
+    if (Number.isFinite(v.duration) && v.duration > 0) s.duration = v.duration;
+    if (!(s.duration > 0)) throw Error("Recording was too short to read.");
+    s.width = v.videoWidth;
+    s.height = v.videoHeight;
+    if (!s.width) return;
+    await seek(v, Math.min(s.duration * 0.15, 0.7));
+    const c = document.createElement("canvas");
+    c.width = 480;
+    c.height = Math.round((480 * s.height) / s.width);
+    c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+    await put("posters", s.id, c.toDataURL("image/jpeg", 0.8));
+  } finally {
+    v.removeAttribute("src");
+    v.load();
+    URL.revokeObjectURL(url);
+  }
+}
+export async function finish(s: Source) {
+  const blob = await media(s);
+  await inspect(blob, s);
+  const p = project(s);
+  await save(p);
+  return p;
+}
+export async function importSource(file: File) {
+  const mime =
+    file.type || (/\.webm$/i.test(file.name) ? "video/webm" : "video/mp4");
+  const s: Source = {
+    id: id(),
+    name: file.name.replace(/\.[^.]*$/, "") || "Imported clip",
+    mime,
+    width: 0,
+    height: 0,
+    duration: 0,
+    bytes: 0,
+    chunks: 0,
+  };
+  await inspect(file, s);
+  await append(s, file);
+  return s;
+}
+export function download(file: Blob, name: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name.replace(/[\\/:*?"<>|]/g, "-");
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+// Length-prefixed UTF-8 manifest followed by the original sources in order.
+export async function pack(p: Project) {
+  const header = new TextEncoder().encode(JSON.stringify(p));
+  const size = new DataView(new ArrayBuffer(4));
+  size.setUint32(0, header.length);
+  return new Blob(
+    ["OVR1", size, header, ...(await Promise.all(p.sources.map(media)))],
+    { type: "application/octet-stream" },
+  );
+}
+export async function unpack(file: File) {
+  const size = new DataView(await file.slice(0, 8).arrayBuffer());
+  const n = size.getUint32(4);
+  if (size.getUint32(0) !== 0x4f565231 || n > 8e6)
+    throw Error("Invalid project header");
+  const p: Project = JSON.parse(await file.slice(8, 8 + n).text());
+  const l = p.edit.layout;
+  if (
+    p.version !== 1 ||
+    !p.sources.length ||
+    p.sources.length > 100 ||
+    !p.edit.clips.length ||
+    p.edit.clips.length > 10000 ||
+    ![p.title, p.notes, ...p.tags, l.title, l.background].every(
+      (x) => typeof x === "string",
+    ) ||
+    ![l.gain, l.padding, l.radius, l.ratio].every(
+      (x) => Number.isFinite(x) && x >= 0,
+    ) ||
+    l.gain > 3 ||
+    l.padding > 35 ||
+    l.radius > 100 ||
+    l.ratio > 4 ||
+    (l.ratio > 0 && l.ratio < 0.2) ||
+    !/^#[0-9a-f]{6}$/i.test(l.background) ||
+    !Array.isArray(l.masks) ||
+    l.masks.length > 100 ||
+    l.masks.some(
+      (m) =>
+        ![m.x, m.y, m.w, m.h].every(
+          (x) => Number.isFinite(x) && x >= 0 && x <= 1,
+        ),
+    ) ||
+    !Array.isArray(p.edit.cues) ||
+    p.edit.cues.some(
+      (c) =>
+        !Number.isFinite(c.start) ||
+        !Number.isFinite(c.end) ||
+        typeof c.text !== "string",
+    )
+  )
+    throw Error("Invalid project data");
+  const sources: Source[] = [];
+  let offset = 8 + n;
+  try {
+    for (const s of p.sources) {
+      if (
+        !Number.isSafeInteger(s.bytes) ||
+        s.bytes < 1 ||
+        typeof s.name !== "string" ||
+        !/^(audio|video)\/[\w.+-]+(?:;.*)?$/.test(s.mime)
+      )
+        throw Error("Invalid media descriptor");
+      const copy = await importSource(
+        new File([file.slice(offset, offset + s.bytes)], s.name + ".media", {
+          type: s.mime,
+        }),
+      );
+      sources.push(copy);
+      offset += s.bytes;
+    }
+    if (offset !== file.size) throw Error("Project size mismatch");
+    const clips = p.edit.clips.map((c) => {
+      const s = sources[p.sources.findIndex((src) => src.id === c.source)];
+      if (
+        !s ||
+        !Number.isFinite(c.start) ||
+        !Number.isFinite(c.end) ||
+        c.start < 0 ||
+        c.end <= c.start ||
+        c.end > s.duration + 0.1
+      )
+        throw Error("Invalid clip");
+      return { id: id(), source: s.id, start: c.start, end: c.end };
+    });
+    const copy = {
+      ...project(sources[0]),
+      title: p.title,
+      notes: p.notes,
+      tags: p.tags,
+      sources,
+      edit: { clips, cues: p.edit.cues, layout: { ...defaults, ...l } },
+    };
+    await save(copy);
+    return copy;
+  } catch (e) {
+    await Promise.all(sources.map(discard));
+    throw e;
+  }
+}
