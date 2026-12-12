@@ -219,9 +219,6 @@ export function draft(cues: Cue[], format: string) {
       steps
     );
   return (
-    "# " +
-    cues[0].text.slice(0, 80) +
-    "\n\n## Transcript highlights\n" +
-    summary
+    "# " + lines[0].slice(0, 80) + "\n\n## Transcript highlights\n" + summary
   );
 }

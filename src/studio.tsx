@@ -1,0 +1,1092 @@
+import { useState, useEffect, useRef } from "react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowLeftToLine,
+  Redo2,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+  Scissors,
+  Play,
+  Pause,
+  Trash2,
+  Copy,
+  Share2,
+  Download,
+  Plus,
+  Image,
+  ChevronLeft,
+  ChevronRight,
+  FileVideo,
+  Music2,
+  Subtitles,
+  Check,
+  Clock3,
+  SquareDashed,
+  FolderOpen,
+  Film,
+  RefreshCw,
+  Search,
+  Star,
+} from "lucide-react";
+import type { Project, Edit, Source, Layout, Cue } from "./contracts.ts";
+import {
+  fmt,
+  bytes,
+  duration,
+  locate,
+  split,
+  cut,
+  arrange,
+  clip,
+  id,
+  subtitles,
+  parseCues,
+  draft,
+  defaults,
+} from "./model.ts";
+import { Publish } from "./share.tsx";
+import {
+  load,
+  paint,
+  play,
+  render,
+  dimensions,
+  decoded,
+  original,
+} from "./render.ts";
+import type { Deck, Format } from "./render.ts";
+import {
+  save,
+  importSource,
+  get,
+  put,
+  download,
+  pack,
+  media,
+} from "./store.ts";
+import { mimeFor } from "./capture.ts";
+import {
+  Icon,
+  Theme,
+  Modal,
+  Slider,
+  Poster,
+  errorText,
+  Notice,
+  extension,
+  useEscapeError,
+} from "./ui.tsx";
+function Export({ p, close }: { p: Project; close: () => void }) {
+  const [progress, update] = useState<number>(),
+    [format, choose] = useState("");
+  const scope = useRef(new AbortController());
+  const { error, run } = useEscapeError();
+  useEffect(() => () => scope.current.abort(), []);
+  const formats: Format[] = [];
+  if (mimeFor().includes("webm")) formats.push("WebM");
+  if (mimeFor(false, true)) formats.push("MP4");
+  formats.push("WAV");
+  if (duration(p.edit.clips) <= 30) formats.push("GIF");
+  function start(f: string) {
+    run(async () => {
+      update(0);
+      choose(f);
+      try {
+        let blob: Blob;
+        if (f === "ownvero") blob = await pack(p);
+        else if (f === "SRT" || f === "VTT")
+          blob = new Blob([subtitles(p.edit.cues, f === "SRT")], {
+            type: "text/plain",
+          });
+        else if (original(p) && p.sources[0].mime.includes(f.toLowerCase()))
+          blob = await media(p.sources[0]);
+        else blob = await render(p, f as Format, scope.current.signal, update);
+        if (!scope.current.signal.aborted) {
+          download(blob, p.title + "." + f.toLowerCase());
+          close();
+        }
+      } finally {
+        update(undefined);
+      }
+    });
+  }
+  return (
+    <Modal title="Export" close={close}>
+      <div className="stack">
+        <Notice error={error} />
+        {progress !== undefined ? (
+          <>
+            <p>
+              Creating {format} · {Math.round(progress * 100)}%
+            </p>
+            <progress value={progress} max={1} />
+            <button onClick={close}>Cancel export</button>
+          </>
+        ) : (
+          <>
+            <p>
+              Save on this device. Edited video renders in real time. Keep
+              Studio visible.
+            </p>
+            <div className="row wrap">
+              {formats.map((f) => (
+                <button key={f} onClick={() => start(f)}>
+                  <Download />
+                  {f}
+                </button>
+              ))}
+            </div>
+            <small>
+              WAV requires decodable audio and up to 10 minutes. GIF is
+              available for clips up to 30 seconds.
+            </small>
+            {p.edit.cues.length > 0 && (
+              <div className="row">
+                <button onClick={() => start("SRT")}>SRT captions</button>
+                <button onClick={() => start("VTT")}>VTT captions</button>
+              </div>
+            )}
+            <hr />
+            <button onClick={() => start("ownvero")}>
+              <FolderOpen />
+              Editable project
+            </button>
+            <small>
+              Includes all original files, even trimmed or masked material. Keep
+              this archive private.
+            </small>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+function Wave({ s, start, end }: { s: Source; start: number; end: number }) {
+  const [d, set] = useState("");
+  useEffect(() => {
+    let active = true;
+    if (s.bytes < 50 * 1024 ** 2 && s.duration <= 300)
+      void decoded(s)
+        .then((b) => {
+          if (!active) return;
+          const samples = b.getChannelData(0),
+            step = samples.length / 160;
+          let path = "";
+          for (let i = 0; i < 160; i++) {
+            let peak = 0;
+            for (
+              let j = Math.floor(i * step);
+              j < (i + 1) * step;
+              j += Math.max(1, Math.floor(step / 500))
+            )
+              peak = Math.max(peak, Math.abs(samples[j] || 0));
+            path +=
+              "M" + i + " " + (10 - peak * 10) + "v" + Math.max(0.4, peak * 20);
+          }
+          set(path);
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [s.id]);
+  return d ? (
+    <svg
+      preserveAspectRatio="none"
+      viewBox={
+        (160 * start) / s.duration +
+        " 0 " +
+        (160 * (end - start)) / s.duration +
+        " 20"
+      }
+    >
+      <path d={d} stroke="currentColor" strokeWidth=".65" />
+    </svg>
+  ) : null;
+}
+type InspectorProps = {
+  p: Project;
+  update: (changes: Partial<Project>) => void;
+  change: (e: Edit) => void;
+  jump: (n: number) => void;
+  time: number;
+};
+function Inspector({ p, change, jump, time, update }: InspectorProps) {
+  const [tab, select] = useState("Canvas"),
+    [q, search] = useState(""),
+    [kind, choose] = useState("Summary");
+  const { error, run } = useEscapeError();
+  const { edit } = p,
+    { layout: l, cues } = edit,
+    total = duration(edit.clips);
+  const layout = (v: Partial<Layout>) =>
+    change({ ...edit, layout: { ...l, ...v } });
+  const setCues = (c: Cue[]) => change({ ...edit, cues: c });
+  const file = useRef<HTMLInputElement>(null);
+  return (
+    <aside className="inspector stack">
+      <div className="tabs">
+        {["Canvas", "Captions", "Notes"].map((n) => (
+          <button aria-pressed={n === tab} onClick={() => select(n)} key={n}>
+            {n}
+          </button>
+        ))}
+      </div>
+      <Notice error={error} />
+      {tab === "Canvas" ? (
+        <>
+          <label>
+            Aspect ratio
+            <select
+              value={l.ratio}
+              onChange={(e) => layout({ ratio: +e.target.value })}
+            >
+              <option value={0}>Original</option>
+              <option value={16 / 9}>Landscape · 16:9</option>
+              <option value={9 / 16}>Portrait · 9:16</option>
+              <option value={1}>Square · 1:1</option>
+              <option value={4 / 3}>Standard · 4:3</option>
+            </select>
+          </label>
+          <div className="stack tight">
+            <span>Background</span>
+            <div className="row swatches">
+              {["#21212a", "#fcf4df", "#ff745d", "#8f90ee", "#70cab1"].map(
+                (color) => (
+                  <button
+                    key={color}
+                    title={color}
+                    aria-label={"Background " + color}
+                    style={{ background: color }}
+                    aria-pressed={color === l.background}
+                    onClick={() =>
+                      layout({ background: color, padding: l.padding || 7 })
+                    }
+                  />
+                ),
+              )}
+              <input
+                aria-label="Custom colour"
+                type="color"
+                value={l.background}
+                onChange={(e) =>
+                  layout({
+                    background: e.target.value,
+                    padding: l.padding || 7,
+                  })
+                }
+              />
+            </div>
+          </div>
+          <Slider
+            name="Padding"
+            value={l.padding}
+            min={0}
+            max={30}
+            suffix="%"
+            change={(padding) => layout({ padding })}
+          />
+          <Slider
+            name="Corners"
+            value={l.radius}
+            min={0}
+            max={80}
+            change={(radius) => layout({ radius })}
+          />
+          <label>
+            Text overlay
+            <input
+              placeholder="Add a headline"
+              value={l.title}
+              maxLength={140}
+              onChange={(e) => layout({ title: e.target.value })}
+            />
+          </label>
+          <Slider
+            name="Volume"
+            value={l.gain * 100}
+            min={0}
+            max={100}
+            suffix="%"
+            change={(v) => layout({ gain: v / 100 })}
+          />
+          <hr />
+          <button
+            onClick={() =>
+              layout({
+                masks: [...l.masks, { x: 0.1, y: 0.1, w: 0.3, h: 0.2 }],
+              })
+            }
+          >
+            <SquareDashed />
+            Add privacy mask
+          </button>
+          {l.masks.length > 0 && (
+            <small>
+              Applied to every clip. Review all frames before sharing. Audio and
+              transcripts are separate.
+            </small>
+          )}
+          {l.masks.map((m, i) => (
+            <div className="stack tight mask" key={i}>
+              <div className="between">
+                <strong>Mask {i + 1}</strong>
+                <Icon
+                  label="Remove mask"
+                  onClick={() =>
+                    layout({ masks: l.masks.filter((_, j) => i !== j) })
+                  }
+                >
+                  <Trash2 />
+                </Icon>
+              </div>
+              {(["x", "y", "w", "h"] as const).map((key, j) => (
+                <Slider
+                  key={key}
+                  name={["Left", "Top", "Width", "Height"][j]}
+                  value={m[key] * 100}
+                  min={j < 2 ? 0 : 1}
+                  max={j < 2 ? 99 : 100}
+                  suffix="%"
+                  change={(v) =>
+                    layout({
+                      masks: l.masks.map((a, k) =>
+                        k === i ? { ...a, [key]: v / 100 } : a,
+                      ),
+                    })
+                  }
+                />
+              ))}
+            </div>
+          ))}
+          <button
+            className="text"
+            onClick={() => {
+              if (
+                !l.masks.length ||
+                confirm("Reset canvas and remove all masks?")
+              )
+                layout(defaults);
+            }}
+          >
+            Reset canvas
+          </button>
+        </>
+      ) : tab === "Captions" ? (
+        <>
+          <input
+            hidden
+            ref={file}
+            type="file"
+            accept=".srt,.vtt"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f)
+                run(async () => {
+                  if (f.size > 2e6) throw Error("Choose subtitles under 2 MB.");
+                  const next = parseCues(await f.text(), total);
+                  if (!cues.length || confirm("Replace existing captions?"))
+                    setCues(next);
+                });
+            }}
+          />
+          <button onClick={() => file.current?.click()}>
+            <Subtitles />
+            Import SRT or VTT
+          </button>
+          <button
+            onClick={() => {
+              if (time < total)
+                setCues(
+                  [
+                    ...cues,
+                    {
+                      start: time,
+                      end: Math.min(time + 2, total),
+                      text: "Caption",
+                    },
+                  ].sort((a, b) => a.start - b.start),
+                );
+            }}
+            disabled={time >= total}
+          >
+            <Plus />
+            Caption at playhead
+          </button>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={l.captions}
+              onChange={(e) => layout({ captions: e.target.checked })}
+            />
+            Burn into video
+          </label>
+          {!!cues.length && (
+            <input
+              placeholder="Search transcript"
+              aria-label="Search transcript"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+          )}
+          {cues.map((c, i) => {
+            if (!c.text.toLowerCase().includes(q.toLowerCase())) return null;
+            const editCue = (v: Partial<Cue>) =>
+              setCues(cues.map((a, k) => (i === k ? { ...a, ...v } : a)));
+            return (
+              <div key={i} className="stack tight mask">
+                <div className="between">
+                  <button className="text" onClick={() => jump(c.start)}>
+                    {fmt(c.start, true)}
+                  </button>
+                  <Icon
+                    label="Delete caption"
+                    onClick={() => setCues(cues.filter((_, k) => i !== k))}
+                  >
+                    <Trash2 />
+                  </Icon>
+                </div>
+                <textarea
+                  aria-label="Caption text"
+                  value={c.text}
+                  onChange={(e) => editCue({ text: e.target.value })}
+                />
+                <div className="row">
+                  {(["start", "end"] as const).map((k) => (
+                    <label key={k}>
+                      {k} (s)
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.01}
+                        max={total}
+                        key={c[k]}
+                        defaultValue={+c[k].toFixed(3)}
+                        onBlur={(e) => {
+                          const v = +e.target.value;
+                          if (
+                            v >= 0 &&
+                            v <= total &&
+                            (k === "start" ? v < c.end : v > c.start)
+                          )
+                            editCue({ [k]: v });
+                          else e.target.value = String(c[k]);
+                        }}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <button
+                  className="text"
+                  onClick={() => change(cut(edit, c.start, c.end))}
+                  disabled={c.start === 0 && c.end >= total}
+                >
+                  Cut this section
+                </button>
+              </div>
+            );
+          })}
+        </>
+      ) : (
+        <>
+          <label>
+            Tags
+            <input
+              placeholder="Demo, onboarding"
+              defaultValue={p.tags.join(", ")}
+              onBlur={(e) =>
+                update({
+                  tags: [
+                    ...new Set(
+                      e.target.value
+                        .split(",")
+                        .map((x) => x.trim())
+                        .filter(Boolean),
+                    ),
+                  ],
+                })
+              }
+            />
+          </label>
+          <label>
+            Draft from transcript
+            <select value={kind} onChange={(e) => choose(e.target.value)}>
+              {[
+                "Summary",
+                "Meeting notes",
+                "Procedure",
+                "Bug report",
+                "Agent instructions",
+              ].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            disabled={!cues.length}
+            onClick={() =>
+              update({
+                notes: [p.notes, draft(cues, kind)]
+                  .filter(Boolean)
+                  .join("\n\n"),
+              })
+            }
+          >
+            Append draft
+          </button>
+          <small>
+            {cues.length
+              ? "Local rules select transcript excerpts. Review inferences and sensitive data."
+              : "Import or add captions to generate a draft."}
+          </small>
+          <label>
+            Private notes
+            <textarea
+              rows={12}
+              value={p.notes}
+              onChange={(e) => update({ notes: e.target.value })}
+            />
+          </label>
+          <button
+            disabled={!p.notes}
+            onClick={() =>
+              download(
+                new Blob([p.notes], { type: "text/plain" }),
+                p.title + ".txt",
+              )
+            }
+          >
+            Save notes
+          </button>
+        </>
+      )}
+    </aside>
+  );
+}
+export function Studio({
+  initial,
+  back,
+}: {
+  initial: Project;
+  back: () => void;
+}) {
+  const [p, set] = useState(initial),
+    [history, past] = useState<Edit[]>([]),
+    [future, ahead] = useState<Edit[]>([]);
+  const [time, clock] = useState(0),
+    [isPlaying, playing] = useState(false),
+    [zoom, magnify] = useState(1),
+    [deck, ready] = useState<Deck>();
+  const [panel, show] = useState(""),
+    [status, report] = useState("Saved locally"),
+    [busy, loading] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null),
+    file = useRef<HTMLInputElement>(null),
+    transport = useRef<AbortController | null>(null);
+  const { error, set: warn, run } = useEscapeError();
+  const { edit } = p,
+    { clips } = edit,
+    total = duration(clips),
+    { index, offset, clip: current } = locate(clips, time);
+  const [width, height] = dimensions(p.sources[0], edit, 1080);
+  const source = (id: string) => p.sources.find((s) => s.id === id)!;
+  useEffect(() => {
+    void get<Edit[]>("history", p.id).then((h) => {
+      if (h) past(h);
+    });
+  }, []);
+  useEffect(() => {
+    const scope = new AbortController();
+    ready(undefined);
+    load(p.sources, scope.signal)
+      .then((d) => {
+        if (!scope.signal.aborted) ready(d);
+      })
+      .catch((e) => {
+        if (!scope.signal.aborted) warn(errorText(e));
+      });
+    return () => {
+      scope.abort();
+      transport.current?.abort();
+    };
+  }, [p.sources]);
+  useEffect(() => {
+    if (isPlaying || !deck) return;
+    const scope = new AbortController();
+    paint(
+      deck,
+      canvas.current!.getContext("2d")!,
+      edit,
+      time,
+      scope.signal,
+    ).catch((e) => {
+      if (!scope.signal.aborted) warn(errorText(e));
+    });
+    return () => scope.abort();
+  }, [deck, time, edit, isPlaying]);
+  function pause() {
+    transport.current?.abort();
+    playing(false);
+  }
+  function jump(n: number) {
+    pause();
+    clock(Math.max(0, Math.min(total, n)));
+  }
+  function toggle() {
+    if (isPlaying) {
+      pause();
+      return;
+    }
+    if (!deck) return;
+    const scope = (transport.current = new AbortController());
+    playing(true);
+    play(
+      deck,
+      canvas.current!.getContext("2d")!,
+      edit,
+      time >= total - 0.01 ? 0 : time,
+      scope.signal,
+      clock,
+    )
+      .catch((e) => {
+        if (!scope.signal.aborted) warn(errorText(e));
+      })
+      .finally(() => {
+        if (!scope.signal.aborted) playing(false);
+      });
+  }
+  const revision = useRef(0);
+  function update(changes: Partial<Project>, stack = history) {
+    const next = { ...p, ...changes, updated: Date.now() };
+    const token = ++revision.current;
+    set(next);
+    report("Saving…");
+    Promise.all([save(next), put("history", p.id, stack)]).then(
+      () => {
+        if (revision.current === token) report("Saved locally");
+      },
+      (e) => {
+        report("Save failed");
+        warn(errorText(e));
+      },
+    );
+  }
+  function change(
+    next: Edit,
+    at = time,
+    sources = p.sources,
+    stack = [...history.slice(-39), edit],
+    redo: Edit[] = [],
+  ) {
+    if (next === edit) return;
+    pause();
+    clock(Math.max(0, Math.min(duration(next.clips), at)));
+    past(stack);
+    ahead(redo);
+    update({ edit: next, sources }, stack);
+  }
+  function undo() {
+    if (history.length)
+      change(history.at(-1)!, time, p.sources, history.slice(0, -1), [
+        edit,
+        ...future,
+      ]);
+  }
+  function redo() {
+    if (future.length)
+      change(future[0], time, p.sources, [...history, edit], future.slice(1));
+  }
+  function remove() {
+    if (clips.length > 1)
+      change(
+        arrange(
+          edit,
+          clips.filter((_, i) => i !== index),
+        ),
+        offset,
+      );
+  }
+  function move(dir: number) {
+    const arr = [...clips];
+    arr.splice(index, 1);
+    arr.splice(index + dir, 0, current);
+    change(arrange(edit, arr), duration(arr.slice(0, index + dir)) + 0.001);
+  }
+  function add(s: Source, insert = false) {
+    const arr = [...clips],
+      pos = insert ? index + 1 : clips.length;
+    arr.splice(pos, 0, clip(s));
+    change(
+      arrange(edit, arr),
+      duration(arr.slice(0, pos)) + 0.001,
+      p.sources.includes(s) ? p.sources : [...p.sources, s],
+    );
+  }
+  useEffect(() => {
+    function keys(e: KeyboardEvent) {
+      if (
+        panel ||
+        busy ||
+        (e.target as HTMLElement).matches(
+          "input,textarea,select,button,[contenteditable]",
+        )
+      )
+        return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        toggle();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (e.key === "s") change(split(edit, time));
+      else if (e.key === "ArrowLeft" || e.key === "ArrowRight")
+        jump(
+          time + (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 1 : 1 / 30),
+        );
+      else if (e.key === "Delete" || e.key === "Backspace") remove();
+    }
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  });
+  const selected = source(current.source);
+  return (
+    <div className="studio">
+      <header className="row">
+        <Icon
+          label="Back to library"
+          onClick={() => {
+            if (
+              status === "Saved locally" ||
+              confirm("Edits may be unsaved. Leave Studio?")
+            )
+              back();
+          }}
+        >
+          <ArrowLeft />
+        </Icon>
+        <img src="/icon.svg" alt="Ownvero" width="26" />
+        <input
+          className="title"
+          aria-label="Project title"
+          maxLength={140}
+          value={p.title}
+          onBlur={() => {
+            if (!p.title.trim()) update({ title: "Untitled video" });
+          }}
+          onChange={(e) => update({ title: e.target.value })}
+        />
+        <small className="saved">
+          <Check />
+          {status}
+        </small>
+        <div className="grow" />
+        <Icon label="Undo" disabled={!history.length} onClick={undo}>
+          <Undo2 />
+        </Icon>
+        <Icon label="Redo" disabled={!future.length} onClick={redo}>
+          <Redo2 />
+        </Icon>
+        <Theme />
+        <button
+          onClick={() => {
+            pause();
+            show("Export");
+          }}
+        >
+          <Download />
+          Export
+        </button>
+        {!extension && (
+          <button
+            className="primary"
+            onClick={() => {
+              pause();
+              show("Share");
+            }}
+          >
+            <Share2 />
+            Share
+          </button>
+        )}
+      </header>
+      {error && (
+        <div className="studioError between">
+          <Notice error={error} />
+          <button onClick={() => warn("")}>Dismiss</button>
+        </div>
+      )}
+      <div className="desk">
+        <aside className="media stack">
+          <div className="between">
+            <h3>Media</h3>
+            <Icon
+              label="Import clip"
+              disabled={busy}
+              onClick={() => file.current?.click()}
+            >
+              <Plus />
+            </Icon>
+          </div>
+          <input
+            ref={file}
+            type="file"
+            accept="video/*,audio/*"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) {
+                pause();
+                loading(true);
+                run(async () => {
+                  try {
+                    add(await importSource(f));
+                  } finally {
+                    loading(false);
+                  }
+                });
+              }
+            }}
+          />
+          {busy && <small>Reading file…</small>}
+          {p.sources.map((s) => (
+            <div className="asset" key={s.id}>
+              <div className="thumb">
+                <Poster source={s.id} />
+                <time>{fmt(s.duration)}</time>
+              </div>
+              <strong title={s.name}>{s.name}</strong>
+              <small>
+                {s.width ? s.width + " × " + s.height : "Audio"} ·{" "}
+                {bytes(s.bytes)}
+              </small>
+              <button className="text" onClick={() => add(s, true)}>
+                <Plus />
+                Insert after clip
+              </button>
+            </div>
+          ))}
+          <small>
+            Imports stay on this device. Select a clip on the timeline to edit
+            it.
+          </small>
+        </aside>
+        <section className="stage">
+          <div className="canvasWrap">
+            <canvas
+              aria-label="Video preview"
+              ref={canvas}
+              width={width}
+              height={height}
+              onClick={toggle}
+            />
+          </div>
+          <div className="row transport">
+            <Icon label="Go to start" onClick={() => jump(0)}>
+              <ArrowLeftToLine />
+            </Icon>
+            <Icon
+              className="play"
+              label={isPlaying ? "Pause" : "Play"}
+              disabled={!deck}
+              onClick={toggle}
+            >
+              {isPlaying ? <Pause /> : <Play fill="currentColor" />}
+            </Icon>
+            <time>
+              {fmt(time, true)} <span>/ {fmt(total, true)}</span>
+            </time>
+            <Icon
+              label="Save current frame"
+              disabled={!deck}
+              onClick={() =>
+                canvas.current!.toBlob(
+                  (b) =>
+                    b && download(b, p.title + " " + fmt(time, true) + ".png"),
+                )
+              }
+            >
+              <Image />
+            </Icon>
+          </div>
+        </section>
+        <Inspector {...{ p, update, change, jump, time }} />
+      </div>
+      <section className="timeline">
+        <div className="row toolbar">
+          <button
+            disabled={split(edit, time) === edit}
+            onClick={() => change(split(edit, time))}
+          >
+            <Scissors />
+            Split
+          </button>
+          <Icon
+            label="Duplicate clip"
+            onClick={() => {
+              const a = [...clips];
+              a.splice(index + 1, 0, {
+                ...current,
+                id: id(),
+                from: current.id,
+              } as typeof current);
+              change(
+                arrange(edit, a),
+                offset + current.end - current.start + 0.001,
+              );
+            }}
+          >
+            <Copy />
+          </Icon>
+          <Icon
+            label="Delete clip"
+            onClick={remove}
+            disabled={clips.length === 1}
+          >
+            <Trash2 />
+          </Icon>
+          <Icon
+            label="Move clip left"
+            onClick={() => move(-1)}
+            disabled={!index}
+          >
+            <ChevronLeft />
+          </Icon>
+          <Icon
+            label="Move clip right"
+            onClick={() => move(1)}
+            disabled={index === clips.length - 1}
+          >
+            <ChevronRight />
+          </Icon>
+          <div className="trim row">
+            {(["start", "end"] as const).map((k) => (
+              <label key={k}>
+                {k === "start" ? "In" : "Out"}
+                <input
+                  aria-label={k === "start" ? "Trim start" : "Trim end"}
+                  type="number"
+                  step=".01"
+                  min={0}
+                  max={selected.duration}
+                  key={current.id + current[k]}
+                  defaultValue={+current[k].toFixed(3)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  onBlur={(e) => {
+                    const v = +e.target.value;
+                    if (
+                      v >= 0 &&
+                      v <= selected.duration + 0.0005 &&
+                      (k === "start"
+                        ? v < current.end - 0.04
+                        : v > current.start + 0.04) &&
+                      Math.abs(current[k] - v) > 0.0005
+                    )
+                      change(
+                        arrange(
+                          edit,
+                          clips.map((c, i) =>
+                            index === i
+                              ? { ...c, [k]: Math.min(v, selected.duration) }
+                              : c,
+                          ),
+                        ),
+                        offset + 0.001,
+                      );
+                    else e.target.value = String(+current[k].toFixed(3));
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+          <div className="grow" />
+          <Icon
+            label="Zoom out timeline"
+            onClick={() => magnify(zoom / 2)}
+            disabled={zoom === 1}
+          >
+            <ZoomOut />
+          </Icon>
+          <Icon
+            label="Zoom in timeline"
+            onClick={() => magnify(zoom * 2)}
+            disabled={zoom >= 16}
+          >
+            <ZoomIn />
+          </Icon>
+        </div>
+        <div className="tracks">
+          <div style={{ width: zoom * 100 + "%" }} className="ruler">
+            <div className="between">
+              {Array.from({ length: 8 * zoom + 1 }, (_, i) => (
+                <time key={i}>{fmt((total * i) / (8 * zoom), total < 10)}</time>
+              ))}
+            </div>
+            <input
+              aria-label="Playhead"
+              type="range"
+              min={0}
+              max={total}
+              step={0.001}
+              value={time}
+              onChange={(e) => jump(+e.target.value)}
+            />
+            <div className="clips">
+              {clips.map((c, i) => (
+                <button
+                  key={c.id}
+                  className="clip"
+                  aria-label={"Clip " + (i + 1)}
+                  aria-pressed={index === i}
+                  style={{ width: (100 * (c.end - c.start)) / total + "%" }}
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    jump(
+                      duration(clips.slice(0, i)) +
+                        (c.end - c.start) *
+                          (e.detail ? (e.clientX - r.left) / r.width : 0.01),
+                    );
+                  }}
+                >
+                  <span>
+                    <Poster source={c.source} />
+                    {source(c.source).name}
+                  </span>
+                  <div className="wave">
+                    <Wave s={source(c.source)} start={c.start} end={c.end} />
+                  </div>
+                </button>
+              ))}
+            </div>
+            <div className="cueTrack">
+              {edit.cues.map((c, i) => (
+                <button
+                  key={i}
+                  onClick={() => jump(c.start)}
+                  style={{
+                    left: (100 * c.start) / total + "%",
+                    width: (100 * (c.end - c.start)) / total + "%",
+                  }}
+                >
+                  {c.text}
+                </button>
+              ))}
+            </div>
+            <div
+              className="cursor"
+              style={{ left: (100 * time) / total + "%" }}
+            />
+          </div>
+        </div>
+      </section>
+      {panel === "Export" && <Export p={p} close={() => show("")} />}
+      {panel === "Share" && <Publish p={p} close={() => show("")} />}
+    </div>
+  );
+}

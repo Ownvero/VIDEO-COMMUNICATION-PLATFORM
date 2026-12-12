@@ -1,0 +1,372 @@
+import { GIFEncoder, quantize, applyPalette } from "gifenc";
+import { duration, defaults, locate } from "./model.ts";
+import type { Project, Source, Edit } from "./contracts.ts";
+import { event, media, seek } from "./store.ts";
+import { mimeFor, release } from "./capture.ts";
+
+export type Deck = Map<string, HTMLVideoElement>;
+export async function load(sources: Source[], signal: AbortSignal) {
+  const deck: Deck = new Map();
+  const dispose = () =>
+    deck.forEach((v) => {
+      v.pause();
+      URL.revokeObjectURL(v.src);
+      v.removeAttribute("src");
+      v.load();
+    });
+  signal.addEventListener("abort", dispose, { once: true });
+  try {
+    for (const s of sources) {
+      const b = await media(s);
+      signal.throwIfAborted();
+      const v = document.createElement("video");
+      deck.set(s.id, v);
+      v.playsInline = true;
+      v.preload = "auto";
+      v.src = URL.createObjectURL(b);
+      await event(v, "loadeddata");
+      if (!Number.isFinite(v.duration)) {
+        await seek(v, 1e7);
+        await seek(v, 0);
+      }
+    }
+    return deck;
+  } catch (e) {
+    dispose();
+    throw e;
+  }
+}
+export function dimensions(s: Source, edit: Edit, max = 2160) {
+  const ratio = edit.layout.ratio || (s.width || 1280) / (s.height || 720);
+  const h = Math.min(s.height || 720, max, 3840 / ratio);
+  return [
+    Math.max(2, Math.round((h * ratio) / 2) * 2),
+    Math.max(2, Math.round(h / 2) * 2),
+  ];
+}
+export function draw(
+  ctx: CanvasRenderingContext2D,
+  v: HTMLVideoElement,
+  edit: Edit,
+  t: number,
+) {
+  const { width: w, height: h } = ctx.canvas,
+    l = edit.layout;
+  ctx.fillStyle = l.background;
+  ctx.fillRect(0, 0, w, h);
+  if (v.videoWidth && v.readyState >= 2) {
+    const scale =
+      (1 - (l.padding / 100) * 2) *
+      Math.min(w / v.videoWidth, h / v.videoHeight);
+    const sw = v.videoWidth * scale,
+      sh = v.videoHeight * scale,
+      x = (w - sw) / 2,
+      y = (h - sh) / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(x, y, sw, sh, (l.radius * h) / 720);
+    if (l.padding) {
+      ctx.shadowColor = "#0007";
+      ctx.shadowBlur = h * 0.05;
+      ctx.shadowOffsetY = h * 0.02;
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+    }
+    ctx.clip();
+    ctx.drawImage(v, x, y, sw, sh);
+    ctx.fillStyle = "#000";
+    for (const m of l.masks) {
+      // Round outward so fractional edge samples are also occluded.
+      ctx.fillRect(
+        Math.floor(x + sw * m.x) - 1,
+        Math.floor(y + sh * m.y) - 1,
+        Math.ceil(sw * m.w) + 3,
+        Math.ceil(sh * m.h) + 3,
+      );
+    }
+    ctx.restore();
+  }
+  const size = Math.min(w / 20, h / 24);
+  ctx.font = "600 " + size + "px system-ui";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  function label(text: string, y: number) {
+    const bw = Math.min(w * 0.94, ctx.measureText(text).width + size);
+    ctx.fillStyle = "rgba(0,0,0,0.85)";
+    ctx.beginPath();
+    ctx.roundRect((w - bw) / 2, y - size * 0.85, bw, size * 1.7, size * 0.2);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.fillText(text, w / 2, y, w * 0.9);
+  }
+  if (!v.videoWidth && !l.title) {
+    ctx.fillStyle = "#fff";
+    ctx.fillText("Audio  /  " + Math.floor(t) + "s", w / 2, h / 2);
+  }
+  if (l.title) label(l.title, h * 0.1);
+  if (l.captions) {
+    const cue = edit.cues.find((c) => c.start <= t && t < c.end);
+    if (cue) label(cue.text, h * 0.89);
+  }
+}
+export async function paint(
+  deck: Deck,
+  ctx: CanvasRenderingContext2D,
+  edit: Edit,
+  t: number,
+  signal: AbortSignal,
+) {
+  const { clip, at } = locate(edit.clips, t),
+    v = deck.get(clip.source)!;
+  await seek(v, Math.max(clip.start, Math.min(at, clip.end - 0.01)));
+  signal.throwIfAborted();
+  draw(ctx, v, edit, t);
+}
+// Both preview and recording use the decoded media clock. Pause the encoder at cuts.
+export async function play(
+  deck: Deck,
+  ctx: CanvasRenderingContext2D,
+  edit: Edit,
+  start: number,
+  signal: AbortSignal,
+  tick: (n: number) => void,
+  rec?: MediaRecorder,
+) {
+  let base = 0;
+  const stop = () => deck.forEach((v) => v.pause());
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    for (const c of edit.clips) {
+      const end = base + c.end - c.start;
+      if (start >= end) {
+        base = end;
+        continue;
+      }
+      signal.throwIfAborted();
+      const v = deck.get(c.source)!;
+      if (!rec) v.volume = Math.min(edit.layout.gain, 1);
+      await seek(v, c.start + Math.max(0, start - base));
+      signal.throwIfAborted();
+      draw(ctx, v, edit, Math.max(start, base));
+      if (rec?.state === "inactive") rec.start(1000);
+      else if (rec?.state === "paused") rec.resume();
+      await v.play();
+      await new Promise<void>((resolve, reject) => {
+        let raf = 0,
+          last = performance.now(),
+          at = v.currentTime;
+        const finish = (error?: Error) => {
+          cancelAnimationFrame(raf);
+          signal.removeEventListener("abort", abort);
+          v.pause();
+          if (rec?.state === "recording") rec.pause();
+          if (error) reject(error);
+          else resolve();
+        };
+        const abort = () => finish(new DOMException("Stopped", "AbortError"));
+        const frame = () => {
+          if (signal.aborted) return abort();
+          if (v.error || performance.now() - last > 10000)
+            return finish(Error("Playback stalled. Check the source."));
+          if (v.currentTime !== at) {
+            last = performance.now();
+            at = v.currentTime;
+          }
+          if (at >= c.end || v.ended) {
+            tick(end);
+            return finish();
+          }
+          const t = base + at - c.start;
+          draw(ctx, v, edit, t);
+          tick(t);
+          raf = requestAnimationFrame(frame);
+        };
+        signal.addEventListener("abort", abort, { once: true });
+        frame();
+      });
+      base = end;
+    }
+  } finally {
+    signal.removeEventListener("abort", stop);
+    stop();
+  }
+}
+export function original(p: Project) {
+  const c = p.edit.clips[0],
+    s = p.sources[0];
+  return (
+    p.edit.clips.length === 1 &&
+    s.id === c.source &&
+    c.start === 0 &&
+    s.duration === c.end &&
+    JSON.stringify(p.edit.layout) === JSON.stringify(defaults) &&
+    /^(audio|video)\/(webm|mp4)\b/.test(s.mime)
+  );
+}
+export type Format = "WebM" | "MP4" | "GIF" | "WAV";
+export async function render(
+  p: Project,
+  format: Format,
+  signal: AbortSignal,
+  progress: (value: number) => void,
+) {
+  const { edit } = p,
+    total = duration(edit.clips);
+  if (format === "WAV") return wav(p, signal, progress);
+  const scope = new AbortController();
+  signal.addEventListener("abort", () => scope.abort(), { once: true });
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = dimensions(
+    p.sources[0],
+    edit,
+    format === "GIF" ? 360 : 2160,
+  );
+  const ctx = canvas.getContext("2d", {
+    alpha: false,
+    willReadFrequently: format === "GIF",
+  })!;
+  let stream: MediaStream | undefined,
+    context: AudioContext | undefined,
+    rec: MediaRecorder | undefined;
+  const onHide = () => {
+    if (document.hidden)
+      scope.abort(Error("Keep Studio visible while rendering. Please retry."));
+  };
+  document.addEventListener("visibilitychange", onHide);
+  try {
+    const deck = await load(p.sources, scope.signal);
+    if (format === "GIF") {
+      if (total > 30) throw Error("Trim GIFs to 30 seconds or less.");
+      const gif = GIFEncoder();
+      for (let i = 0; i < total * 10; i++) {
+        await paint(deck, ctx, edit, i / 10, scope.signal);
+        const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data,
+          palette = quantize(rgba, 128);
+        gif.writeFrame(
+          applyPalette(rgba, palette),
+          canvas.width,
+          canvas.height,
+          { palette, delay: 100 },
+        );
+        progress(i / (total * 10));
+      }
+      gif.finish();
+      return new Blob([gif.bytes()], { type: "image/gif" });
+    }
+    const mime = mimeFor(false, format === "MP4");
+    if (!mime || !mime.includes(format.toLowerCase()))
+      throw Error("This encoder is unavailable.");
+    stream = canvas.captureStream(30);
+    context = new AudioContext();
+    await context.resume();
+    const dest = context.createMediaStreamDestination();
+    const gain = context.createGain();
+    gain.gain.value = edit.layout.gain;
+    gain.connect(dest);
+    for (const v of deck.values())
+      context.createMediaElementSource(v).connect(gain);
+    stream.addTrack(dest.stream.getAudioTracks()[0]);
+    rec = new MediaRecorder(stream, {
+      mimeType: mime,
+      videoBitsPerSecond: 8000000,
+    });
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => {
+      if (e.data.size) chunks.push(e.data);
+    };
+    rec.onerror = () =>
+      scope.abort(Error("Encoding failed. Choose another format."));
+    await play(
+      deck,
+      ctx,
+      edit,
+      0,
+      scope.signal,
+      (t) => progress(t / total),
+      rec,
+    );
+    const flushed = new Promise<void>((resolve) => {
+      rec!.onstop = () => resolve();
+    });
+    rec.stop();
+    await flushed;
+    scope.signal.throwIfAborted();
+    if (!chunks.length) throw Error("No output frames. Try a longer clip.");
+    return new Blob(chunks, { type: mime });
+  } catch (e) {
+    throw scope.signal.reason ?? e;
+  } finally {
+    document.removeEventListener("visibilitychange", onHide);
+    if (rec && rec.state !== "inactive") rec.stop();
+    release(stream);
+    void context?.close();
+    scope.abort();
+  }
+}
+export async function decoded(s: Source) {
+  if (s.bytes > 150 * 1024 ** 2 || s.duration > 600)
+    throw Error(
+      "Audio analysis is limited to 150 MB and 10 minutes per source.",
+    );
+  const context = new OfflineAudioContext(2, 1, 44100);
+  return context.decodeAudioData(await (await media(s)).arrayBuffer());
+}
+async function wav(
+  p: Project,
+  signal: AbortSignal,
+  progress: (n: number) => void,
+) {
+  const rate = 44100,
+    total = duration(p.edit.clips);
+  if (total > 600) throw Error("WAV export is limited to 10 minutes.");
+  const n = Math.ceil(total * rate),
+    buffer = new ArrayBuffer(44 + 4 * n),
+    view = new DataView(buffer);
+  function str(i: number, s: string) {
+    for (const c of s) view.setUint8(i++, c.charCodeAt(0));
+  }
+  function u(i: number, x: number) {
+    view.setUint32(i, x, true);
+  }
+  str(0, "RIFF");
+  u(4, 36 + 4 * n);
+  str(8, "WAVEfmt ");
+  u(16, 16);
+  u(20, 0x20001);
+  u(24, rate);
+  u(28, rate * 4);
+  u(32, 0x100004);
+  str(36, "data");
+  u(40, n * 4);
+  let offset = 0;
+  for (const c of p.edit.clips) {
+    signal.throwIfAborted();
+    const audio = await decoded(
+      p.sources.find((s) => s.id === c.source)!,
+    ).catch(() => {
+      throw Error(
+        "Cannot decode audio. Check for an audio track and a source under 150 MB / 10 minutes.",
+      );
+    });
+    const end = offset + c.end - c.start;
+    for (let ch = 0; ch < 2; ch++) {
+      const samples = audio.getChannelData(
+        Math.min(ch, audio.numberOfChannels - 1),
+      );
+      for (let i = Math.round(offset * rate); i < Math.round(end * rate); i++) {
+        const value =
+          (samples[i + Math.round((c.start - offset) * rate)] || 0) *
+          p.edit.layout.gain;
+        view.setInt16(
+          44 + i * 4 + ch * 2,
+          Math.max(-1, Math.min(1, value)) * 32767,
+          true,
+        );
+      }
+    }
+    offset = end;
+    progress(offset / total);
+  }
+  signal.throwIfAborted();
+  return new Blob([buffer], { type: "audio/wav" });
+}
