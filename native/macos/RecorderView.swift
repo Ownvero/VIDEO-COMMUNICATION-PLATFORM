@@ -42,6 +42,18 @@ struct RecorderView: View {
                 Spacer()
                 if phase == .idle {
                     Button {
+                        query = ""
+                        recorder.chooseMovie()
+                    } label: {
+                        Label("Import", systemImage: "square.and.arrow.down")
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(panel, in: Capsule())
+                    }
+                    .buttonStyle(.plain).help("Import an MP4 and edit in Studio (⌘O)")
+                    .keyboardShortcut("o")
+                    Button {
+                        query = ""
                         recorder.libraryVisible.toggle()
                     } label: {
                         HStack(spacing: 6) {
@@ -237,7 +249,7 @@ struct RecorderView: View {
             if recorder.takes.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "film.stack").font(.system(size: 28)).foregroundStyle(detail)
-                    Text("Your recordings will appear here.")
+                    Text("Record a video or import an MP4.")
                 }
                 .frame(maxWidth: .infinity, minHeight: 170)
                 .background(panel, in: RoundedRectangle(cornerRadius: 12))

@@ -64,12 +64,63 @@ final class StudioAssets: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
+// Only the signed main page can enqueue a render. Backpressure keeps at most
+// one source packet or frame transfer live in a given Studio window.
+@MainActor
+private final class MovieBridge: NSObject, WKScriptMessageHandlerWithReply {
+    private let encoder = MovieEncoder()
+    private var operation: Task<Void, Never>?
+    private var id: UUID?
+    var rendering: Bool { id != nil }
+
+    func stop() {
+        operation?.cancel()
+        id = nil
+        Task { await encoder.clear() }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url == StudioAssets.home,
+              message.webView?.url == StudioAssets.home, let command = try? ExportCommand(message.body) else {
+            replyHandler(nil, "Invalid export request.")
+            return
+        }
+        if command.op == "cancel" && command.job == id {
+            operation?.cancel()
+            if operation == nil { stop() }
+            replyHandler("", nil)
+            return
+        }
+        guard operation == nil, command.op == "open" ? id == nil : command.job == id else {
+            replyHandler(nil, "The export is busy or no longer active.")
+            return
+        }
+        id = command.job
+        operation = Task {
+            do {
+                let result = try await encoder.handle(command)
+                try Task.checkCancellation()
+                if command.op == "release" { id = nil }
+                operation = nil
+                replyHandler(result, nil)
+            } catch {
+                await encoder.clear()
+                id = nil
+                operation = nil
+                replyHandler(nil, error.localizedDescription)
+            }
+        }
+    }
+}
+
 @MainActor
 final class StudioWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let window: NSWindow
     let web: WKWebView
     var onClose: () -> Void = {}
     private var downloads: Set<WKDownload> = []
+    private let movie = MovieBridge()
     #if STUDIO_TEST
     var testDestination: URL?
     #endif
@@ -77,6 +128,7 @@ final class StudioWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     init(take: Take, folder: URL, store: WKWebsiteDataStore? = nil) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store ?? .default()
+        config.userContentController.addScriptMessageHandler(movie, contentWorld: .page, name: "movie")
         config.mediaTypesRequiringUserActionForPlayback = []
         config.setURLSchemeHandler(StudioAssets(folder: folder, take: take), forURLScheme: "ownvero")
         let desktop = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1280, height: 800)
@@ -98,14 +150,15 @@ final class StudioWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     }
 
     func windowWillClose(_ notification: Notification) {
+        movie.stop()
         web.stopLoading()
         onClose()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard !downloads.isEmpty else { return true }
+        guard !downloads.isEmpty || movie.rendering else { return true }
         let message = NSAlert()
-        message.messageText = "Finish saving the export before closing Studio."
+        message.messageText = movie.rendering ? "Finish or cancel the export before closing Studio." : "Finish saving before closing Studio."
         message.runModal()
         return false
     }
@@ -178,6 +231,7 @@ final class StudioWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUI
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        movie.stop()
         let alert = NSAlert()
         alert.messageText = "Studio stopped. Reopen the recording to continue from your last saved edit."
         alert.beginSheetModal(for: window) { [weak self] _ in self?.window.close() }

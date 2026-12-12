@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import ScreenCaptureKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum Source: String, CaseIterable {
     case display = "Display", window = "Window", app = "App"
@@ -73,6 +74,7 @@ func clockString(_ seconds: Double) -> String {
 
 enum Phase: String {
     case idle = "Ready", permission = "Checking access", picking = "Select a source"
+    case importing = "Importing MP4"
     case countdown = "Starting in", starting = "Starting", recording = "Recording"
     case pausing = "Pausing", paused = "Paused", stopping = "Stopping", saving = "Saving"
     var canPause: Bool { self == .recording || self == .paused }
@@ -289,6 +291,31 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
                 }
             } catch { issue = error.localizedDescription }
             refreshLibrary()
+        }
+    }
+
+    func chooseMovie() {
+        guard phase == .idle else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Import a movie"
+        panel.prompt = "Import & Edit"
+        panel.message = "Copy an MP4 up to 1 GB to this Mac’s Ownvero library and open it in Studio."
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.resolvesAliases = false
+        panel.allowedContentTypes = [.mpeg4Movie]
+        guard panel.runModal() == .OK, let source = panel.url, phase == .idle else { return }
+        phase = .importing
+        issue = nil
+        Task {
+            do {
+                let imported = try await catalogue.importMP4(source)
+                refreshLibrary()
+                edit(imported)
+            } catch {
+                refreshLibrary()
+                issue = error.localizedDescription
+            }
         }
     }
 

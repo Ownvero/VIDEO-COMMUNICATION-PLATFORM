@@ -122,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let phase = recorder.phase
         if phase == .idle {
             command("Record \(recorder.settings.source.rawValue.lowercased())…", #selector(record), "r")
+            command("Import MP4…", #selector(importMP4), "o")
             command("Library", #selector(library))
         }
         if phase.canCancel { command("Cancel", #selector(cancel)) }
@@ -135,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func record() { showWindow(); recorder.start() }
+    @objc private func importMP4() { showWindow(); recorder.chooseMovie() }
     @objc private func library() { recorder.libraryVisible = true; showWindow() }
     @objc private func pause() { recorder.pauseOrResume() }
     @objc private func stop() { recorder.stop() }

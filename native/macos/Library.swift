@@ -144,6 +144,55 @@ final class Catalogue {
         return take
     }
 
+    // Stage a user-selected file before creating a catalogue entry. Import
+    // never renames, modifies or removes the selected original.
+    func importMP4(_ source: URL) async throws -> Take {
+        guard source.isFileURL, source.pathExtension.lowercased() == "mp4" else {
+            throw RecorderIssue("Choose a local MP4 file.")
+        }
+        let attrs = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard attrs.isRegularFile == true, attrs.isSymbolicLink != true, let size = attrs.fileSize,
+              (1...(1 << 30)).contains(size) else {
+            throw RecorderIssue("Choose an MP4 file up to 1 GB.")
+        }
+        try DiskReserve.check(root, additional: Int64(size) * 2)
+        let staging = root.appending(path: ".import-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try await Task.detached {
+            let reader = try FileHandle(forReadingFrom: source)
+            defer { try? reader.close() }
+            guard let header = try reader.read(upToCount: 12), header.count == 12,
+                  header[4..<8].elementsEqual("ftyp".utf8) else {
+                throw RecorderIssue("This file is missing an MP4 header.")
+            }
+            try FileManager.default.copyItem(at: source, to: staging)
+        }.value
+        let copy = try staging.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard copy.isRegularFile == true, copy.isSymbolicLink != true, copy.fileSize == size else {
+            throw RecorderIssue("The selected movie changed during import. Please retry.")
+        }
+        _ = try await Movie.inspect(staging)
+        let take = try begin()
+        do {
+            try FileManager.default.moveItem(at: staging, to: take.movie)
+            try await finish(take)
+            let raw = source.deletingPathExtension().lastPathComponent
+                .components(separatedBy: .controlCharacters).joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var title = ""
+            for character in raw {
+                guard title.utf16.count + String(character).utf16.count <= 140 else { break }
+                title.append(character)
+            }
+            if !title.isEmpty { try rename(take, to: title) }
+            guard let saved = try list().first(where: { $0.id == take.id }) else { throw failure }
+            return saved
+        } catch {
+            try? discardEmpty(take)
+            throw error
+        }
+    }
+
     // A failed start before any output exists should not leave an empty entry.
     func discardEmpty(_ take: Take) throws {
         guard try FileManager.default.contentsOfDirectory(atPath: take.directory.path).isEmpty else { return }
@@ -173,7 +222,9 @@ final class Catalogue {
 
 enum Movie {
     static func inspect(_ url: URL) async throws -> Double {
-        let asset = AVURLAsset(url: url)
+        let asset = AVURLAsset(url: url, options: [
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+        ])
         let duration = try await asset.load(.duration).seconds
         guard duration.isFinite, duration > 0, try await asset.load(.isPlayable),
               try await !asset.loadTracks(withMediaType: .video).isEmpty else {

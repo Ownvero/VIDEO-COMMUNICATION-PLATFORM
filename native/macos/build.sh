@@ -11,7 +11,7 @@ mkdir -p "$bin" "$resources" .build/Ownvero.iconset
 node Studio/bundle.mjs "$resources/Studio"
 for arch in arm64 x86_64; do
     ./swiftc.sh -target "$arch-apple-macosx15.0" -O -whole-module-optimization \
-        App.swift Recorder.swift RecorderView.swift Library.swift StudioWindow.swift -o ".build/Ownvero-$arch"
+        App.swift Recorder.swift RecorderView.swift Library.swift MovieEncoder.swift StudioWindow.swift -o ".build/Ownvero-$arch"
 done
 xcrun lipo -create .build/Ownvero-arm64 .build/Ownvero-x86_64 -output "$bin/Ownvero"
 xcrun lipo -info "$bin/Ownvero"

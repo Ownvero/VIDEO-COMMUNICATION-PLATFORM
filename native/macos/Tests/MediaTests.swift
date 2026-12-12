@@ -7,18 +7,18 @@ func expect(_ condition: Bool, _ message: String) throws {
 }
 
 // One second, 24 fps, a moving stripe and an audible tone. No device access.
-func fixture(_ url: URL, red: Bool) async throws {
+func fixture(_ url: URL, red: Bool, width: Int = 320, height: Int = 180, sound: Bool = true) async throws {
     let base = url.deletingLastPathComponent().appending(path: UUID().uuidString)
     let video = base.appendingPathExtension("mp4")
     let audio = base.appendingPathExtension("caf")
     defer { try? FileManager.default.removeItem(at: video); try? FileManager.default.removeItem(at: audio) }
     let writer = try AVAssetWriter(outputURL: video, fileType: .mp4)
     let track = AVAssetWriterInput(mediaType: .video, outputSettings: [
-        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 320, AVVideoHeightKey: 180
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height
     ])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: track, sourcePixelBufferAttributes: [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-        kCVPixelBufferWidthKey as String: 320, kCVPixelBufferHeightKey as String: 180
+        kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height
     ])
     writer.add(track)
     guard writer.startWriting() else { throw writer.error ?? RecorderIssue("Encoder unavailable.") }
@@ -34,8 +34,8 @@ func fixture(_ url: URL, red: Bool) async throws {
         CVPixelBufferLockBaseAddress(image, [])
         let pixels = CVPixelBufferGetBaseAddress(image)!.assumingMemoryBound(to: UInt32.self)
         let stride = CVPixelBufferGetBytesPerRow(image) / 4
-        for y in 0..<180 {
-            for x in 0..<320 {
+        for y in 0..<height {
+            for x in 0..<width {
                 pixels[y * stride + x] = x == frame * 12 ? 0xffffffff : (red ? 0xffff0000 : 0xff0000ff)
             }
         }
@@ -46,6 +46,10 @@ func fixture(_ url: URL, red: Bool) async throws {
     track.markAsFinished()
     await writer.finishWriting()
     try expect(writer.status == .completed, "fixture encoded")
+    if !sound {
+        try FileManager.default.moveItem(at: video, to: url)
+        return
+    }
     let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
     do {
         let file = try AVAudioFile(forWriting: audio, settings: format.settings)
@@ -166,6 +170,21 @@ struct MediaTests {
         try expect(try settings.resolution(size: CGSize(width: 849, height: 1201), scale: 1) == (848,1200), "portrait")
         try expect(clockString(7380) == "02:03:00", "time format")
         print("PASS  disk reserve, sizing and timer")
+        let importURL = directory.appending(path: "Demo for onboarding.mp4")
+        try FileManager.default.copyItem(at: take.movie, to: importURL)
+        let imported = try await library.importMP4(importURL)
+        try expect(imported.title == "Demo for onboarding" && imported.duration == duration, "file import metadata")
+        try expect(try Data(contentsOf: imported.movie) == Data(contentsOf: importURL), "file import identity")
+        let count = try library.list().count
+        let symbolic = directory.appending(path:"indirect.mp4")
+        try FileManager.default.createSymbolicLink(at:symbolic,withDestinationURL:importURL)
+        for url in [broken.part(1),symbolic] {
+            var refused = false
+            do { _ = try await library.importMP4(url) } catch { refused = true }
+            try expect(refused, "invalid file or symlink rejected")
+        }
+        try expect(try library.list().count == count, "failed import left no entry")
+        print("PASS  local file import, source identity, safe failure and symlink rejection")
     }
 }
 #endif
