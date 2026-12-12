@@ -1,0 +1,888 @@
+/* Link management and the public player use the same local tokens as Studio. */
+.libraryLinks .managedLink {
+  border-top: 1px solid var(--line);
+  padding: 21px 0 5px;
+}
+.managedTitle {
+  font-size: 16px;
+  line-height: 1.3;
+  letter-spacing: -0.018em;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.managedTitle svg {
+  width: 14px;
+  height: 14px;
+  color: var(--sub);
+}
+.activityRow,
+.linkSub,
+.reviewMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 12px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.activityRow {
+  gap: 16px;
+  margin-top: 14px;
+}
+.activityRow span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.linkSub {
+  margin-top: 6px;
+}
+.activityRow svg,
+.linkSub svg,
+.reviewMeta svg {
+  width: 14px;
+  height: 14px;
+}
+.libraryLinks button[aria-pressed="true"] {
+  background: var(--highlight);
+  color: var(--redText);
+}
+.reviewSearch {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.reviewSearch svg {
+  position: absolute;
+  left: 12px;
+  color: var(--sub);
+  pointer-events: none;
+}
+label.reviewSearch input[type="search"] {
+  margin: 0;
+  padding-left: 38px;
+}
+form.reviewEdit .row input:first-child {
+  width: 96px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+form.reviewEdit small {
+  line-height: 1.45;
+}
+.review {
+  --gutter: clamp(24px, 4.5vw, 80px);
+  --fg: #fafafb;
+  --glass: #151519;
+  --coral: #ff715d;
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+}
+.review .reviewTop,
+.review .reviewLayout {
+  width: min(1580px, calc(100% - var(--gutter) * 2));
+  margin-inline: auto;
+}
+.review .reviewTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 82px;
+  margin-bottom: 10px;
+}
+.review .reviewTop .brand {
+  padding: 0;
+  font-size: 21px;
+}
+.review .reviewTop .brand img {
+  width: 28px;
+  height: 28px;
+}
+.review .reviewTop > .row > button:last-child {
+  margin-left: 12px;
+  background: var(--ink);
+  color: var(--paper);
+  padding-inline: 16px;
+  border-color: transparent;
+}
+.review .reviewTop > .row > button:last-child:hover {
+  opacity: 0.86;
+}
+.review .reviewLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(324px, 27vw, 394px);
+  gap: clamp(24px, 2.7vw, 52px);
+  padding-bottom: 70px;
+  align-items: start;
+}
+.review .reviewLayout.focusView {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1320px;
+}
+.review .screening {
+  min-width: 0;
+}
+.review .reviewStage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--glass);
+  color: var(--fg);
+  box-shadow:
+    0 2px 6px #12121512,
+    0 16px 32px -16px #12121528;
+}
+.review .movingFrame {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  background: #0c0c0f;
+}
+.review video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  max-height: 69dvh;
+  object-fit: contain;
+  cursor: pointer;
+}
+.review .reviewStage:fullscreen {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.review .reviewStage:fullscreen video {
+  height: 100%;
+  max-height: none;
+}
+.review .reviewStage:fullscreen .movingFrame {
+  display: flex;
+}
+.review .mediaStatus,
+.review .heroPlay,
+.review .soundOnly {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.review .mediaStatus {
+  text-align: center;
+  max-width: 480px;
+  color: #e4e4e9;
+}
+.review .soundOnly {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  top: 28%;
+  color: #e4e4e9;
+  pointer-events: none;
+}
+.review button.heroPlay {
+  border-radius: 100%;
+  padding: 0;
+  width: clamp(54px, 5vw, 80px);
+  height: clamp(54px, 5vw, 80px);
+  color: #fff;
+  background: #17171aca;
+  border: 1px solid #ffffff48;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 22px #0002;
+}
+.review button.heroPlay svg {
+  width: 38%;
+  height: 38%;
+  margin-left: 5%;
+}
+.review button.heroPlay:hover {
+  background: #bf402b;
+  color: white;
+}
+.review .reviewTransport {
+  padding: 2px 18px 12px;
+  user-select: none;
+  color-scheme: dark;
+}
+.review .controlStrip {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+.review .controlStrip button,
+.review .controlStrip select {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: 7px;
+  color: var(--fg);
+  height: 34px;
+  padding: 0;
+}
+.review .controlStrip button:hover,
+.review .controlStrip select:hover {
+  background: #ffffff1c;
+}
+.review .controlStrip button[aria-pressed="true"] {
+  color: var(--coral);
+  background: #ff715d19;
+}
+.review .controlStrip button svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+}
+.review .controlStrip select {
+  width: 56px;
+  text-align: center;
+  appearance: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+.review .controlStrip select option {
+  background: #151519;
+  color: #f7f7f8;
+}
+.review .controlStrip time {
+  font-weight: 500;
+  font-size: 12px;
+  color: #fff;
+  white-space: nowrap;
+  padding-inline: 8px;
+}
+.review .controlStrip time span {
+  color: #c2c2cb;
+}
+.review .controlStrip input.volume {
+  height: 24px;
+  width: clamp(36px, 4vw, 70px);
+  min-height: 24px;
+  background: transparent;
+  accent-color: #fff;
+}
+.review .controlStrip button.activeChapter {
+  overflow: hidden;
+  max-width: 25%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  padding-inline: 8px;
+  font-size: 12px;
+  text-align: left;
+}
+.review .activeChapter svg {
+  margin-left: 4px;
+  color: #aaaab0;
+}
+.review .reviewSeek {
+  height: 32px;
+  margin: 0 5px;
+  position: relative;
+}
+.review .seekLine {
+  position: absolute;
+  inset: 12px 0 auto;
+  height: 4px;
+  background: #47474e;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.review .seekLine span {
+  display: block;
+  background: var(--coral);
+  height: 100%;
+}
+.review .reviewSeek i {
+  position: absolute;
+  top: 10px;
+  height: 8px;
+  width: 2px;
+  background: white;
+}
+.review .reviewSeek input[type="range"] {
+  appearance: none;
+  position: absolute;
+  left: -6px;
+  top: 2px;
+  height: 24px;
+  min-height: 24px;
+  width: calc(100% + 12px);
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.review .reviewSeek input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 5px #0007;
+}
+.review .reviewSeek input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-radius: 50%;
+  border: 0;
+}
+.review .reviewSeek button {
+  position: absolute;
+  top: 16px;
+  width: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  transform: translateX(-50%);
+  height: 16px;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.review .reviewSeek button::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--coral);
+}
+.review .reviewSeek button:hover::before {
+  width: 10px;
+  height: 10px;
+}
+.review .reviewActions {
+  margin: 24px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.review .reviewActions .row {
+  gap: 5px;
+}
+.review .reviewActions button:not(.icon),
+.review .reviewActions a.button {
+  min-height: 32px;
+  padding: 5px 9px;
+  box-shadow: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.review .reviewActions a.button {
+  padding-inline: 7px;
+}
+.review .reviewActions button:not(.icon) svg,
+.review .reviewActions a.button svg {
+  width: 15px;
+  height: 15px;
+}
+.review .reviewMeta {
+  font-size: 13px;
+  gap: 8px;
+}
+.review .reviewMeta span {
+  color: var(--sub);
+}
+.review .screening h1 {
+  font-weight: 630;
+  font-size: clamp(25px, 2.3vw, 35px);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  letter-spacing: -0.04em;
+  margin-bottom: 14px;
+}
+.review .reviewDescription {
+  font-size: 15px;
+  line-height: 1.65;
+  max-width: 74ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--sub);
+}
+.review .feedback {
+  margin-top: 27px;
+}
+.review .feedback .row {
+  gap: 8px;
+}
+.review .feedback .row button {
+  border-radius: 24px;
+  padding: 7px 14px;
+  box-shadow: none;
+}
+.review .feedback button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--highlight);
+  color: var(--redText);
+}
+.review .feedback button[aria-pressed="true"] svg {
+  fill: var(--red);
+  stroke: var(--redText);
+}
+.review .feedback small {
+  display: block;
+  color: var(--sub);
+  margin-top: 10px;
+}
+.review .reviewRail {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+  overflow: hidden;
+  padding: 0;
+  align-self: start;
+}
+.review .reviewRail[hidden],
+.review .reviewPane [hidden] {
+  display: none;
+}
+.review .reviewTabs {
+  display: flex;
+  justify-content: flex-start;
+  gap: 18px;
+  align-items: center;
+  padding: 0 19px;
+  border-bottom: 1px solid var(--line);
+}
+.review .reviewTabs button {
+  padding: 0;
+  position: relative;
+  font-size: 13px;
+  font-weight: 530;
+  letter-spacing: -0.01em;
+  min-height: 55px;
+  box-shadow: none;
+  color: var(--sub);
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.review .reviewTabs button:hover,
+.review .reviewTabs button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.review .reviewTabs button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--accent);
+}
+.review .reviewTabs button span {
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--rail);
+  border-radius: 7px;
+  color: var(--sub);
+}
+.review .reviewPane {
+  padding: 18px;
+  overflow: auto;
+  max-height: calc(100dvh - 204px);
+  min-height: 330px;
+  scrollbar-width: thin;
+}
+.review .reviewComposer {
+  border: 1px solid var(--line);
+  padding: 0 12px 11px;
+  border-radius: 12px;
+  background: var(--rail);
+  margin-bottom: 12px;
+  transition: border-color 0.15s;
+}
+.review .reviewComposer:focus-within {
+  border-color: var(--sub);
+}
+.review .reviewComposer input,
+.review .reviewComposer textarea {
+  display: block;
+  border: 0;
+  padding: 10px 1px;
+  background: none;
+  border-radius: 0;
+  min-height: 38px;
+  font-size: 13px;
+}
+.review .reviewComposer input {
+  border-bottom: 1px solid var(--line);
+  font-weight: 550;
+}
+.review .reviewComposer textarea {
+  resize: vertical;
+}
+.review .reviewComposer input::placeholder,
+.review .reviewComposer textarea::placeholder {
+  color: var(--sub);
+  font-weight: 420;
+  opacity: 1;
+}
+.review .reviewComposer input:focus-visible,
+.review .reviewComposer textarea:focus-visible {
+  outline: 0;
+  box-shadow: 0 2px var(--accent);
+}
+.review .reviewComposer .between {
+  margin-top: 8px;
+}
+.review .reviewComposer button.primary {
+  padding: 7px 12px;
+  min-height: 32px;
+  font-size: 12px;
+}
+.review .reviewComposer button.primary svg {
+  height: 14px;
+  width: 14px;
+}
+.review .reviewComposer button.primary:disabled {
+  opacity: 0.65;
+}
+.review .reviewPane .pinTime {
+  border: 0;
+  box-shadow: none;
+  padding: 4px 7px;
+  border-radius: 6px;
+  min-height: 26px;
+  font-size: 12px;
+  gap: 5px;
+  color: var(--redText);
+  font-variant-numeric: tabular-nums;
+  background: var(--highlight);
+}
+.review .reviewPane .pinTime:hover {
+  text-decoration: underline;
+}
+.review .pinTime svg {
+  width: 14px;
+  height: 14px;
+}
+.review .reviewPane .between > small {
+  font-size: 11px;
+}
+.review .reviewPane .threadFilter {
+  width: auto;
+  min-height: 30px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--sub);
+  border: none;
+  padding: 0;
+}
+.review .reviewComposer .replyBar {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  width: 100%;
+  justify-content: space-between;
+  color: var(--accent);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 12px;
+  padding-inline: 0;
+}
+.review .quiet {
+  display: grid;
+  text-align: center;
+  gap: 8px;
+  justify-items: center;
+  max-width: 235px;
+  margin: 14px auto 24px;
+  padding-top: 18px;
+}
+.review .quiet svg {
+  width: 25px;
+  height: 25px;
+  color: var(--sub);
+  margin-bottom: 6px;
+}
+.review .quiet p,
+.review .smallHint {
+  font-size: 13px;
+  color: var(--sub);
+  line-height: 1.6;
+}
+.review .comment.reviewNote {
+  font-size: 13px;
+  padding: 16px 0;
+  scroll-margin-top: 12px;
+}
+.review .comment.reviewNote.selectedNote {
+  background: var(--highlight);
+  padding-inline: 8px;
+}
+.review .comment.reviewNote.isReply {
+  margin-left: 23px;
+}
+.review .reviewNote .avatar {
+  display: grid;
+  place-items: center;
+  color: var(--redText);
+  background: var(--highlight);
+  font-size: 12px;
+  font-weight: 650;
+  text-transform: uppercase;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  flex: none;
+}
+.review .reviewNote p {
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.55;
+  margin: 9px 0;
+}
+.review .noteActions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.review .noteActions button,
+.review .noteActions span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  padding: 0;
+  min-height: 26px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sub);
+}
+.review .noteActions button:hover {
+  color: var(--accent);
+}
+.review .noteActions svg {
+  width: 14px;
+  height: 14px;
+}
+.review .reading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  margin-block: 12px;
+}
+.review .reading .cue {
+  display: grid;
+  grid-template-columns: 62px 1fr;
+  text-align: left;
+  align-items: start;
+  padding: 10px;
+  gap: 7px;
+  white-space: normal;
+  border: 0;
+  box-shadow: none;
+  line-height: 1.55;
+  font-size: 13px;
+  font-weight: 430;
+  overflow-wrap: anywhere;
+}
+.review .reading .cue time {
+  font-size: 12px;
+  color: var(--sub);
+  font-weight: 530;
+}
+.review .reading .cue[aria-current="true"] {
+  color: var(--redText);
+  background: var(--highlight);
+}
+.review .reading .cue[aria-current="true"] time {
+  color: inherit;
+}
+.review .reading mark {
+  background: #f7df8c;
+  color: #291d00;
+}
+.review .reviewGate {
+  width: min(90vw, 390px);
+  margin: clamp(50px, 13vh, 160px) auto 50px;
+}
+.review .reviewGate h1 {
+  font-size: 28px;
+}
+.review .reviewGate p {
+  color: var(--sub);
+}
+.review .gateIcon {
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  width: 46px;
+  height: 46px;
+  color: var(--accent);
+  background: var(--highlight);
+}
+.review .gateIcon svg {
+  width: 22px;
+  height: 22px;
+}
+.review .reviewGate button.primary {
+  min-height: 42px;
+}
+@media (max-width: 1180px) {
+  .review {
+    --gutter: 3vw;
+  }
+  .review .controlStrip input.volume {
+    display: none;
+  }
+  .review .controlStrip button.activeChapter {
+    max-width: 18%;
+  }
+}
+@media (max-width: 980px) {
+  .review .reviewLayout {
+    grid-template-columns: minmax(0, 1fr) 318px;
+    gap: 20px;
+  }
+  .review .reviewLayout.focusView {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review .reviewTop {
+    height: 66px;
+  }
+  .review .reviewTransport {
+    padding-inline: 10px;
+  }
+  .review .controlStrip {
+    gap: 0;
+  }
+  .review .controlStrip button.activeChapter,
+  .review .smallHide {
+    display: none;
+  }
+  .review .reviewTabs {
+    gap: 11px;
+    padding: 0 12px;
+  }
+  .review .reviewTabs button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 790px) {
+  .review {
+    --gutter: 4vw;
+  }
+  .review .reviewLayout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+  }
+  .review .reviewRail {
+    max-width: none;
+  }
+  .review .reviewPane {
+    max-height: none;
+    min-height: auto;
+    padding: 15px;
+  }
+  .review .reviewTop {
+    height: 62px;
+    margin-bottom: 6px;
+  }
+  .review .reviewTop .brand {
+    font-size: 19px;
+  }
+  .review .reviewTop .brand img {
+    width: 25px;
+    height: 25px;
+  }
+  .review .reviewTop > .row > button:last-child {
+    padding: 7px 11px;
+    margin: 0;
+    min-height: 32px;
+  }
+  .review .desktopOnly {
+    display: none;
+  }
+  .review .reviewActions {
+    margin: 15px 0;
+    gap: 8px;
+  }
+  .review .reviewActions .row {
+    gap: 4px;
+  }
+  .review .reviewMeta {
+    font-size: 12px;
+  }
+  .review .screening h1 {
+    font-size: 24px;
+    margin-bottom: 10px;
+  }
+  .review .feedback {
+    margin-top: 17px;
+  }
+  .review .feedback .row {
+    gap: 5px;
+  }
+  .review .feedback .row button {
+    padding: 7px 10px;
+    font-size: 12px;
+    gap: 6px;
+  }
+  .review .reviewTabs {
+    gap: 18px;
+    padding: 0 15px;
+  }
+  .review .reviewTabs button {
+    font-size: 13px;
+  }
+  .review .reviewTransport {
+    padding: 0 9px 7px;
+  }
+  .review .controlStrip time {
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+  .review .controlStrip select {
+    width: 44px;
+  }
+  .review .reviewStage {
+    border-radius: 12px;
+  }
+  .review .reviewSeek {
+    height: 27px;
+  }
+  .review .reviewSeek button {
+    top: 14px;
+  }
+  .review .reviewGate {
+    margin-top: 9vh;
+  }
+  .managedLink .between > .grow {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 370px) {
+  .review .controlStrip time span {
+    display: none;
+  }
+  .review .controlStrip button.icon {
+    width: 29px;
+  }
+  .review .reviewTabs {
+    gap: 12px;
+  }
+  .review .reviewTabs button {
+    font-size: 12px;
+  }
+  .review .feedback .row button {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .libraryLinks > .row > .grow {
+    flex-basis: 100%;
+  }
+}
+
+.review video::cue {
+  font-size: clamp(15px, 1.5vw, 27px);
+}

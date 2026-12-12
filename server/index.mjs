@@ -1,3 +1,4 @@
+import { react } from "./review.mjs";
 import { downloads } from "./downloads.mjs";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
@@ -220,11 +221,20 @@ async function request(req, res, auth, store, releases) {
     return json(res, await store.list(user));
   }
   const share =
-    /^\/api\/shares\/([\w-]{32})(?:\/(media|unlock|comments)(?:\/([\w-]{32}))?)?$/.exec(
+    /^\/api\/shares\/([\w-]{32})(?:\/(media|unlock|comments|reaction)(?:\/([\w-]{32}))?)?$/.exec(
       path,
     );
   check(share, ...absent);
   const [, token, target, comment] = share;
+  if (method === "PATCH" && !target) {
+    requireUser();
+    auth.rateLimit(req, "manage", 60);
+    const body = await input(req, 64 * 1024);
+    return json(
+      res,
+      await store.updateReview(user, await store.find(token), body),
+    );
+  }
   if (method === "DELETE" && !target) {
     requireUser();
     const row = await store.find(token);
@@ -245,7 +255,10 @@ async function request(req, res, auth, store, releases) {
   // Read the request completely before authorizing mutations. Revocations
   // and expiry can occur while a client is sending a slow request body.
   let body;
-  if (target === "comments" && (method === "PATCH" || method === "POST")) {
+  if (
+    (target === "comments" || target === "reaction") &&
+    (method === "PATCH" || method === "POST")
+  ) {
     auth.rateLimit(req, "discuss", 60);
     body = await input(req);
   }
@@ -255,7 +268,19 @@ async function request(req, res, auth, store, releases) {
     401,
     "This link requires a password.",
   );
-  if (!target && method === "GET") return json(res, await store.view(row));
+  if (!target && method === "GET")
+    return json(res, await store.view(row, user, auth.guest(req, res, token)));
+  if (target === "reaction" && !comment && method === "POST") {
+    return json(
+      res,
+      await react(
+        store,
+        row,
+        auth.guest(req, res, token, !!body.reaction),
+        body.reaction,
+      ),
+    );
+  }
   if (target === "media" && !comment && read) {
     return media(
       req,

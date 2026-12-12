@@ -262,6 +262,23 @@ export function accessControl(options) {
       sessions.delete(digest(cookieValue(req, publisher) || ""));
       issue(res, null);
     },
+    guest(req, res, share, create = false) {
+      let id = cookieValue(req, "ownvero_reaction");
+      if (!id || !/^[a-zA-Z0-9_-]{32}$/.test(id)) {
+        if (!create) return null;
+        id = randomId();
+        res.setHeader(
+          "Set-Cookie",
+          "ownvero_reaction=" +
+            id +
+            "; HttpOnly; Path=/api/shares/" +
+            share +
+            "; SameSite=Strict; Max-Age=2592000" +
+            (secure ? "; Secure" : ""),
+        );
+      }
+      return digest(share + ":" + id);
+    },
     unlock(res, share) {
       issue(res, { share });
     },

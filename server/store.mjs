@@ -1,3 +1,14 @@
+import {
+  ensureReviews,
+  reviewFields,
+  reviewFrom,
+  reviewDetails,
+  applyReview,
+  activity,
+  activityFields,
+  choice,
+  editReview,
+} from "./review.mjs";
 import { connect } from "./database.mjs";
 import { mkdirSync } from "node:fs";
 import { statfs, rm } from "node:fs/promises";
@@ -47,6 +58,7 @@ export class Store {
     this.db = await connect(this.options);
     this.query = this.db.query;
     this.atomic = this.db.atomic;
+    await this.atomic(ensureReviews);
   }
   async audit(user, event, id, query = this.query) {
     await query("INSERT INTO audit VALUES(?,?,?,?,?)").run(
@@ -182,7 +194,7 @@ export class Store {
   complete(user, id) {
     return this.exclusive(id, async () => {
       const row = await this.owned(user, id);
-      if (row.token) return present(row);
+      if (row.token) return present(await this.find(row.token));
       check(row.size === row.offset, 409, "Missing upload parts.");
       await validateFile(this.path(id), row);
       return await this.atomic(async (query) => {
@@ -200,19 +212,31 @@ export class Store {
   async list(user) {
     return (
       await this.query(
-        `SELECT * FROM uploads WHERE workspace=? AND token IS NOT NULL AND
+        `SELECT ${reviewFields}, ${activityFields} FROM ${reviewFrom} WHERE workspace=? AND token IS NOT NULL AND
       ("expiresAt" IS NULL OR "expiresAt">?) AND (?='owner' OR actor=?) ORDER BY touched DESC`,
       ).all(user.workspace, Date.now(), user.role, user.actor)
-    ).map(present);
+    ).map((raw) => {
+      const row = applyReview(raw);
+      return {
+        ...present(row),
+        ...reviewDetails(row),
+        activity: activity(row),
+        countViews: this.options.views,
+      };
+    });
   }
   async find(token) {
     const row = await this.query(
-      'SELECT * FROM uploads WHERE token=? AND ("expiresAt" IS NULL OR "expiresAt">?)',
+      `SELECT ${reviewFields} FROM ${reviewFrom} WHERE token=? AND ("expiresAt" IS NULL OR "expiresAt">?)`,
     ).get(token, Date.now());
     check(row, ...absent);
-    return row;
+    return applyReview(row);
   }
-  async view(row) {
+  async updateReview(user, row, body) {
+    const saved = await editReview(this, user, row, body);
+    return { ...present(saved), ...reviewDetails(saved) };
+  }
+  async view(row, user, guest) {
     if (this.options.views) {
       const counted = await this.query(
         'UPDATE uploads SET views=views+1 WHERE id=? AND ("expiresAt" IS NULL OR "expiresAt">?) RETURNING views',
@@ -220,7 +244,16 @@ export class Store {
       check(counted, ...absent);
       row.views = counted.views;
     }
-    return present(row);
+    const canManage =
+      !!user &&
+      user.workspace === row.workspace &&
+      (user.role === "owner" || user.actor === row.actor);
+    return {
+      ...present(row),
+      ...reviewDetails(row),
+      canManage,
+      reaction: await choice(this, row, guest),
+    };
   }
   async comments(row) {
     return (
@@ -232,9 +265,14 @@ export class Store {
   async add(row, body) {
     return this.atomic(async (query) => {
       const valid = await query(
-        'SELECT 1 FROM uploads WHERE id=? AND ("expiresAt" IS NULL OR "expiresAt">?)',
+        `SELECT ${reviewFields} FROM ${reviewFrom} WHERE uploads.id=? AND ("expiresAt" IS NULL OR "expiresAt">?)`,
       ).get(row.id, Date.now());
       check(valid, ...absent);
+      check(
+        applyReview(valid).allowComments !== false,
+        403,
+        "New comments are disabled for this link.",
+      );
       const { time, parent = null } = body;
       check(Number.isFinite(time) && time >= 0 && time <= row.duration);
       if (parent !== null) {

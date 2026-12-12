@@ -55,3 +55,33 @@ Paths below are relative to `/api/shares/{token}`. Treat the token as confidenti
 Up to 2,000 comments per link, names up to 100 characters and bodies up to 4,000 characters. Comment requests are limited to 32 KiB. Treat comments, cue strings and titles as untrusted text. Render them as text nodes. The server never fetches URLs embedded in content. Access grants expire after 12 hours or a restart. Expiring or revoking a share takes precedence over grants.
 
 For executable client examples see the [HTTP integration tests](../tests/server.mjs). The range response logic follows [MDN's HTTP range guide](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests).
+
+## Editing a published recording
+
+A Share from GET `/api/shares/{token}` includes `canManage` for the current account and the current browser's `reaction` or null. This response and entries in GET `/api/shares` include `published` in Unix milliseconds, `locked`, `audioOnly`, and the editable fields below. Older publications start at revision 0 with no chapters or message and allow comments.
+
+Send the full settings object to PATCH `/api/shares/{token}` as the original publisher or workspace owner. A viewer password alone grants no management rights.
+
+```json
+{
+  "revision": 0,
+  "title": "Product walkthrough",
+  "description": "Please review the last step.",
+  "download": false,
+  "allowComments": true,
+  "chapters": [
+    { "time": 0, "title": "Welcome" },
+    { "time": 23.5, "title": "Handoff" }
+  ]
+}
+```
+
+The body is limited to 64 KiB. Titles allow 256 characters and descriptions allow 1,500. Supply at most 80 chapters with titles of up to 120 characters and strictly increasing times in seconds from zero to just before the end. The response contains the revised Share. A stale revision returns 409. Reload settings before retrying. Disabling comments preserves existing threads and prevents new comments and replies with 403. A settings update preserves the URL, original media, captions, password and expiry. The audit event is `share.updated`.
+
+## Feedback and aggregate activity
+
+POST `/api/shares/{token}/reaction` with `{"reaction":"helpful"}`, `"love"` or `"idea"` as the reaction value. Use `{"reaction":null}` to clear it. Protected links require viewer access. Responses contain the selected reaction. Reactions and discussion writes share a limit of 60 requests per minute. Each recording accepts up to 10,000 reactions.
+
+Choosing a reaction sets a random 30-day HttpOnly SameSite=Strict cookie scoped to this link's API path. The server stores a link-specific hash and one current choice per cookie. Clearing or losing the cookie leaves prior feedback in place. A new browser can submit another choice. The managed list includes `activity` counts for `comments` including replies, `open` unresolved root threads, `helpful`, `love` and `idea`. The `countViews` flag indicates whether metadata reads increment `views`. Counts do not measure unique visitors or viewing time. Revoking the share removes its settings and feedback.
+
+The [review integration tests](../tests/share-review.mjs) cover access controls, updates, persistence and removal.

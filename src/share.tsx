@@ -1,11 +1,45 @@
-import { useEffect, useRef, useState } from "react";
+import "./review.css";
+import {
+  Maximize,
+  Minimize,
+  Play,
+  Pause,
+  RotateCcw,
+  RotateCw,
+  Volume2,
+  VolumeX,
+  PictureInPicture2,
+  Captions,
+  PanelRightOpen,
+  PanelRightClose,
+  Keyboard,
+  PencilLine,
+  Plus,
+  X,
+  Heart,
+  ThumbsUp,
+  Lightbulb,
+  Search,
+  RefreshCw,
+  Clock3,
+  MessagesSquare,
+  Eye,
+  CheckCircle2,
+  CornerDownRight,
+  ChevronRight,
+  CheckCheck,
+  MessageSquareText,
+  Reply,
+  Music2,
+  Undo2,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
   Download,
   Link2,
   Lock,
-  MessageCircle,
   Send,
   Trash2,
   Unlock,
@@ -405,17 +439,285 @@ export function Links() {
     </Gate>
   );
 }
-function LinkList() {
-  const [links, set] = useState<Share[]>();
+
+type Chapter = { time: number; title: string };
+const responses = [
+  ["helpful", "Helpful", ThumbsUp],
+  ["love", "Love it", Heart],
+  ["idea", "Inspiring", Lightbulb],
+] as const;
+type ResponseKind = (typeof responses)[number][0];
+type Review = Share & {
+  revision: number;
+  description: string;
+  allowComments: boolean;
+  chapters: Chapter[];
+  locked: boolean;
+  published: number;
+  canManage?: boolean;
+  reaction?: ResponseKind | null;
+  audioOnly: boolean;
+};
+type Managed = Review & {
+  activity: Record<ResponseKind | "comments" | "open", number>;
+  countViews: boolean;
+};
+const date = (ms: number) =>
+  new Date(ms).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+const timestamp = (v: number) =>
+  fmt(v) +
+  "." +
+  String(Math.round(v * 1000) % 1000)
+    .padStart(3, "0")
+    .replace(/0+$/, "")
+    .padEnd(1, "0");
+
+function parseTime(text: string) {
+  if (!/^(?:\d+:){0,2}\d+(?:\.\d{1,3})?$/.test(text.trim())) return NaN;
+  const units = text.trim().split(":").map(Number);
+  return units.slice(1).some((v) => v >= 60)
+    ? NaN
+    : units.reduce((sum, v) => sum * 60 + v, 0);
+}
+
+function ReviewEditor({
+  link,
+  save,
+  close,
+  at = 0,
+}: {
+  link: Review;
+  save: (v: Review) => void;
+  close: () => void;
+  at?: number;
+}) {
+  const [title, rename] = useState(link.title),
+    [description, describe] = useState(link.description);
+  const [allowComments, discuss] = useState(link.allowComments),
+    [download, permit] = useState(link.download);
+  const [rows, edit] = useState(() =>
+    link.chapters.map((c) => ({ time: timestamp(c.time), title: c.title })),
+  );
+  const [saving, work] = useState(false);
   const { error, run } = useEscapeError();
-  const refresh = async () => set(await api<Share[]>("shares"));
+  const add = (time: number) => {
+    edit([
+      ...rows,
+      {
+        title: "",
+        time: timestamp(
+          Math.min(Math.max(0, link.duration - 0.001), Math.max(0, time)),
+        ),
+      },
+    ]);
+  };
+  const submit = () =>
+    run(async () => {
+      const chapters = rows
+        .map((c) => ({ time: parseTime(c.time), title: c.title.trim() }))
+        .sort((a, b) => a.time - b.time);
+      if (
+        chapters.some(
+          (c, i) =>
+            !c.title ||
+            !Number.isFinite(c.time) ||
+            c.time >= link.duration ||
+            (i > 0 && c.time === chapters[i - 1].time),
+        )
+      )
+        throw Error(
+          "Each chapter needs a title and a unique start time within the recording.",
+        );
+      work(true);
+      try {
+        const updated = await api<Review>("shares/" + link.token, "PATCH", {
+          revision: link.revision,
+          title,
+          description,
+          download,
+          allowComments,
+          chapters,
+        });
+        save(updated);
+      } finally {
+        work(false);
+      }
+    });
+  return (
+    <form
+      className="reviewEdit stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <label>
+        Published title
+        <input
+          required
+          value={title}
+          maxLength={256}
+          onChange={(e) => rename(e.target.value)}
+        />
+      </label>
+      <label>
+        Message for viewers
+        <textarea
+          placeholder="What should viewers look for?"
+          rows={3}
+          maxLength={1500}
+          value={description}
+          onChange={(e) => describe(e.target.value)}
+        />
+      </label>
+      <div className="stack tight">
+        <div className="between">
+          <strong>Chapters</strong>
+          <small>{fmt(link.duration, true)} total</small>
+        </div>
+        {rows.map((c, i) => (
+          <div key={i} className="row">
+            <input
+              aria-label={"Chapter " + (i + 1) + " time"}
+              value={c.time}
+              onChange={(e) =>
+                edit(
+                  rows.map((r, j) =>
+                    j === i ? { ...r, time: e.target.value } : r,
+                  ),
+                )
+              }
+              required
+              placeholder="0:00"
+            />
+            <input
+              aria-label={"Chapter " + (i + 1) + " title"}
+              required
+              maxLength={120}
+              value={c.title}
+              onChange={(e) =>
+                edit(
+                  rows.map((r, j) =>
+                    j === i ? { ...r, title: e.target.value } : r,
+                  ),
+                )
+              }
+              placeholder="Chapter title"
+            />
+            <Icon
+              label={"Remove chapter " + (i + 1)}
+              onClick={() => edit(rows.filter((_, j) => i !== j))}
+            >
+              <X />
+            </Icon>
+          </div>
+        ))}
+        <div className="row wrap">
+          <button
+            type="button"
+            disabled={rows.length >= 80}
+            onClick={() =>
+              add(
+                !rows.length || at > 0
+                  ? at
+                  : (parseTime(rows.at(-1)!.time) || 0) +
+                      Math.min(30, link.duration / 4),
+              )
+            }
+          >
+            <Plus />
+            Add chapter
+          </button>
+          {!rows.length && link.cues.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const cues = link.cues
+                  .filter((c) => c.start < link.duration && c.text.trim())
+                  .sort((a, b) => a.start - b.start);
+                const suggestions = cues
+                  .filter((_, i) => i % Math.ceil(cues.length / 5) === 0)
+                  .map((c) => ({
+                    time: timestamp(c.start),
+                    title: c.text.trim().slice(0, 120),
+                  }));
+                edit(
+                  suggestions.filter(
+                    (c, i) =>
+                      suggestions.findIndex((r) => r.time === c.time) === i,
+                  ),
+                );
+              }}
+            >
+              Draft from captions
+            </button>
+          )}
+        </div>
+        <small>
+          Use minutes and seconds, such as 1:20. Chapters appear in time order.
+        </small>
+      </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={allowComments}
+          onChange={(e) => discuss(e.target.checked)}
+        />
+        Allow new comments and replies
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={download}
+          onChange={(e) => permit(e.target.checked)}
+        />
+        Show download button
+      </label>
+      <small>
+        Changes apply to this link. Local project details stay private.
+      </small>
+      <Notice error={error} />
+      <div className="row">
+        <button className="primary" disabled={saving}>
+          <Check />
+          {saving ? "Saving…" : "Save changes"}
+        </button>
+        <button type="button" onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+function LinkList() {
+  const [links, set] = useState<Managed[]>(),
+    [query, search] = useState(""),
+    [onlyOpen, filter] = useState(false);
+  const [editing, edit] = useState<Managed>();
+  const { error, run } = useEscapeError();
+  const refresh = async () => set(await api<Managed[]>("shares"));
   useEffect(() => {
     run(refresh);
   }, []);
+  const visible = links?.filter(
+    (link) =>
+      (!onlyOpen || link.activity.open > 0) &&
+      link.title.toLowerCase().includes(query.trim().toLowerCase()),
+  );
   return (
-    <div className="stack">
+    <div className="stack libraryLinks">
       <Notice error={error} />
-      {local && <p>Links from this server work on this device.</p>}
+      {local && (
+        <small>
+          These links work on this device. Use an HTTPS server to reach other
+          people.
+        </small>
+      )}
+      {!links && !error && <p>Loading links…</p>}
       {links?.length === 0 && (
         <div className="empty">
           <Link2 />
@@ -423,39 +725,121 @@ function LinkList() {
           <p>Open a video in Studio and choose Share to publish it here.</p>
         </div>
       )}
-      {links?.map((link) => (
-        <div key={link.token} className="listItem">
-          <div className="grow">
-            <a href={href(link.token)} target="_blank" rel="noreferrer">
-              {link.title} <ArrowUpRight />
-            </a>
-            <p>
-              {fmt(link.duration)} · {link.views} opens{" "}
-              {link.expiresAt
-                ? " · Expires " + new Date(link.expiresAt).toLocaleString()
-                : ""}
-            </p>
-          </div>
-          <CopyText value={href(link.token)} />
-          <Icon
-            label="Revoke link"
-            onClick={() =>
-              run(async () => {
-                if (
-                  confirm(
-                    "Revoke this link and remove the shared copy and comments?",
-                  )
-                ) {
-                  await api("shares/" + link.token, "DELETE");
-                  await refresh();
-                }
-              })
-            }
-          >
-            <Trash2 />
+      {!!links?.length && (
+        <div className="row wrap">
+          <label className="reviewSearch grow">
+            <Search />
+            <input
+              type="search"
+              aria-label="Search shared links"
+              placeholder="Search links"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          <button aria-pressed={onlyOpen} onClick={() => filter(!onlyOpen)}>
+            Open threads
+          </button>
+          <Icon label="Refresh shared links" onClick={() => run(refresh)}>
+            <RefreshCw />
           </Icon>
         </div>
+      )}
+      {visible?.length === 0 && !!links?.length && <p>No matching links.</p>}
+      {visible?.map((link) => (
+        <section className="managedLink" key={link.token}>
+          <div className="between wrap">
+            <div className="grow">
+              <a
+                className="managedTitle"
+                href={href(link.token)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {link.title} <ArrowUpRight />
+              </a>
+              <div className="linkSub">
+                {link.locked ? (
+                  <>
+                    <Lock /> Password required
+                  </>
+                ) : (
+                  <>
+                    <Link2 /> Unlisted
+                  </>
+                )}{" "}
+                · {fmt(link.duration)} ·{" "}
+                {link.expiresAt
+                  ? "Expires " + new Date(link.expiresAt).toLocaleString()
+                  : "No expiry"}
+              </div>
+            </div>
+            <div className="row tight">
+              <CopyText value={href(link.token)} />
+              <Icon label="Edit shared link" onClick={() => edit(link)}>
+                <PencilLine />
+              </Icon>
+              <Icon
+                label="Revoke link"
+                onClick={() =>
+                  run(async () => {
+                    if (
+                      confirm(
+                        "Revoke this link and delete the shared copy, reactions and comments?",
+                      )
+                    ) {
+                      await api("shares/" + link.token, "DELETE");
+                      await refresh();
+                    }
+                  })
+                }
+              >
+                <Trash2 />
+              </Icon>
+            </div>
+          </div>
+          <div className="activityRow">
+            {link.countViews && (
+              <span>
+                <Eye /> {link.views} open{link.views === 1 ? "" : "s"}
+              </span>
+            )}
+            <span>
+              <MessagesSquare /> {link.activity.comments} comment
+              {link.activity.comments === 1 ? "" : "s"}
+            </span>
+            <span>
+              <MessageSquareText /> {link.activity.open} open thread
+              {link.activity.open === 1 ? "" : "s"}
+            </span>
+            {responses.map(([key, label, Glyph]) => (
+              <span key={key} title={label}>
+                <Glyph aria-label={label} /> {link.activity[key]}
+              </span>
+            ))}
+          </div>
+        </section>
       ))}
+      {!!links?.length && (
+        <small>
+          Opens count successful page and API reads, including repeats.
+          Reactions are anonymous.
+        </small>
+      )}
+      {editing && (
+        <Modal title="Edit shared link" close={() => edit(undefined)}>
+          <ReviewEditor
+            link={editing}
+            close={() => edit(undefined)}
+            save={(v) => {
+              set(
+                links?.map((l) => (l.token === v.token ? { ...l, ...v } : l)),
+              );
+              edit(undefined);
+            }}
+          />
+        </Modal>
+      )}
       {!local && (
         <button
           onClick={() =>
@@ -471,70 +855,233 @@ function LinkList() {
     </div>
   );
 }
-export function Viewer({ token }: { token: string }) {
-  const path = "shares/" + token;
-  const [share, set] = useState<Share>(),
-    [locked, lock] = useState(false),
-    [password, pass] = useState(""),
-    [time, clock] = useState(0);
-  const [comments, update] = useState<Discussion[]>([]),
-    [name, author] = useState(""),
+
+function Highlights({ text, query }: { text: string; query: string }) {
+  const pos = text.toLowerCase().indexOf(query.toLowerCase());
+  if (!query || pos < 0) return text;
+  return (
+    <>
+      {text.slice(0, pos)}
+      <mark>{text.slice(pos, pos + query.length)}</mark>
+      {text.slice(pos + query.length)}
+    </>
+  );
+}
+
+function Reader({
+  share,
+  time,
+  jump,
+  chapters,
+}: {
+  share: Review;
+  time: number;
+  jump: (t: number) => void;
+  chapters: boolean;
+}) {
+  const [q, search] = useState("");
+  const list = useMemo(
+    () =>
+      chapters
+        ? share.chapters.map((c, i) => ({
+            text: c.title,
+            start: c.time,
+            end: share.chapters[i + 1]?.time ?? share.duration,
+          }))
+        : share.cues,
+    [chapters, share.cues, share.chapters, share.duration],
+  );
+  const results = useMemo(
+    () =>
+      list.filter((c) => c.text.toLowerCase().includes(q.trim().toLowerCase())),
+    [list, q],
+  );
+  const [limit, show] = useState(100);
+  const active = results.findIndex((c) => c.start <= time && c.end > time);
+  const live = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      {!chapters && (
+        <div className="row tight">
+          <label className="reviewSearch grow">
+            <Search />
+            <input
+              type="search"
+              aria-label="Search transcript"
+              placeholder="Find a phrase"
+              value={q}
+              onChange={(e) => {
+                search(e.target.value);
+                show(100);
+              }}
+            />
+          </label>
+          {active >= 0 && (
+            <Icon
+              label="Find current caption"
+              onClick={() => {
+                show(Math.max(limit, active + 1));
+                requestAnimationFrame(() =>
+                  live.current?.scrollIntoView({ block: "center" }),
+                );
+              }}
+            >
+              <Clock3 />
+            </Icon>
+          )}
+        </div>
+      )}
+      <div className="reading">
+        {q && <small role="status">{results.length} matches</small>}
+        {results.slice(0, limit).map((c, i) => (
+          <button
+            key={i}
+            ref={active === i ? live : undefined}
+            className="cue"
+            aria-current={active === i}
+            onClick={() => jump(c.start)}
+          >
+            <time>{fmt(c.start, true)}</time>
+            <span>
+              <Highlights query={q.trim()} text={c.text} />
+            </span>
+          </button>
+        ))}
+        {results.length > limit && (
+          <button onClick={() => show(limit + 100)}>Show more</button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function DiscussionPanel({
+  comments,
+  refresh,
+  path,
+  time,
+  jump,
+  pause,
+  share,
+  thread,
+}: {
+  comments: Discussion[];
+  refresh: () => Promise<void>;
+  path: string;
+  time: number;
+  jump: (time: number) => void;
+  pause: () => void;
+  share: Review;
+  thread: string;
+}) {
+  const [name, author] = useState(""),
     [message, body] = useState(""),
-    [parent, reply] = useState(""),
-    [owner, manage] = useState(false);
-  const [q, search] = useState(""),
-    [track, caption] = useState(""),
-    [tab, select] = useState("Comments");
+    [parent, reply] = useState("");
+  const [sending, pending] = useState(false),
+    [pin, setPin] = useState<number>(),
+    [filter, choose] = useState("All");
   const { error, run } = useEscapeError();
-  const video = useRef<HTMLVideoElement>(null);
-  const refresh = async () =>
-    update(await api<Discussion[]>(path + "/comments"));
-  async function open() {
-    try {
-      const s = await api<Share>(path);
-      set(s);
-      lock(false);
-      pass("");
-      document.title = s.title + " · Ownvero";
-      await refresh();
-      if ((await api<{ authorized: boolean }>("session")).authorized)
-        manage((await api<Share[]>("shares")).some((v) => v.token === token));
-    } catch (e) {
-      if (e instanceof HttpError && e.status === 401) lock(true);
-      else throw e;
-    }
-  }
+  const field = useRef<HTMLTextAreaElement>(null),
+    composer = useRef<HTMLFormElement>(null);
+  const at = Math.min(time, share.duration);
+  const selected = pin ?? at;
+  const roots = useMemo(
+    () => comments.filter((c) => !c.parent).sort((a, b) => a.time - b.time),
+    [comments],
+  );
+  const replies = useMemo(() => {
+    const groups = new Map<string, Discussion[]>();
+    for (const item of comments)
+      if (item.parent)
+        groups.set(item.parent, [...(groups.get(item.parent) || []), item]);
+    return groups;
+  }, [comments]);
+  const visible = roots.filter(
+    (c) => filter === "All" || c.resolved === (filter === "Resolved"),
+  );
   useEffect(() => {
-    run(open);
-  }, []);
-  useEffect(() => {
-    if (!share) return;
-    const url = URL.createObjectURL(
-      new Blob([subtitles(share.cues)], { type: "text/vtt" }),
+    if (!thread) return;
+    choose("All");
+    requestAnimationFrame(() =>
+      document
+        .getElementById("note-" + thread.split(".")[0])
+        ?.scrollIntoView({ block: "nearest" }),
     );
-    caption(url);
-    return () => URL.revokeObjectURL(url);
-  }, [share]);
-  function jump(time: number) {
-    video.current!.currentTime = time;
+  }, [thread]);
+  function submit() {
+    if (sending || !message.trim() || !name.trim()) return;
+    run(async () => {
+      pending(true);
+      try {
+        const sent = await api<Discussion>(path + "/comments", "POST", {
+          author: name,
+          body: message,
+          time: selected,
+          ...(parent ? { parent } : {}),
+        });
+        body("");
+        reply("");
+        setPin(undefined);
+        choose("All");
+        await refresh();
+        requestAnimationFrame(() =>
+          document
+            .getElementById("note-" + sent.id)
+            ?.scrollIntoView({ block: "nearest" }),
+        );
+      } finally {
+        pending(false);
+      }
+    });
   }
-  function comment(c: Discussion) {
+  function note(c: Discussion) {
     return (
-      <div className={"comment " + (c.parent ? "reply" : "")} key={c.id}>
-        <div className="row">
-          <strong>{c.author}</strong>
-          <button onClick={() => jump(c.time)}>{fmt(c.time, true)}</button>
-          {c.resolved && <Check aria-label="Resolved" />}
+      <div
+        key={c.id}
+        id={"note-" + c.id}
+        className={
+          "comment reviewNote " +
+          (c.parent ? "isReply " : "") +
+          (thread.startsWith(c.id) ? "selectedNote" : "")
+        }
+      >
+        <div className="row tight">
+          {c.parent ? (
+            <CornerDownRight />
+          ) : (
+            <span aria-hidden="true" className="avatar">
+              {Array.from(c.author)[0].toUpperCase()}
+            </span>
+          )}
+          <strong className="grow">{c.author}</strong>
+          <button className="pinTime" onClick={() => jump(c.time)}>
+            {fmt(c.time, true)}
+          </button>
         </div>
         <p>{c.body}</p>
         {!c.parent && (
-          <div className="row">
-            <button className="text" onClick={() => reply(c.id)}>
-              Reply
-            </button>
-            {owner && (
+          <div className="noteActions">
+            {c.resolved && (
+              <span>
+                <CheckCircle2 /> Resolved
+              </span>
+            )}
+            {share.allowComments && !c.resolved && (
               <button
-                className="text"
+                onClick={() => {
+                  pause();
+                  reply(c.id);
+                  setPin(c.time);
+                  field.current?.focus();
+                  composer.current?.scrollIntoView({ block: "nearest" });
+                }}
+              >
+                <Reply />
+                Reply
+              </button>
+            )}
+            {share.canManage && (
+              <button
                 onClick={() =>
                   run(async () => {
                     await api(path + "/comments/" + c.id, "PATCH", {
@@ -544,6 +1091,7 @@ export function Viewer({ token }: { token: string }) {
                   })
                 }
               >
+                {c.resolved ? <Undo2 /> : <CheckCheck />}
                 {c.resolved ? "Reopen" : "Resolve"}
               </button>
             )}
@@ -553,190 +1101,835 @@ export function Viewer({ token }: { token: string }) {
     );
   }
   return (
-    <div className="viewer">
-      <header className="between">
-        <Logo />
-        <Theme />
-      </header>
-      <main>
-        <Notice error={error} />
-        {locked ? (
-          <form
-            className="unlock stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(async () => {
-                await api(path + "/unlock", "POST", { password });
-                await open();
-              });
+    <>
+      {share.allowComments ? (
+        <form
+          ref={composer}
+          className="reviewComposer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          {parent && (
+            <button
+              className="replyBar"
+              type="button"
+              onClick={() => {
+                reply("");
+                setPin(at);
+              }}
+            >
+              Cancel reply to {comments.find((c) => c.id === parent)?.author}
+              <X />
+            </button>
+          )}
+          <input
+            aria-label="Display name"
+            required
+            placeholder="Display name"
+            value={name}
+            maxLength={60}
+            onChange={(e) => author(e.target.value)}
+          />
+          <textarea
+            ref={field}
+            aria-label="Comment"
+            placeholder="Leave a comment…"
+            rows={3}
+            value={message}
+            maxLength={2000}
+            required
+            onFocus={() => {
+              pause();
+              setPin((v) => v ?? at);
             }}
+            onChange={(e) => body(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                composer.current?.requestSubmit();
+              }
+            }}
+          />
+          <div className="between">
+            <button
+              type="button"
+              className="pinTime"
+              title="Use current playback time"
+              onClick={() => setPin(at)}
+            >
+              <Clock3 />
+              {fmt(selected, true)}
+            </button>
+            <button
+              className="primary"
+              disabled={sending || !name.trim() || !message.trim()}
+            >
+              <Send />
+              {parent ? "Send reply" : "Comment"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <p className="smallHint">This discussion is read-only.</p>
+      )}
+      <Notice error={error} />
+      <div className="between">
+        {roots.length ? (
+          <select
+            aria-label="Filter threads"
+            className="threadFilter"
+            value={filter}
+            onChange={(e) => choose(e.target.value)}
           >
-            <Lock />
-            <h2>Private video</h2>
-            <label>
-              Password
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => pass(e.target.value)}
-              />
-            </label>
-            <button className="primary">Unlock video</button>
-          </form>
-        ) : share ? (
-          <div className="watch">
-            <section>
+            {["All", "Open", "Resolved"].map((f) => (
+              <option key={f} value={f}>
+                {f} threads
+              </option>
+            ))}
+          </select>
+        ) : (
+          <small>Guest names are unverified</small>
+        )}
+        <Icon label="Refresh comments" onClick={() => run(refresh)}>
+          <RefreshCw />
+        </Icon>
+      </div>
+      {!visible.length ? (
+        <div className="quiet">
+          <MessagesSquare />
+          <strong>
+            {!roots.length ? "No comments yet" : "No matching threads"}
+          </strong>
+          {!roots.length && share.allowComments && (
+            <p>
+              Pause at a moment and leave a note for everyone with the link.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div>
+          {visible.map((c) => (
+            <div key={c.id}>
+              {note(c)}
+              {replies.get(c.id)?.map(note)}
+            </div>
+          ))}
+          <small>Guest names are unverified</small>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Feedback({
+  share,
+  onChange,
+}: {
+  share: Review;
+  onChange: (reaction: ResponseKind | null) => void;
+}) {
+  const [busy, send] = useState(false);
+  const { error, run } = useEscapeError();
+  return (
+    <div className="feedback">
+      <div
+        className="row tight wrap"
+        role="group"
+        aria-label="React to this video"
+      >
+        {responses.map(([id, label, Glyph]) => (
+          <button
+            key={id}
+            disabled={busy}
+            aria-pressed={share.reaction === id}
+            onClick={() =>
+              run(async () => {
+                send(true);
+                try {
+                  const result = await api<{ reaction: ResponseKind | null }>(
+                    "shares/" + share.token + "/reaction",
+                    "POST",
+                    { reaction: share.reaction === id ? null : id },
+                  );
+                  onChange(result.reaction);
+                } finally {
+                  send(false);
+                }
+              })
+            }
+          >
+            <Glyph />
+            {label}
+          </button>
+        ))}
+      </div>
+      <small>
+        {share.reaction
+          ? "Reaction saved. Select it again to remove it."
+          : "React anonymously. A cookie remembers your choice for this link."}
+      </small>
+      <Notice error={error} />
+    </div>
+  );
+}
+
+function Watch({
+  link,
+  setLink,
+}: {
+  link: Review;
+  setLink: (s: Review) => void;
+}) {
+  const video = useRef<HTMLVideoElement>(null),
+    stage = useRef<HTMLDivElement>(null),
+    panel = useRef<HTMLElement>(null);
+  const [time, clock] = useState(0),
+    [playing, play] = useState(false),
+    [muted, mute] = useState(false);
+  const [speed, rate] = useState(1),
+    [volume, loudness] = useState(1),
+    [full, expand] = useState(false);
+  const [ready, loaded] = useState(false),
+    [track, caption] = useState(""),
+    [cc, showCC] = useState(!!link.cues.length);
+  const [tab, select] = useState("Comments"),
+    [open, show] = useState(true),
+    [editing, edit] = useState(false);
+  const [thread, highlight] = useState(""),
+    [shortcuts, keys] = useState(false);
+  const [comments, update] = useState<Discussion[]>([]);
+  const [broken, fail] = useState("");
+  const { error, run } = useEscapeError();
+  const base = "shares/" + link.token;
+  const current = link.chapters.findLastIndex((c) => c.time <= time);
+  const active = link.chapters[current];
+  const pins = useMemo(
+    () => comments.filter((c) => !c.parent && !c.resolved),
+    [comments],
+  );
+  const refresh = async () =>
+    update(await api<Discussion[]>(base + "/comments"));
+  useEffect(() => {
+    document.title = link.title + " · Ownvero";
+  }, [link.title]);
+  useEffect(() => {
+    let live = true;
+    const poll = async () => {
+      if (document.hidden) return;
+      try {
+        const notes = await api<Discussion[]>(base + "/comments");
+        if (live) update(notes);
+      } catch (e) {
+        if (!live) return;
+        if (e instanceof HttpError && [401, 404].includes(e.status)) {
+          video.current?.pause();
+          video.current?.removeAttribute("src");
+          video.current?.load();
+          fail(
+            "Access is no longer available. Reload the page to check this link.",
+          );
+        } else if (e instanceof HttpError)
+          fail("Could not refresh comments. Reload to retry.");
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 20000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [base]);
+  useEffect(() => {
+    const changed = () => expand(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  useEffect(() => {
+    if (!link.cues.length) return;
+    const cues = link.cues.map((c, i) => ({
+      ...c,
+      // Keep adjacent captions from stacking when paused on a chapter boundary.
+      end:
+        link.cues[i + 1]?.start === c.end && c.end - c.start > 0.002
+          ? c.end - 0.001
+          : c.end,
+      text: c.text
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replace(/\n\s*\n/g, "\n"),
+    }));
+    const url = URL.createObjectURL(
+      new Blob([subtitles(cues)], { type: "text/vtt" }),
+    );
+    caption(url);
+    return () => URL.revokeObjectURL(url);
+  }, [link.cues]);
+  function jump(at: number) {
+    const v = video.current;
+    if (!v) return;
+    const limit = Number.isFinite(v.duration)
+      ? Math.min(v.duration, link.duration)
+      : link.duration;
+    v.currentTime = Math.min(limit, Math.max(0, at));
+    clock(v.currentTime);
+  }
+  function pause() {
+    video.current?.pause();
+  }
+  function toggle() {
+    const v = video.current;
+    if (!v) return;
+    if (!v.paused) {
+      v.pause();
+      return;
+    }
+    if (v.ended) jump(0);
+    run(() => v.play());
+  }
+  function toggleCC() {
+    const t = video.current?.textTracks[0];
+    if (t) {
+      t.mode = cc ? "hidden" : "showing";
+      showCC(!cc);
+    }
+  }
+  function silence() {
+    const v = video.current!;
+    if (v.volume === 0) {
+      v.volume = 0.8;
+      v.muted = false;
+    } else v.muted = !v.muted;
+  }
+  function fullScreen() {
+    if (document.fullscreenElement) run(() => document.exitFullscreen());
+    else if (document.fullscreenEnabled)
+      run(() => stage.current!.requestFullscreen());
+    else
+      (
+        video.current as
+          (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
+      )?.webkitEnterFullscreen?.();
+  }
+  function pip() {
+    run(async () => {
+      if (document.pictureInPictureElement)
+        await document.exitPictureInPicture();
+      else await video.current!.requestPictureInPicture();
+    });
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        editing ||
+        shortcuts ||
+        (e.target instanceof HTMLElement &&
+          e.target.closest(
+            e.key === " "
+              ? "textarea,input,select,button,a,[contenteditable]"
+              : "textarea,input,select,[contenteditable]",
+          ))
+      )
+        return;
+      const v = video.current;
+      if (!v) return;
+      switch (e.key.toLowerCase()) {
+        case " ":
+        case "k":
+          toggle();
+          break;
+        case "arrowleft":
+          jump(v.currentTime - 5);
+          break;
+        case "arrowright":
+          jump(v.currentTime + 5);
+          break;
+        case "f":
+          fullScreen();
+          break;
+        case "m":
+          silence();
+          break;
+        case "c":
+          toggleCC();
+          break;
+        case "t":
+          show(!open);
+          break;
+        case "?":
+          keys(true);
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [open, cc, editing, shortcuts, link.duration]);
+  const available = [
+    "Comments",
+    ...(link.cues.length ? ["Transcript"] : []),
+    ...(link.chapters.length ? ["Chapters"] : []),
+  ];
+  const selected = available.includes(tab) ? tab : "Comments";
+  function reveal(name: string) {
+    if (document.fullscreenElement) run(() => document.exitFullscreen());
+    select(name);
+    show(true);
+    requestAnimationFrame(() =>
+      panel.current?.scrollIntoView({ block: "nearest" }),
+    );
+  }
+  function note(c: Discussion) {
+    pause();
+    jump(c.time);
+    highlight(c.id + "." + Date.now());
+    reveal("Comments");
+  }
+  const percentage = (v: number) =>
+    Math.max(0, Math.min(100, (v / link.duration) * 100)) + "%";
+  const hasFullScreen =
+    document.fullscreenEnabled ||
+    "webkitEnterFullscreen" in HTMLVideoElement.prototype;
+  return (
+    <div className="review">
+      <header className="reviewTop">
+        <Logo />
+        <div className="row tight">
+          <Icon
+            className="desktopOnly"
+            label="Keyboard shortcuts"
+            onClick={() => keys(true)}
+          >
+            <Keyboard />
+          </Icon>
+          <Theme />
+          <CopyText value={href(link.token)} />
+        </div>
+      </header>
+      <main className={"reviewLayout " + (open ? "" : "focusView")}>
+        <section className="screening" aria-label="Video">
+          <div ref={stage} className="reviewStage">
+            <div className="movingFrame">
               <video
                 playsInline
-                controls
                 ref={video}
-                src={"/api/" + path + "/media"}
-                controlsList={share.download ? "" : "nodownload"}
-                onLoadedMetadata={() => {
-                  const t = Number(
+                preload="auto"
+                src={"/api/" + base + "/media"}
+                controlsList={link.download ? "" : "nodownload"}
+                aria-label={link.title}
+                onClick={toggle}
+                onLoadedMetadata={(e) => {
+                  const v = e.currentTarget;
+                  const at = Number(
                     new URLSearchParams(location.search).get("t"),
                   );
-                  if (t > 0 && t < share.duration) jump(t);
+                  if (Number.isFinite(at) && at > 0 && at < link.duration)
+                    jump(at);
+                  loaded(true);
+                  mute(v.muted);
+                  loudness(v.volume);
                 }}
+                onError={() =>
+                  fail(
+                    "This media could not be loaded. Check your access and browser format support.",
+                  )
+                }
+                onPlay={() => play(true)}
+                onPause={() => play(false)}
                 onTimeUpdate={(e) => clock(e.currentTarget.currentTime)}
+                onVolumeChange={(e) => {
+                  mute(e.currentTarget.muted);
+                  loudness(e.currentTarget.volume);
+                }}
+                onRateChange={(e) => rate(e.currentTarget.playbackRate)}
               >
-                {track && share.cues.length > 0 && (
+                {track && link.cues.length > 0 && (
                   <track
                     kind="captions"
                     srcLang="und"
                     label="Transcript"
                     src={track}
-                    default
+                    default={cc}
+                    onLoad={(e) => {
+                      e.currentTarget.track.mode = cc ? "showing" : "hidden";
+                    }}
                   />
                 )}
               </video>
-              <h1>{share.title}</h1>
-              <div className="row wrap">
-                <CopyText
-                  title={"Link at " + fmt(time)}
-                  value={href(token) + "?t=" + time.toFixed(2)}
+              {link.audioOnly && (
+                <div className="soundOnly">
+                  <Music2 /> Audio recording
+                </div>
+              )}
+              {!playing && ready && !broken && (
+                <button
+                  className="heroPlay"
+                  aria-label="Play video"
+                  onClick={toggle}
+                >
+                  <Play fill="currentColor" />
+                </button>
+              )}
+              {!ready && !broken && (
+                <span role="status" className="mediaStatus">
+                  Loading video…
+                </span>
+              )}
+              {broken && (
+                <span role="alert" className="mediaStatus">
+                  {broken}
+                </span>
+              )}
+            </div>
+            <div className="reviewTransport">
+              <div className="reviewSeek">
+                <div className="seekLine">
+                  <span style={{ width: percentage(time) }} />
+                </div>
+                {link.chapters.map((c) => (
+                  <i key={c.time} style={{ left: percentage(c.time) }} />
+                ))}
+                <input
+                  type="range"
+                  aria-label="Seek video"
+                  step=".01"
+                  min={0}
+                  max={link.duration}
+                  value={Math.min(time, link.duration)}
+                  aria-valuetext={fmt(time, true)}
+                  onChange={(e) => jump(+e.target.value)}
                 />
-                {share.download && (
-                  <a
-                    className="button"
-                    download
-                    href={"/api/" + path + "/media?download=1"}
+                {pins.slice(0, 60).map((c) => (
+                  <button
+                    key={c.id}
+                    title={c.author + " · " + c.body}
+                    aria-label={
+                      "Comment by " + c.author + " at " + fmt(c.time, true)
+                    }
+                    style={{ left: percentage(c.time) }}
+                    onClick={() => note(c)}
+                  />
+                ))}
+              </div>
+              <div className="controlStrip">
+                <Icon label={playing ? "Pause" : "Play"} onClick={toggle}>
+                  {playing ? (
+                    <Pause fill="currentColor" />
+                  ) : (
+                    <Play fill="currentColor" />
+                  )}
+                </Icon>
+                <Icon
+                  className="smallHide"
+                  label="Back 5 seconds"
+                  onClick={() => jump(time - 5)}
+                >
+                  <RotateCcw />
+                </Icon>
+                <Icon
+                  className="smallHide"
+                  label="Forward 5 seconds"
+                  onClick={() => jump(time + 5)}
+                >
+                  <RotateCw />
+                </Icon>
+                <Icon
+                  label={muted || volume === 0 ? "Unmute" : "Mute"}
+                  onClick={silence}
+                >
+                  {muted || volume === 0 ? <VolumeX /> : <Volume2 />}
+                </Icon>
+                <input
+                  className="volume"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step=".05"
+                  aria-label="Playback volume"
+                  value={muted ? 0 : volume}
+                  onChange={(e) => {
+                    video.current!.muted = false;
+                    video.current!.volume = +e.target.value;
+                  }}
+                />
+                <time>
+                  {fmt(time)}
+                  <span> / {fmt(link.duration)}</span>
+                </time>
+                {active && (
+                  <button
+                    className="activeChapter"
+                    onClick={() => reveal("Chapters")}
                   >
-                    <Download />
-                    Download
-                  </a>
+                    {active.title}
+                    <ChevronRight />
+                  </button>
+                )}
+                <div className="grow" />
+                <select
+                  aria-label="Playback speed"
+                  value={speed}
+                  onChange={(e) => {
+                    video.current!.playbackRate = +e.target.value;
+                  }}
+                >
+                  {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((n) => (
+                    <option key={n} value={n}>
+                      {n}×
+                    </option>
+                  ))}
+                </select>
+                {!!track && (
+                  <Icon label="Captions" aria-pressed={cc} onClick={toggleCC}>
+                    <Captions />
+                  </Icon>
+                )}
+                {!link.audioOnly && document.pictureInPictureEnabled && (
+                  <Icon
+                    className="smallHide"
+                    label="Picture in picture"
+                    onClick={pip}
+                  >
+                    <PictureInPicture2 />
+                  </Icon>
+                )}
+                {hasFullScreen && (
+                  <Icon
+                    label={full ? "Exit fullscreen" : "Fullscreen"}
+                    onClick={fullScreen}
+                  >
+                    {full ? <Minimize /> : <Maximize />}
+                  </Icon>
                 )}
               </div>
-            </section>
-            <aside className="stack">
-              <div className="tabs">
-                {["Comments", ...(share.cues.length ? ["Transcript"] : [])].map(
-                  (t) => (
-                    <button
-                      key={t}
-                      aria-pressed={tab === t}
-                      onClick={() => select(t)}
-                    >
-                      {t}
-                    </button>
-                  ),
-                )}
-              </div>
-              {tab === "Comments" ? (
+            </div>
+          </div>
+          <Notice error={error} />
+          <div className="reviewActions">
+            <div className="reviewMeta">
+              {link.locked ? (
                 <>
-                  <form
-                    className="stack"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      run(async () => {
-                        await api(path + "/comments", "POST", {
-                          author: name,
-                          body: message,
-                          time,
-                          ...(parent ? { parent } : {}),
-                        });
-                        body("");
-                        reply("");
-                        await refresh();
-                      });
-                    }}
-                  >
-                    {parent && (
-                      <button type="button" onClick={() => reply("")}>
-                        Cancel reply to{" "}
-                        {comments.find((c) => c.id === parent)?.author}
-                      </button>
-                    )}
-                    <input
-                      aria-label="Display name"
-                      required
-                      placeholder="Display name"
-                      value={name}
-                      maxLength={60}
-                      onChange={(e) => author(e.target.value)}
-                    />
-                    <textarea
-                      aria-label="Comment"
-                      required
-                      placeholder="Leave a comment…"
-                      value={message}
-                      maxLength={2000}
-                      onChange={(e) => body(e.target.value)}
-                    />
-                    <div className="between">
-                      <span>
-                        <MessageCircle /> {fmt(time, true)}
-                      </span>
-                      <button className="primary">
-                        <Send />
-                        {parent ? "Reply" : "Comment"}
-                      </button>
-                    </div>
-                  </form>
-                  <div className="between">
-                    <small>Guest names are unverified</small>
-                    <button className="text" onClick={() => run(refresh)}>
-                      Refresh
-                    </button>
-                  </div>
-                  {comments
-                    .filter((c) => !c.parent)
-                    .map((c) => (
-                      <div key={c.id}>
-                        {comment(c)}
-                        {comments.filter((v) => v.parent === c.id).map(comment)}
-                      </div>
-                    ))}
+                  <Lock /> Password protected
                 </>
               ) : (
                 <>
-                  <input
-                    aria-label="Search transcript"
-                    placeholder="Find a phrase"
-                    value={q}
-                    onChange={(e) => search(e.target.value)}
-                  />
-                  {share.cues
-                    .filter((c) =>
-                      c.text.toLowerCase().includes(q.toLowerCase()),
-                    )
-                    .map((c, i) => (
-                      <button
-                        className="cue"
-                        key={i}
-                        aria-current={time >= c.start && time < c.end}
-                        onClick={() => jump(c.start)}
-                      >
-                        {fmt(c.start)} {c.text}
-                      </button>
-                    ))}
+                  <Link2 /> Unlisted
                 </>
               )}
-            </aside>
+              <span>·</span>
+              {date(link.published)}
+            </div>
+            <div className="row tight wrap">
+              <CopyText
+                title={"Link at " + fmt(time)}
+                value={href(link.token) + "?t=" + time.toFixed(2)}
+              />
+              {link.download && (
+                <a
+                  className="button downloadMedia"
+                  aria-label="Download video"
+                  title="Download video"
+                  download
+                  href={"/api/" + base + "/media?download=1"}
+                >
+                  <Download />
+                </a>
+              )}
+              <Icon
+                label={open ? "Hide discussion" : "Show discussion"}
+                onClick={() => show(!open)}
+              >
+                {open ? <PanelRightClose /> : <PanelRightOpen />}
+              </Icon>
+              {link.canManage && (
+                <Icon
+                  label="Edit shared link"
+                  onClick={() => {
+                    pause();
+                    edit(true);
+                  }}
+                >
+                  <PencilLine />
+                </Icon>
+              )}
+            </div>
+          </div>
+          <h1>{link.title}</h1>
+          {link.description && (
+            <p className="reviewDescription">{link.description}</p>
+          )}
+          <Feedback
+            share={link}
+            onChange={(reaction) => setLink({ ...link, reaction })}
+          />
+        </section>
+        <aside
+          ref={panel}
+          hidden={!open}
+          className="reviewRail"
+          aria-label="Review"
+        >
+          <div className="reviewTabs">
+            {available.map((name) => (
+              <button
+                key={name}
+                aria-label={name}
+                aria-pressed={selected === name}
+                onClick={() => select(name)}
+              >
+                {name}
+                {name === "Comments" && !!comments.length && (
+                  <span>{comments.length}</span>
+                )}
+              </button>
+            ))}
+          </div>
+          <div className="reviewPane">
+            <div hidden={selected !== "Comments"}>
+              <DiscussionPanel
+                comments={comments}
+                refresh={refresh}
+                path={base}
+                time={time}
+                jump={jump}
+                pause={pause}
+                share={link}
+                thread={thread}
+              />
+            </div>
+            {selected !== "Comments" && (
+              <Reader
+                key={selected}
+                share={link}
+                time={time}
+                jump={jump}
+                chapters={selected === "Chapters"}
+              />
+            )}
+          </div>
+        </aside>
+      </main>
+      {editing && (
+        <Modal title="Edit shared link" close={() => edit(false)}>
+          <ReviewEditor
+            link={link}
+            at={time}
+            save={(newLink) => {
+              setLink({ ...link, ...newLink });
+              edit(false);
+            }}
+            close={() => edit(false)}
+          />
+        </Modal>
+      )}
+      {shortcuts && (
+        <Modal title="Keyboard shortcuts" close={() => keys(false)}>
+          <div className="stack tight">
+            {[
+              ["Play or pause", "Space / K"],
+              ["Seek five seconds", "← / →"],
+              ["Mute or unmute", "M"],
+              ["Toggle discussion", "T"],
+              ...(track ? [["Toggle captions", "C"]] : []),
+              ...(hasFullScreen ? [["Fullscreen", "F"]] : []),
+              ["Post comment", "⌘ / Ctrl + Enter"],
+            ].map(([action, key]) => (
+              <div key={key} className="between">
+                {action}
+                <kbd>{key}</kbd>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+export function Viewer({ token }: { token: string }) {
+  const base = "shares/" + token;
+  const [share, set] = useState<Review>(),
+    [locked, lock] = useState(false),
+    [password, pass] = useState(""),
+    [busy, work] = useState(false);
+  const { error, run } = useEscapeError();
+  async function open() {
+    try {
+      set(await api<Review>(base));
+      lock(false);
+      pass("");
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 401) lock(true);
+      else if (e instanceof HttpError && e.status === 404)
+        throw Error("This link has expired, was revoked or is unavailable.");
+      else throw e;
+    }
+  }
+  useEffect(() => {
+    run(open);
+  }, [base]);
+  if (share) return <Watch link={share} setLink={set} />;
+  return (
+    <div className="review">
+      <header className="reviewTop">
+        <Logo />
+        <Theme />
+      </header>
+      <main className="reviewGate">
+        {locked ? (
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => {
+                work(true);
+                try {
+                  await api(base + "/unlock", "POST", { password });
+                  await open();
+                } finally {
+                  work(false);
+                }
+              });
+            }}
+          >
+            <div className="gateIcon">
+              <Lock />
+            </div>
+            <h1>Private video</h1>
+            <p>Enter the password from the person who shared this recording.</p>
+            <label>
+              Password
+              <input
+                type="password"
+                required
+                maxLength={256}
+                value={password}
+                onChange={(e) => pass(e.target.value)}
+              />
+            </label>
+            <Notice error={error} />
+            <button className="primary" disabled={busy}>
+              <Unlock />
+              {busy ? "Checking…" : "Unlock video"}
+            </button>
+          </form>
+        ) : error ? (
+          <div className="stack">
+            <div className="gateIcon">
+              <Link2 />
+            </div>
+            <h1>Video unavailable</h1>
+            <p>{error}</p>
+            <button onClick={() => run(open)}>Try again</button>
           </div>
         ) : (
-          !error && <p>Opening video…</p>
+          <p role="status">Opening video…</p>
         )}
       </main>
     </div>
