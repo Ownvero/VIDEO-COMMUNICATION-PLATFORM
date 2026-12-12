@@ -1,3 +1,4 @@
+import { withDuration } from "./webm.ts";
 import type { Project, Source } from "./contracts.ts";
 import { id, project, defaults } from "./model.ts";
 
@@ -67,6 +68,9 @@ export async function media(s: Source) {
   if (chunks.length !== s.chunks || !chunks.length)
     throw Error("Missing media fragments");
   return new Blob(chunks, { type: s.mime });
+}
+export async function playable(s: Source) {
+  return withDuration(await media(s), s.duration);
 }
 export async function discard(s: Source) {
   await transaction(["chunks", "pending", "posters"], true, (t) => {
@@ -213,7 +217,18 @@ export async function unpack(file: File) {
     ![l.gain, l.padding, l.radius, l.ratio].every(
       (x) => Number.isFinite(x) && x >= 0,
     ) ||
-    l.gain > 3 ||
+    l.gain > 1 ||
+    (l.mix !== undefined &&
+      (!l.mix ||
+        ![l.mix.x, l.mix.y, l.mix.size].every(
+          (v) => Number.isFinite(v) && v >= 0 && v <= 100,
+        ) ||
+        ![l.mix.mic, l.mix.system].every(
+          (v) => Number.isFinite(v) && v >= 0 && v <= 1,
+        ) ||
+        typeof l.mix.square !== "boolean")) ||
+    !Array.isArray(p.tags) ||
+    typeof l.captions !== "boolean" ||
     l.padding > 35 ||
     l.radius > 100 ||
     l.ratio > 4 ||
@@ -256,6 +271,22 @@ export async function unpack(file: File) {
       offset += s.bytes;
     }
     if (offset !== file.size) throw Error("Project size mismatch");
+    for (const [i, src] of p.sources.entries()) {
+      if (!src.tracks) continue;
+      const links: NonNullable<Source["tracks"]> = {};
+      for (const key of ["mic", "system", "camera"] as const) {
+        if (!src.tracks[key]) continue;
+        const k = p.sources.findIndex((s) => s.id === src.tracks![key]);
+        if (
+          k < 0 ||
+          p.sources[k].tracks ||
+          !!sources[k].width !== (key === "camera")
+        )
+          throw Error("Invalid linked track");
+        links[key] = sources[k].id;
+      }
+      sources[i].tracks = links;
+    }
     const clips = p.edit.clips.map((c) => {
       const s = sources[p.sources.findIndex((src) => src.id === c.source)];
       if (

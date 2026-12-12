@@ -154,6 +154,7 @@ export function Slider({
       </span>
       <input
         type="range"
+        aria-label={name}
         min={min}
         max={max}
         step={step}

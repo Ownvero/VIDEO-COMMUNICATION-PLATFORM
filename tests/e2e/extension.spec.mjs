@@ -1,0 +1,44 @@
+import { test, expect, chromium } from "@playwright/test";
+import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+test("MV3 opens isolated offline recorder, captures synthetic camera and exports", async () => {
+  test.setTimeout(90000);
+  const dir = resolve("artifacts/extension");
+  test.skip(
+    !existsSync(dir + "/manifest.json"),
+    "Run npm run package to test the extracted extension",
+  );
+  const context = await chromium.launchPersistentContext("", {
+    channel: "chromium",
+    headless: true,
+    args: [
+      "--disable-extensions-except=" + dir,
+      "--load-extension=" + dir,
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+  });
+  try {
+    const worker =
+      context.serviceWorkers()[0] ||
+      (await context.waitForEvent("serviceworker", { timeout: 10000 }));
+    const p = await context.newPage();
+    await p.goto(worker.url().replace("launch.js", "index.html"));
+    await expect(p.getByText("Shared links")).toHaveCount(0);
+    await p.getByLabel("Recording mode").selectOption("Camera");
+    await p.getByText("Start recording").click();
+    await expect(p.locator(".activeCapture")).toBeVisible();
+    await p.waitForTimeout(1900);
+    await p.getByRole("button", { name: /Stop/ }).click();
+    await expect(
+      p.getByRole("button", { name: "Play", exact: true }),
+    ).toBeEnabled({ timeout: 15000 });
+    await expect(p.getByRole("button", { name: "Share" })).toHaveCount(0);
+    await p.getByText("Export", { exact: true }).click();
+    const pending = p.waitForEvent("download");
+    await p.getByText("WebM", { exact: true }).click();
+    expect((await pending).suggestedFilename()).toMatch(/webm$/);
+  } finally {
+    await context.close();
+  }
+});

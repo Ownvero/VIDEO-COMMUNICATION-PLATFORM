@@ -236,11 +236,29 @@ function Options({
               change={(size) => change({ size })}
             />
             <small>
-              Camera is composited into the video. Keep this tab visible for
-              smooth capture.
+              {o.separate
+                ? "Reposition the camera in Studio after recording."
+                : "Camera is composited into the video. Keep this tab visible for smooth capture."}
             </small>
           </>
         )}
+        {o.mode !== "Audio" &&
+          (mic || o.system || o.mode === "Screen + camera") && (
+            <>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={o.separate}
+                  onChange={(e) => change({ separate: e.target.checked })}
+                />
+                Record separate tracks
+              </label>
+              <small>
+                Keep each selected input as a local source for editing. Uses
+                more encoders and disk space.
+              </small>
+            </>
+          )}
         <label>
           Speaker notes
           <textarea
@@ -295,8 +313,19 @@ function Active({ session, script }: { session: Session; script: string }) {
       window.removeEventListener("beforeunload", leave);
     };
   }, [paused, scroll]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = dialog.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
   return (
-    <div className="activeCapture">
+    <dialog
+      ref={dialog}
+      aria-label="Recording in progress"
+      className="activeCapture"
+      onCancel={(e) => e.preventDefault()}
+    >
       <div className="stack">
         <div className="between">
           <h2>
@@ -340,7 +369,7 @@ function Active({ session, script }: { session: Session; script: string }) {
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 export function Recorder({

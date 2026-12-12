@@ -9,8 +9,10 @@ export default defineConfig({
   testMatch: "*.spec.mjs",
   workers: 1,
   timeout: 45000,
+  expect: { timeout: 8000 },
   use: {
     baseURL: url,
+    actionTimeout: 14000,
     viewport: { width: 1380, height: 880 },
     acceptDownloads: true,
     launchOptions: {

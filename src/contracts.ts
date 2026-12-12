@@ -2,7 +2,17 @@
 export type Cue = { start: number; end: number; text: string };
 export type Clip = { id: string; source: string; start: number; end: number };
 export type Box = { x: number; y: number; w: number; h: number }; // normalized to source
+export type Tracks = { camera?: string; mic?: string; system?: string };
+export type Mix = {
+  mic: number;
+  system: number;
+  x: number;
+  y: number;
+  size: number;
+  square: boolean;
+};
 export type Layout = {
+  mix?: Mix;
   background: string;
   padding: number;
   radius: number;
@@ -14,6 +24,7 @@ export type Layout = {
 };
 export type Edit = { clips: Clip[]; layout: Layout; cues: Cue[] };
 export type Source = {
+  tracks?: Tracks;
   id: string;
   name: string;
   mime: string;

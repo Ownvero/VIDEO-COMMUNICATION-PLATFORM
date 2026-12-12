@@ -1,10 +1,27 @@
-import { GIFEncoder, quantize, applyPalette } from "gifenc";
-import { duration, defaults, locate } from "./model.ts";
+import { withDuration } from "./webm.ts";
+import { GIFEncoder, quantize, applyPalette } from "./gif.ts";
+import { duration, defaultMix, defaults, locate } from "./model.ts";
 import type { Project, Source, Edit } from "./contracts.ts";
-import { event, media, seek } from "./store.ts";
+import { event, media, playable, seek } from "./store.ts";
 import { mimeFor, release } from "./capture.ts";
 
-export type Deck = Map<string, HTMLVideoElement>;
+type Player = HTMLVideoElement & {
+  layers?: {
+    camera?: HTMLVideoElement;
+    mic?: HTMLVideoElement;
+    system?: HTMLVideoElement;
+  };
+};
+export type Deck = Map<string, Player>;
+const group = (v: Player) => [
+  v,
+  ...Object.values(v.layers ?? {}).filter((x): x is HTMLVideoElement => !!x),
+];
+async function position(v: Player, t: number) {
+  await Promise.all(
+    group(v).map((x) => seek(x, Math.min(t, Math.max(0, x.duration - 0.001)))),
+  );
+}
 export async function load(sources: Source[], signal: AbortSignal) {
   const deck: Deck = new Map();
   const dispose = () =>
@@ -17,7 +34,7 @@ export async function load(sources: Source[], signal: AbortSignal) {
   signal.addEventListener("abort", dispose, { once: true });
   try {
     for (const s of sources) {
-      const b = await media(s);
+      const b = await playable(s);
       signal.throwIfAborted();
       const v = document.createElement("video");
       deck.set(s.id, v);
@@ -29,6 +46,14 @@ export async function load(sources: Source[], signal: AbortSignal) {
         await seek(v, 1e7);
         await seek(v, 0);
       }
+    }
+    for (const s of sources) {
+      if (s.tracks)
+        deck.get(s.id)!.layers = {
+          camera: deck.get(s.tracks.camera || ""),
+          mic: deck.get(s.tracks.mic || ""),
+          system: deck.get(s.tracks.system || ""),
+        };
     }
     return deck;
   } catch (e) {
@@ -46,7 +71,7 @@ export function dimensions(s: Source, edit: Edit, max = 2160) {
 }
 export function draw(
   ctx: CanvasRenderingContext2D,
-  v: HTMLVideoElement,
+  v: Player,
   edit: Edit,
   t: number,
 ) {
@@ -74,6 +99,30 @@ export function draw(
     }
     ctx.clip();
     ctx.drawImage(v, x, y, sw, sh);
+    const cam = v.layers?.camera,
+      mix = l.mix ?? defaultMix;
+    if (cam?.videoWidth && cam.readyState >= 2 && mix.size > 0) {
+      const d = (Math.min(sw, sh) * mix.size) / 100,
+        left = x + ((sw - d) * mix.x) / 100,
+        top = y + ((sh - d) * mix.y) / 100;
+      const edge = Math.min(cam.videoWidth, cam.videoHeight);
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(left, top, d, d, mix.square ? d * 0.1 : d / 2);
+      ctx.clip();
+      ctx.drawImage(
+        cam,
+        (cam.videoWidth - edge) / 2,
+        (cam.videoHeight - edge) / 2,
+        edge,
+        edge,
+        left,
+        top,
+        d,
+        d,
+      );
+      ctx.restore();
+    }
     ctx.fillStyle = "#000";
     for (const m of l.masks) {
       // Round outward so fractional edge samples are also occluded.
@@ -118,7 +167,7 @@ export async function paint(
 ) {
   const { clip, at } = locate(edit.clips, t),
     v = deck.get(clip.source)!;
-  await seek(v, Math.max(clip.start, Math.min(at, clip.end - 0.01)));
+  await position(v, Math.max(clip.start, Math.min(at, clip.end - 0.01)));
   signal.throwIfAborted();
   draw(ctx, v, edit, t);
 }
@@ -145,12 +194,18 @@ export async function play(
       signal.throwIfAborted();
       const v = deck.get(c.source)!;
       if (!rec) v.volume = Math.min(edit.layout.gain, 1);
-      await seek(v, c.start + Math.max(0, start - base));
+      const mix = edit.layout.mix ?? defaultMix;
+      if (v.layers?.mic)
+        v.layers.mic.volume = mix.mic * (rec ? 1 : edit.layout.gain);
+      if (v.layers?.system)
+        v.layers.system.volume = mix.system * (rec ? 1 : edit.layout.gain);
+      await position(v, c.start + Math.max(0, start - base));
       signal.throwIfAborted();
       draw(ctx, v, edit, Math.max(start, base));
       if (rec?.state === "inactive") rec.start(1000);
       else if (rec?.state === "paused") rec.resume();
-      await v.play();
+      const layers = group(v);
+      await Promise.all(layers.map((x) => x.play()));
       await new Promise<void>((resolve, reject) => {
         let raf = 0,
           last = performance.now(),
@@ -158,7 +213,7 @@ export async function play(
         const finish = (error?: Error) => {
           cancelAnimationFrame(raf);
           signal.removeEventListener("abort", abort);
-          v.pause();
+          layers.forEach((x) => x.pause());
           if (rec?.state === "recording") rec.pause();
           if (error) reject(error);
           else resolve();
@@ -175,6 +230,16 @@ export async function play(
           if (at >= c.end || v.ended) {
             tick(end);
             return finish();
+          }
+          for (const x of layers) {
+            if (
+              x !== v &&
+              !x.ended &&
+              !x.seeking &&
+              at < x.duration &&
+              Math.abs(at - x.currentTime) > 0.12
+            )
+              x.currentTime = at;
           }
           const t = base + at - c.start;
           draw(ctx, v, edit, t);
@@ -196,6 +261,7 @@ export function original(p: Project) {
     s = p.sources[0];
   return (
     p.edit.clips.length === 1 &&
+    !s.tracks &&
     s.id === c.source &&
     c.start === 0 &&
     s.duration === c.end &&
@@ -294,7 +360,7 @@ export async function render(
     await flushed;
     scope.signal.throwIfAborted();
     if (!chunks.length) throw Error("No output frames. Try a longer clip.");
-    return new Blob(chunks, { type: mime });
+    return withDuration(new Blob(chunks, { type: mime }), total);
   } catch (e) {
     throw scope.signal.reason ?? e;
   } finally {
@@ -343,8 +409,22 @@ async function wav(
   let offset = 0;
   for (const c of p.edit.clips) {
     signal.throwIfAborted();
-    const audio = await decoded(
-      p.sources.find((s) => s.id === c.source)!,
+    const src = p.sources.find((s) => s.id === c.source)!;
+    const mix = p.edit.layout.mix ?? defaultMix;
+    const inputs = src.tracks
+      ? (
+          [
+            ["mic", mix.mic],
+            ["system", mix.system],
+          ] as const
+        ).flatMap(([role, gain]) => {
+          const s = p.sources.find((s) => s.id === src.tracks![role]);
+          return s ? [{ s, gain }] : [];
+        })
+      : [{ s: src, gain: 1 }];
+    if (!inputs.length) throw Error("No audio track on this source.");
+    const decodedInputs = await Promise.all(
+      inputs.map(async ({ s, gain }) => ({ audio: await decoded(s), gain })),
     ).catch(() => {
       throw Error(
         "Cannot decode audio. Check for an audio track and a source under 150 MB / 10 minutes.",
@@ -352,13 +432,15 @@ async function wav(
     });
     const end = offset + c.end - c.start;
     for (let ch = 0; ch < 2; ch++) {
-      const samples = audio.getChannelData(
-        Math.min(ch, audio.numberOfChannels - 1),
-      );
+      const signals = decodedInputs.map(({ audio, gain }) => ({
+        data: audio.getChannelData(Math.min(ch, audio.numberOfChannels - 1)),
+        gain,
+      }));
+      const skip = Math.round((c.start - offset) * rate);
       for (let i = Math.round(offset * rate); i < Math.round(end * rate); i++) {
-        const value =
-          (samples[i + Math.round((c.start - offset) * rate)] || 0) *
-          p.edit.layout.gain;
+        let value = 0;
+        for (const { data, gain } of signals)
+          value += (data[i + skip] || 0) * gain * p.edit.layout.gain;
         view.setInt16(
           44 + i * 4 + ch * 2,
           Math.max(-1, Math.min(1, value)) * 32767,

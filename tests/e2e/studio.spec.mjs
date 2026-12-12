@@ -77,15 +77,13 @@ test("Mac MP4 → edit → private archive → rendered WebM → review → revo
     )
     .toEqual([0, 0, 0, 255]);
   await click(page, "Captions");
-  await page
-    .locator('input[accept=".srt,.vtt"]')
-    .setInputFiles({
-      name: "review.vtt",
-      mimeType: "text/vtt",
-      buffer: Buffer.from(
-        "WEBVTT\n\n00:00:00.000 --> 00:00:00.800\nOne red frame",
-      ),
-    });
+  await page.locator('input[accept=".srt,.vtt"]').setInputFiles({
+    name: "review.vtt",
+    mimeType: "text/vtt",
+    buffer: Buffer.from(
+      "WEBVTT\n\n00:00:00.000 --> 00:00:00.800\nOne red frame",
+    ),
+  });
   await expect(page.getByLabel("Caption text")).toHaveValue("One red frame");
   await click(page, "Notes");
   await click(page, "Append draft");
@@ -165,7 +163,9 @@ test("Mac MP4 → edit → private archive → rendered WebM → review → revo
     .getByLabel("Comment", { exact: true })
     .fill("Please check this cut.");
   await click(viewer, "Comment");
-  await expect(viewer.getByText("Please check this cut.")).toBeVisible();
+  await expect(
+    viewer.locator(".comment").getByText("Please check this cut."),
+  ).toBeVisible();
   await shot(viewer, "viewer");
   await viewer.setViewportSize({ width: 390, height: 844 });
   await click(viewer, "Transcript");
@@ -266,4 +266,115 @@ test("reopen persisted fragments after tab loss", async ({ page, context }) => {
   await expect(button(fresh, "Play")).toBeEnabled({ timeout: 16000 });
   await click(fresh, "Play");
   await expect(button(fresh, "Pause")).toBeVisible();
+});
+test("separate screen, webcam, speech and shared audio survive round trip and mixdown", async ({
+  page,
+}) => {
+  await open(page);
+  // Exercise actual encoders without presenting a picker for personal content.
+  await page.evaluate(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const c = document.createElement("canvas");
+      c.width = 640;
+      c.height = 360;
+      const g = c.getContext("2d");
+      setInterval(() => {
+        g.fillStyle = "blue";
+        g.fillRect(0, 0, c.width, c.height);
+        g.fillStyle = "white";
+        g.fillText(String(performance.now()), 20, 20);
+      }, 30);
+      const ctx = new AudioContext(),
+        osc = ctx.createOscillator(),
+        dest = ctx.createMediaStreamDestination();
+      osc.connect(dest);
+      osc.start();
+      const screen = c.captureStream(30);
+      screen.addTrack(dest.stream.getAudioTracks()[0]);
+      return screen;
+    };
+  });
+  await page.getByLabel("Recording mode").selectOption("Screen + camera");
+  await click(page, "Microphone");
+  await click(page, "Recording settings");
+  await page.getByLabel("Request shared audio").check();
+  await page.getByLabel("Record separate tracks").check();
+  await click(page, "Done");
+  await click(page, "Start recording");
+  await expect(page.locator(".activeCapture")).toBeVisible();
+  await page.waitForTimeout(2200);
+  await page.getByRole("button", { name: /Stop/ }).click();
+  await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
+  await expect(page.locator(".asset")).toHaveCount(4);
+  const channel = async (x, y, k) =>
+    page
+      .locator("canvas")
+      .evaluate(
+        (c, [x, y, k]) => c.getContext("2d").getImageData(x, y, 1, 1).data[k],
+        [x, y, k],
+      );
+  await expect.poll(() => channel(570, 300, 1)).toBeGreaterThan(60);
+  await page.getByRole("slider", { name: /Camera size/ }).fill("0");
+  await expect.poll(() => channel(570, 300, 2)).toBeGreaterThan(170);
+  await page.getByRole("slider", { name: /Microphone level/ }).fill("0");
+  await page.getByRole("slider", { name: /Shared audio level/ }).fill("0");
+  const silent = await readFile(await save(page, "WAV"));
+  expect(silent.length).toBeGreaterThan(100000);
+  expect(silent.subarray(44).some((b) => b !== 0)).toBe(false);
+  await page.getByRole("slider", { name: /Shared audio level/ }).fill("55");
+  const archive = await readFile(await save(page, "Editable project"));
+  await click(page, "Back to library");
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles({
+      name: "linked.ownvero",
+      buffer: archive,
+      mimeType: "application/octet-stream",
+    });
+  await expect(button(page, "Play")).toBeEnabled({ timeout: 15000 });
+  await expect(
+    page.getByRole("slider", { name: /Shared audio level/ }),
+  ).toHaveValue("55");
+  await click(page, "Play");
+  await expect(button(page, "Pause")).toBeVisible();
+  await click(page, "Pause");
+  const result = await readFile(await save(page, "WebM"));
+  const peak = await page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const a = await new OfflineAudioContext(2, 1, 44100).decodeAudioData(
+      bytes.buffer,
+    );
+    return a
+      .getChannelData(0)
+      .reduce((best, s) => Math.max(best, Math.abs(s)), 0);
+  }, result.toString("base64"));
+  expect(peak).toBeGreaterThan(0.1);
+  expect(peak).toBeLessThan(0.85);
+});
+test("GIF and edited MP4 decode independently", async ({ page }) => {
+  await imported(page);
+  await page.getByLabel("Text overlay").fill("Test title");
+  const gif = await readFile(await save(page, "GIF"));
+  expect(gif.toString("ascii", 0, 6)).toBe("GIF89a");
+  await click(page, "Export");
+  const available = await button(page, "MP4").isVisible();
+  await click(page, "Close");
+  if (!available) {
+    test
+      .info()
+      .annotations.push({
+        type: "capability",
+        description: "MP4 encoder unavailable",
+      });
+    return;
+  }
+  const mp4 = await readFile(await save(page, "MP4"));
+  expect(mp4.toString("ascii", 4, 8)).toBe("ftyp");
+  await click(page, "Back to library");
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles({ name: "result.mp4", buffer: mp4, mimeType: "video/mp4" });
+  await expect(button(page, "Play")).toBeEnabled();
 });

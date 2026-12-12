@@ -45,6 +45,7 @@ import {
   parseCues,
   draft,
   defaults,
+  defaultMix,
 } from "./model.ts";
 import { Publish } from "./share.tsx";
 import {
@@ -64,7 +65,7 @@ import {
   put,
   download,
   pack,
-  media,
+  playable,
 } from "./store.ts";
 import { mimeFor } from "./capture.ts";
 import {
@@ -101,7 +102,7 @@ function Export({ p, close }: { p: Project; close: () => void }) {
             type: "text/plain",
           });
         else if (original(p) && p.sources[0].mime.includes(f.toLowerCase()))
-          blob = await media(p.sources[0]);
+          blob = await playable(p.sources[0]);
         else blob = await render(p, f as Format, scope.current.signal, update);
         if (!scope.current.signal.aborted) {
           download(blob, p.title + "." + f.toLowerCase());
@@ -304,6 +305,72 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
               onChange={(e) => layout({ title: e.target.value })}
             />
           </label>
+          {p.sources.some((s) => s.tracks) && (
+            <>
+              <hr />
+              <strong>Linked tracks</strong>
+              {(["mic", "system"] as const).map(
+                (key) =>
+                  p.sources.some((s) => s.tracks?.[key]) && (
+                    <Slider
+                      key={key}
+                      name={
+                        key === "mic"
+                          ? "Microphone level"
+                          : "Shared audio level"
+                      }
+                      value={(l.mix ?? defaultMix)[key] * 100}
+                      min={0}
+                      max={100}
+                      suffix="%"
+                      change={(v) =>
+                        layout({
+                          mix: { ...(l.mix ?? defaultMix), [key]: v / 100 },
+                        })
+                      }
+                    />
+                  ),
+              )}
+              {p.sources.some((s) => s.tracks?.camera) && (
+                <>
+                  {(["size", "x", "y"] as const).map((key, i) => (
+                    <Slider
+                      key={key}
+                      name={
+                        [
+                          "Camera size",
+                          "Horizontal position",
+                          "Vertical position",
+                        ][i]
+                      }
+                      value={(l.mix ?? defaultMix)[key]}
+                      min={0}
+                      max={key === "size" ? 60 : 100}
+                      suffix="%"
+                      change={(v) =>
+                        layout({ mix: { ...(l.mix ?? defaultMix), [key]: v } })
+                      }
+                    />
+                  ))}
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={(l.mix ?? defaultMix).square}
+                      onChange={(e) =>
+                        layout({
+                          mix: {
+                            ...(l.mix ?? defaultMix),
+                            square: e.target.checked,
+                          },
+                        })
+                      }
+                    />
+                    Square camera
+                  </label>
+                </>
+              )}
+            </>
+          )}
           <Slider
             name="Volume"
             value={l.gain * 100}
@@ -368,7 +435,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                 !l.masks.length ||
                 confirm("Reset canvas and remove all masks?")
               )
-                layout(defaults);
+                layout({ ...defaults, mix: l.mix });
             }}
           >
             Reset canvas
@@ -864,6 +931,9 @@ export function Studio({
                 {s.width ? s.width + " × " + s.height : "Audio"} ·{" "}
                 {bytes(s.bytes)}
               </small>
+              {s.tracks && (
+                <small>Linked to {Object.keys(s.tracks).join(", ")}</small>
+              )}
               <button className="text" onClick={() => add(s, true)}>
                 <Plus />
                 Insert after clip
@@ -1059,7 +1129,15 @@ export function Studio({
                     {source(c.source).name}
                   </span>
                   <div className="wave">
-                    <Wave s={source(c.source)} start={c.start} end={c.end} />
+                    <Wave
+                      s={source(
+                        source(c.source).tracks?.mic ??
+                          source(c.source).tracks?.system ??
+                          c.source,
+                      )}
+                      start={c.start}
+                      end={c.end}
+                    />
                   </div>
                 </button>
               ))}

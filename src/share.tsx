@@ -11,7 +11,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { duration, fmt, subtitles } from "./model.ts";
-import { media, put, get, remove } from "./store.ts";
+import { playable, put, get, remove } from "./store.ts";
 import { original, render } from "./render.ts";
 import type { Project, Publication, Share, Discussion } from "./contracts.ts";
 import {
@@ -177,7 +177,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
         if (!job) {
           setStage("Preparing video");
           const file = original(p)
-            ? await media(p.sources[0])
+            ? await playable(p.sources[0])
             : await render(
                 p,
                 MediaRecorder.isTypeSupported("video/webm") ? "WebM" : "MP4",

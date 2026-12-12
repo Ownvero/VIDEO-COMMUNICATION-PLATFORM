@@ -28,6 +28,14 @@ export const clip = (s: Source): Clip => ({
   start: 0,
   end: s.duration,
 });
+export const defaultMix = {
+  mic: 1,
+  system: 1,
+  size: 22,
+  x: 95,
+  y: 95,
+  square: false,
+};
 export const defaults: Layout = {
   padding: 0,
   background: "#21212a",

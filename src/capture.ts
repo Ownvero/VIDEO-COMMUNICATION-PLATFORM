@@ -1,9 +1,10 @@
-import { append, finish } from "./store.ts";
-import { id } from "./model.ts";
-import type { Project, Source } from "./contracts.ts";
+import { append, inspect, media, save } from "./store.ts";
+import { id, project } from "./model.ts";
+import type { Project, Source, Tracks } from "./contracts.ts";
 export type Mode = "Screen" | "Screen + camera" | "Camera" | "Audio";
 export type CaptureOptions = {
   mode: Mode;
+  separate: boolean;
   mic: boolean;
   system: boolean;
   cameraId: string;
@@ -18,6 +19,7 @@ export type CaptureOptions = {
 };
 export const initial: CaptureOptions = {
   mode: "Screen",
+  separate: false,
   mic: false,
   system: false,
   cameraId: "",
@@ -118,8 +120,10 @@ export async function record(
   const cleanup = () => {
     streams.forEach(release);
     clearInterval(timer);
-    void context?.close();
+    if (context && context.state !== "closed") void context.close();
+    context = undefined;
   };
+  signal.addEventListener("abort", cleanup, { once: true });
   const acquire = async (promise: Promise<MediaStream>) => {
     const stream = await promise;
     streams.push(stream);
@@ -208,79 +212,144 @@ export async function record(
     if (inputs.some((t) => t.readyState === "ended"))
       throw Error("The selected input stopped before recording began.");
     signal.throwIfAborted();
-    const rec = new MediaRecorder(output, {
-      mimeType: mime,
-      videoBitsPerSecond:
-        o.height >= 2160 ? 18000000 : o.height >= 1440 ? 10000000 : 6000000,
-    });
-    const source: Source = {
-      id: id(),
-      name:
-        o.mode +
-        " · " +
-        new Date().toLocaleString(undefined, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }),
-      mime,
-      width: 0,
-      height: 0,
-      chunks: 0,
-      duration: 0,
-      bytes: 0,
-    };
-    let writes = Promise.resolve(),
-      failure: unknown,
+    const separate = o.separate && !audio && inputs.length > 1;
+    const title =
+      o.mode +
+      " · " +
+      new Date().toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+    function channel(stream: MediaStream, name: string) {
+      const format = mimeFor(!stream.getVideoTracks().length);
+      if (!format)
+        throw Error("Separate audio recording is unavailable in this browser.");
+      const recorder = new MediaRecorder(stream, {
+        mimeType: format,
+        videoBitsPerSecond:
+          o.height >= 2160 ? 18000000 : o.height >= 1440 ? 10000000 : 6000000,
+      });
+      const source: Source = {
+        id: id(),
+        name,
+        mime: format,
+        width: 0,
+        height: 0,
+        chunks: 0,
+        duration: 0,
+        bytes: 0,
+      };
+      return { recorder, source };
+    }
+    const main = channel(
+      separate
+        ? new MediaStream([screenTrack ?? devices!.getVideoTracks()[0]])
+        : output,
+      title,
+    );
+    const channels = [main],
+      links: Tracks = {};
+    function attach(
+      key: keyof Tracks,
+      track: MediaStreamTrack | undefined,
+      label: string,
+    ) {
+      if (!track) return;
+      const input = channel(new MediaStream([track]), label + " · " + title);
+      links[key] = input.source.id;
+      channels.push(input);
+    }
+    if (separate) {
+      if (screen) attach("camera", devices?.getVideoTracks()[0], "Camera");
+      attach("mic", devices?.getAudioTracks()[0], "Microphone");
+      attach("system", screen?.getAudioTracks()[0], "Shared audio");
+    }
+    const rec = main.recorder;
+    let failure: unknown,
       started = performance.now(),
       previous = 0;
     const elapsed = () =>
       previous +
       (rec.state === "recording" ? (performance.now() - started) / 1000 : 0);
     const stop = () => {
-      if (rec.state !== "inactive") {
-        previous = elapsed();
-        rec.stop();
-      }
+      previous = elapsed();
+      channels.forEach(({ recorder: r }) => {
+        if (r.state !== "inactive") r.stop();
+      });
     };
-    const done = new Promise<Project>((resolve, reject) => {
-      rec.ondataavailable = (e) => {
-        if (!e.data.size || failure) return;
-        const t = elapsed();
-        writes = writes
-          .then(async () => {
-            if (failure) return;
-            source.duration = t;
-            await append(source, e.data);
-            if (
-              source.chunks % 8 === 0 &&
-              (await remaining()) < 16 * 1024 * 1024
-            )
-              stop();
-          })
-          .catch((e) => {
-            failure = e;
+    const flushed = channels.map(
+      ({ recorder: r, source }) =>
+        new Promise<void>((resolve, reject) => {
+          let writes = Promise.resolve();
+          r.ondataavailable = (e) => {
+            if (!e.data.size || failure) return;
+            const t = elapsed();
+            writes = writes
+              .then(async () => {
+                if (failure) return;
+                source.duration = t;
+                await append(source, e.data);
+                if (
+                  source.chunks % 8 === 0 &&
+                  (await remaining()) < 16 * 1024 * 1024
+                )
+                  stop();
+              })
+              .catch((e) => {
+                failure = e;
+                stop();
+              });
+          };
+          r.onerror = () => {
+            failure = Error(
+              "Recording failed. Check the library for recoverable tracks.",
+            );
             stop();
-          });
-      };
-      rec.onerror = () => {
-        failure = Error("The recorder failed. Check recovery in the library.");
-        stop();
-      };
-      rec.onstop = async () => {
-        cleanup();
-        try {
-          await writes;
-          if (failure) throw failure;
-          if (!source.chunks)
-            throw Error("No media captured. Wait a moment before stopping.");
-          resolve(await finish(source));
-        } catch (e) {
-          reject(e);
-        }
-      };
-    });
+          };
+          r.onstop = async () => {
+            await writes;
+            if (failure) reject(failure);
+            else if (!source.chunks)
+              reject(
+                Error(
+                  "A track contained no media. Check recovery in the library.",
+                ),
+              );
+            else resolve();
+          };
+        }),
+    );
     inputs.forEach((t) => t.addEventListener("ended", stop, { once: true }));
-    rec.start(1000);
+    try {
+      channels.forEach(({ recorder: r }) => r.start(1000));
+    } catch (e) {
+      stop();
+      void Promise.allSettled(flushed);
+      throw e;
+    }
+    const done = Promise.allSettled(flushed).then(async (results) => {
+      cleanup();
+      const broken = results.find((x) => x.status === "rejected");
+      if (broken) throw broken.reason;
+      for (const { source } of channels)
+        await inspect(await media(source), source);
+      const p = project(main.source);
+      if (separate) {
+        main.source.tracks = links;
+        p.sources = channels.map((c) => c.source);
+        p.edit.layout.mix = {
+          mic: 1,
+          system: 1,
+          size: o.size,
+          square: o.shape === "Square",
+          x: o.position.endsWith("left") ? 5 : 95,
+          y: o.position.startsWith("Top") ? 5 : 95,
+        };
+      }
+      await save(p);
+      return p;
+    });
+    signal.addEventListener("abort", stop, { once: true });
     started = performance.now();
     return {
       preview: output,
@@ -291,13 +360,17 @@ export async function record(
       pause: () => {
         if (rec.state === "recording") {
           previous = elapsed();
-          rec.pause();
+          channels.forEach(({ recorder: r }) => {
+            if (r.state === "recording") r.pause();
+          });
         }
       },
       resume: () => {
         if (rec.state === "paused") {
           started = performance.now();
-          rec.resume();
+          channels.forEach(({ recorder: r }) => {
+            if (r.state === "paused") r.resume();
+          });
         }
       },
       warning:
