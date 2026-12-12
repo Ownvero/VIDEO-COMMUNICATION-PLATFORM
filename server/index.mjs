@@ -1,4 +1,5 @@
-import { react } from "./review.mjs";
+import { localTranscription } from "./transcription.mjs";
+import { react, decide, history, reviewDetails } from "./review.mjs";
 import { downloads } from "./downloads.mjs";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
@@ -142,7 +143,7 @@ async function media(req, res, store, row, download) {
   }
 }
 
-async function request(req, res, auth, store, releases) {
+async function request(req, res, auth, store, releases, speech) {
   const method = req.method;
   const read = method === "GET" || method === "HEAD";
   auth.validate(req);
@@ -166,6 +167,14 @@ async function request(req, res, auth, store, releases) {
   if (read && !path.startsWith("/api/")) return asset(req, res, path);
   const user = auth.user(req);
   const requireUser = () => check(user, 401, "Enter the publishing key.");
+  if (
+    path === "/api/transcription" &&
+    (method === "GET" || method === "POST")
+  ) {
+    requireUser();
+    if (method === "POST") auth.rateLimit(req, "transcription", 12);
+    return json(res, await speech(req, res, bytes, () => auth.user(req)));
+  }
   if (path === "/api/session") {
     if (method === "GET") return json(res, { authorized: !!user, ...user });
     if (method === "POST") {
@@ -221,11 +230,15 @@ async function request(req, res, auth, store, releases) {
     return json(res, await store.list(user));
   }
   const share =
-    /^\/api\/shares\/([\w-]{32})(?:\/(media|unlock|comments|reaction)(?:\/([\w-]{32}))?)?$/.exec(
+    /^\/api\/shares\/([\w-]{32})(?:\/(media|unlock|comments|reaction|decision)(?:\/([\w-]{32}))?)?$/.exec(
       path,
     );
   check(share, ...absent);
   const [, token, target, comment] = share;
+  if (method === "GET" && target === "decision" && !comment) {
+    requireUser();
+    return json(res, await history(store, user, await store.find(token)));
+  }
   if (method === "PATCH" && !target) {
     requireUser();
     auth.rateLimit(req, "manage", 60);
@@ -256,7 +269,7 @@ async function request(req, res, auth, store, releases) {
   // and expiry can occur while a client is sending a slow request body.
   let body;
   if (
-    (target === "comments" || target === "reaction") &&
+    (target === "comments" || target === "reaction" || target === "decision") &&
     (method === "PATCH" || method === "POST")
   ) {
     auth.rateLimit(req, "discuss", 60);
@@ -270,6 +283,8 @@ async function request(req, res, auth, store, releases) {
   );
   if (!target && method === "GET")
     return json(res, await store.view(row, user, auth.guest(req, res, token)));
+  if (target === "decision" && !comment && method === "POST")
+    return json(res, await decide(store, row, body));
   if (target === "reaction" && !comment && method === "POST") {
     return json(
       res,
@@ -291,8 +306,20 @@ async function request(req, res, auth, store, releases) {
     );
   }
   if (target === "comments") {
-    if (method === "GET" && !comment)
-      return json(res, await store.comments(row));
+    if (method === "GET" && !comment) {
+      const comments = await store.comments(row);
+      if (new URLSearchParams(search).get("review") === "1") {
+        return json(res, {
+          comments,
+          review: {
+            ...reviewDetails(row),
+            title: row.title,
+            download: !!row.download,
+          },
+        });
+      }
+      return json(res, comments);
+    }
     if (method === "POST" && !comment)
       return json(res, await store.add(row, body));
     if (method === "PATCH" && comment) {
@@ -314,6 +341,7 @@ export async function start(options = config()) {
     throw error;
   }
   const auth = accessControl(options);
+  const speech = localTranscription(options);
   let maintaining = false;
   const cleanup = setInterval(async () => {
     if (maintaining) return;
@@ -332,7 +360,7 @@ export async function start(options = config()) {
       for (const [key, value] of Object.entries(security))
         res.setHeader(key, value);
       try {
-        await request(req, res, auth, store, releases);
+        await request(req, res, auth, store, releases, speech);
       } catch (error) {
         if (res.headersSent || res.destroyed) return res.destroy();
         if (!req.complete) req.resume();

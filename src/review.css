@@ -263,20 +263,6 @@ form.reviewEdit small {
   background: transparent;
   accent-color: #fff;
 }
-.review .controlStrip button.activeChapter {
-  overflow: hidden;
-  max-width: 25%;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: block;
-  padding-inline: 8px;
-  font-size: 12px;
-  text-align: left;
-}
-.review .activeChapter svg {
-  margin-left: 4px;
-  color: #aaaab0;
-}
 .review .reviewSeek {
   height: 32px;
   margin: 0 5px;
@@ -735,9 +721,6 @@ form.reviewEdit small {
   .review .controlStrip input.volume {
     display: none;
   }
-  .review .controlStrip button.activeChapter {
-    max-width: 18%;
-  }
 }
 @media (max-width: 980px) {
   .review .reviewLayout {
@@ -756,7 +739,6 @@ form.reviewEdit small {
   .review .controlStrip {
     gap: 0;
   }
-  .review .controlStrip button.activeChapter,
   .review .smallHide {
     display: none;
   }
@@ -885,4 +867,474 @@ form.reviewEdit small {
 
 .review video::cue {
   font-size: clamp(15px, 1.5vw, 27px);
+}
+
+/* Decisions remain on the recording. A separate management history holds prior rounds. */
+.requestReview,
+.chapterInclusion {
+  display: grid;
+  gap: 12px;
+}
+.requestReview {
+  padding: 14px;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.requestReview p,
+.chapterInclusion small,
+.requestReview small,
+.responseForm small {
+  overflow-wrap: anywhere;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.publishChapters {
+  display: grid;
+  gap: 8px;
+  max-height: 184px;
+  overflow-y: auto;
+  padding: 5px;
+}
+.publishChapters time {
+  width: 70px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--sub);
+}
+.libraryLinks .reviewQueue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding-bottom: 2px;
+}
+.libraryLinks .reviewQueue button {
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  gap: 8px;
+  box-shadow: none;
+  font-size: 12px;
+  min-height: 34px;
+}
+.libraryLinks .reviewQueue button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.libraryLinks .reviewQueue span {
+  background: var(--rail);
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+.libraryLinks .reviewQueue button[aria-pressed="true"] span {
+  background: var(--paper);
+  color: var(--redText);
+}
+.libraryLinks .reviewSearch.grow {
+  min-width: min(200px, 100%);
+}
+.libraryLinks .reviewStamp {
+  margin-left: auto;
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.libraryLinks .managedDecision {
+  margin-top: 14px;
+  padding: 15px 17px;
+  border-radius: 12px;
+  background: var(--rail);
+}
+.libraryLinks .managedDecision .between {
+  gap: 16px;
+  align-items: flex-start;
+}
+.libraryLinks .managedDecision .between button {
+  padding: 6px 11px;
+  font-size: 12px;
+  min-height: 33px;
+}
+.libraryLinks .managedDecision .roundSummary {
+  flex: 1 1 220px;
+}
+.libraryLinks .managedDecision details {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.libraryLinks .managedDecision summary {
+  cursor: pointer;
+  width: max-content;
+  max-width: 100%;
+  padding-block: 3px;
+}
+.libraryLinks .managedDecision summary svg {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+}
+.libraryLinks .managedDecision details .roundSummary {
+  padding-block: 12px 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.review .reviewRail .decisionCard {
+  margin: 14px 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 15px;
+  background: var(--rail);
+}
+.review .decisionCard .respond {
+  margin-top: 14px;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.review .decisionCard .respond button {
+  font-size: 12px;
+  min-height: 34px;
+  padding: 7px 9px;
+  flex: 1;
+  gap: 5px;
+}
+.review .decisionCard .respond button svg {
+  width: 15px;
+  height: 15px;
+}
+.review .decisionCard .respond button.primary {
+  background: var(--ink);
+  color: var(--paper);
+}
+.review .reviewRail:has(.decisionCard) .reviewPane {
+  max-height: calc(100dvh - 364px);
+}
+.roundSummary {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.roundSummary .roundPrompt {
+  color: var(--ink);
+  font-weight: 560;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  letter-spacing: -0.014em;
+}
+.roundLabel,
+.reviewerLine {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 11px;
+}
+.roundLabel svg,
+.reviewerLine svg {
+  width: 14px;
+  height: 14px;
+}
+.review .decisionCard .roundLabel {
+  gap: 5px 9px;
+  margin-bottom: 1px;
+}
+.decisionBadge {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 580;
+  border-radius: 7px;
+  padding: 3px 7px;
+  white-space: nowrap;
+  font-size: 12px;
+  letter-spacing: -0.006em;
+  background: var(--hover);
+  color: var(--sub);
+}
+.decisionBadge.open {
+  color: var(--redText);
+  background: var(--highlight);
+}
+.decisionBadge.changes {
+  background: #ffedcf;
+  color: #804200;
+}
+.decisionBadge.approved {
+  background: #daf1e6;
+  color: #12613d;
+}
+[data-theme="dark"] .decisionBadge.changes {
+  background: #3c301e;
+  color: #fed29b;
+}
+[data-theme="dark"] .decisionBadge.approved {
+  background: #173629;
+  color: #9fe2c1;
+}
+.reviewerLine b {
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.reviewerLine .timeLink {
+  padding: 3px 6px;
+  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  box-shadow: none;
+  min-height: 24px;
+  font-weight: 550;
+  font-size: 12px;
+  color: var(--redText);
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+  background: var(--highlight);
+}
+.reviewerLine .timeLink:hover {
+  text-decoration: underline;
+}
+.roundSummary .reviewNoteBody {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 400;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.review .decisionCard .reviewNoteBody {
+  max-height: 126px;
+  overflow: auto;
+}
+.responseForm .roundSummary {
+  background: var(--rail);
+  padding: 15px;
+  border-radius: 12px;
+}
+.responseForm .roundLabel {
+  font-size: 12px;
+}
+
+/* Real chapter buttons stay discoverable even on narrow screens and fullscreen. */
+.review .chapterBar {
+  margin: 0 -18px;
+  background: #1e1e24;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 13px;
+  justify-content: center;
+}
+.review .chapterBar button {
+  box-shadow: none;
+  border: 0;
+  padding: 6px 9px;
+  min-height: 32px;
+  color: #fff;
+  background: transparent;
+}
+.review .chapterBar button:not(:disabled):hover {
+  background: #ffffff19;
+}
+.review .chapterBar button.chapterListButton {
+  min-width: 0;
+  gap: 8px;
+  font-size: 12px;
+  text-align: left;
+}
+.review .chapterBar .chapterListButton svg {
+  color: var(--coral);
+  width: 15px;
+}
+.review .chapterBar .chapterListButton span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.review .chapterBar .chapterListButton small {
+  color: #bbbcc7;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+.review .chapterBar .icon {
+  flex: none;
+  width: 34px;
+  min-height: 32px;
+}
+.review .chapterBar .icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Letterboxing is excluded from the pin overlay. */
+.review .pinLayer {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.review .pinLayer button,
+.review .pinLayer .placedMark {
+  pointer-events: auto;
+}
+.review .pinLayer .pinSurface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  border: 2px solid var(--coral);
+  border-radius: 0;
+  min-height: 0;
+  padding: 0;
+  cursor: crosshair;
+  touch-action: manipulation;
+  box-shadow: inset 0 0 16px #08081242;
+}
+.review .pinSurface:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -5px;
+}
+.review .pinLayer .placedMark,
+.review .pinLayer .placeCursor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow:
+    0 0 0 6px #ff705c55,
+    0 2px 13px #150b0e73;
+  border: 2px solid white;
+  width: 26px;
+  min-height: 26px;
+  height: 26px;
+  padding: 0;
+  background: #b53924;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.review .pinLayer .placedMark:hover {
+  box-shadow:
+    0 0 0 10px #ff705c70,
+    0 2px 9px #150b0eba;
+  z-index: 1;
+}
+.review .pinLayer .placeCursor,
+.review .pinLayer .draftMark {
+  width: 14px;
+  height: 14px;
+  min-height: 14px;
+  background: #ef553e;
+  pointer-events: none;
+}
+.review .pinLayer .draftMark {
+  box-shadow:
+    0 0 0 7px #ff705c66,
+    0 0 0 9px #ffffff77,
+    0 1px 12px #120e1780;
+}
+.review .pinLayer .pinPrompt {
+  pointer-events: none;
+  position: absolute;
+  bottom: 13px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 92%;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: #111118e0;
+  color: #fff;
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.4;
+}
+.review .pinLayer .icon {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  background: #111118d9;
+  color: white;
+  border-radius: 50%;
+}
+.review .reviewComposer .pinAction {
+  width: 28px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0;
+}
+.review .reviewComposer .pinAction svg {
+  width: 15px;
+  height: 15px;
+}
+.review .reviewComposer .pinAction[aria-pressed="true"] {
+  background: var(--highlight);
+  color: var(--redText);
+}
+.review .reviewComposer .hasMark {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--redText);
+  margin-top: 7px;
+  font-size: 11px;
+}
+.review .reviewComposer .hasMark svg {
+  width: 14px;
+  height: 14px;
+}
+@media (max-width: 980px) {
+  .review .chapterBar {
+    margin-inline: -10px;
+    padding: 3px 6px;
+    gap: 3px;
+  }
+  .review .reviewRail .decisionCard {
+    margin: 11px 11px 0;
+    padding: 13px;
+  }
+}
+@media (max-width: 790px) {
+  .review .chapterBar {
+    margin-inline: -9px;
+  }
+  .review .reviewRail:has(.decisionCard) .reviewPane {
+    max-height: none;
+  }
+  .libraryLinks .managedDecision {
+    padding: 12px;
+  }
+  .libraryLinks .managedLink > .between > .row {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 380px) {
+  .review .reviewComposer {
+    padding-inline: 8px;
+  }
+  .review .reviewComposer button.primary {
+    padding-inline: 8px;
+  }
+  .review .reviewComposer .row.tight {
+    gap: 2px;
+  }
+  .review .reviewRail .decisionCard {
+    margin: 9px 9px 0;
+    padding: 10px;
+  }
+  .review .decisionCard .respond button {
+    padding-inline: 6px;
+  }
+  .review .pinLayer .pinPrompt {
+    font-size: 10px;
+  }
 }

@@ -1,5 +1,8 @@
 import {
   ensureReviews,
+  seedReview,
+  initializeReview,
+  checkMark,
   reviewFields,
   reviewFrom,
   reviewDetails,
@@ -35,7 +38,17 @@ const present = ({
   expiresAt,
   views,
 });
-const comment = ({ id, author, body, time, parent, created, resolved }) => ({
+const comment = ({
+  id,
+  author,
+  body,
+  time,
+  parent,
+  created,
+  resolved,
+  mark,
+}) => ({
+  ...(mark ? { mark: JSON.parse(mark) } : {}),
   id,
   author,
   body,
@@ -88,16 +101,18 @@ export class Store {
   }
   async begin(user, body, key) {
     const info = publication(body, this.options.retention);
-    if (key == null) return this.create(user, info, null, body.password);
+    const seed = seedReview(body, info.duration);
+    if (key == null) return this.create(user, info, null, body.password, seed);
     check(/^[A-Za-z0-9_-]{12,128}$/.test(key));
     return this.exclusive(user.workspace + ":" + key, async () => {
       const old = await this.query(
-        "SELECT * FROM uploads WHERE workspace=? AND idempotency=?",
+        "SELECT uploads.*,r.fingerprint FROM uploads LEFT JOIN review_seed r ON uploads.id=r.upload WHERE workspace=? AND idempotency=?",
       ).get(user.workspace, key);
-      if (!old) return this.create(user, info, key, body.password);
+      if (!old) return this.create(user, info, key, body.password, seed);
       const conflict = [409, "Idempotency key already used."];
       check(
         Object.entries(info).every(([k, v]) => old[k] === v) &&
+          (seed?.fingerprint ?? null) === old.fingerprint &&
           !!body.password === !!old.password &&
           old.actor === user.actor,
         ...conflict,
@@ -113,7 +128,7 @@ export class Store {
       return this.status(user, old.id);
     });
   }
-  async create(user, info, key, passphrase) {
+  async create(user, info, key, passphrase, seed) {
     const password = passphrase ? await protect(passphrase) : null;
     await this.space(info.size);
     return await this.atomic(async (query) => {
@@ -144,6 +159,7 @@ export class Store {
         Date.now(),
         key ?? null,
       );
+      await initializeReview(query, id, seed);
       await this.audit(user, "upload.created", id, query);
       return { id, offset: 0 };
     });
@@ -205,6 +221,18 @@ export class Store {
           'UPDATE uploads SET token=?, touched=?, "expiresAt"=? WHERE id=?',
         ).run(row.token, now, row.expiresAt, id);
         await this.audit(user, "share.published", id, query);
+        const seed = await query(
+          "SELECT settings FROM review_settings WHERE upload=?",
+        ).get(id);
+        // An upload can be paused for days. The request starts at publication.
+        const settings = seed && JSON.parse(seed.settings);
+        if (settings?.decision) {
+          settings.decision.requested = now;
+          await query(
+            "UPDATE review_settings SET settings=? WHERE upload=?",
+          ).run(JSON.stringify(settings), id);
+          await this.audit(user, "review.requested", id, query);
+        }
         return present(row);
       });
     });
@@ -258,7 +286,7 @@ export class Store {
   async comments(row) {
     return (
       await this.query(
-        "SELECT * FROM comments WHERE upload=? ORDER BY created,rowid",
+        "SELECT c.*, m.mark FROM comments c LEFT JOIN review_marks m ON c.id=m.entry WHERE c.upload=? ORDER BY c.created,c.rowid",
       ).all(row.id)
     ).map(comment);
   }
@@ -274,6 +302,7 @@ export class Store {
         "New comments are disabled for this link.",
       );
       const { time, parent = null } = body;
+      const mark = checkMark(body.mark, parent, row.mime.startsWith("audio/"));
       check(Number.isFinite(time) && time >= 0 && time <= row.duration);
       if (parent !== null) {
         check(
@@ -308,6 +337,13 @@ export class Store {
         time,
         next.created,
       );
+      if (mark) {
+        next.mark = JSON.stringify(mark);
+        await query("INSERT INTO review_marks(entry,mark) VALUES(?,?)").run(
+          next.id,
+          next.mark,
+        );
+      }
       return comment(next);
     });
   }
@@ -325,6 +361,9 @@ export class Store {
         row.id,
         query,
       );
+      found.mark = (
+        await query("SELECT mark FROM review_marks WHERE entry=?").get(found.id)
+      )?.mark;
       return comment(found);
     });
   }

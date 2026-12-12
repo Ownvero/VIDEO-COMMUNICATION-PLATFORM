@@ -45,7 +45,7 @@ test("viewer controls, timed threads, chapters and anonymous feedback survive re
   const path = "/s/" + token;
   try {
     await page.route(
-      "**/api/shares/" + token + "/comments",
+      "**/api/shares/" + token + "/comments?review=1",
       (route) =>
         route.fulfill({
           status: 503,
@@ -175,5 +175,221 @@ test("viewer controls, timed threads, chapters and anonymous feedback survive re
     expect(problems).toEqual([]);
   } finally {
     await page.request.delete("/api/shares/" + token, { headers });
+  }
+});
+
+test("a private chapter preview, frame pin and two successive review rounds connect Studio with a guest", async ({
+  page,
+  browser,
+}) => {
+  const problems = [];
+  const guest = await browser.newPage({
+    viewport: { width: 1380, height: 880 },
+  });
+  for (const p of [page, guest])
+    p.on("pageerror", (err) => problems.push(err.message));
+  const published = [];
+  try {
+    await page.goto("/");
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles("tests/native-fixture.mp4");
+    await expect(button(page, "Play")).toBeEnabled();
+    await click(page, "Guide");
+    await page.getByLabel("Step title").fill("Opening");
+    await page.getByLabel("Instructions").fill("Private planning note");
+    await click(page, "Add step");
+    await page.getByLabel("Step title").fill("Rough ending");
+    await page.getByLabel("Step position").fill("1");
+    await page.getByLabel("Instructions").fill("Do not publish");
+    await click(page, "Save guide");
+    await click(page, "Share");
+    await expect(
+      page.getByLabel("Include chapter titles and times"),
+    ).not.toBeChecked();
+    await expect(page.getByLabel("Request a review")).not.toBeChecked();
+    const meta = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().endsWith("/api/uploads"),
+    );
+    await click(page, "Publish link");
+    const defaults = (await meta).postDataJSON();
+    expect(defaults).not.toHaveProperty("chapters");
+    expect(defaults).not.toHaveProperty("requestReview");
+    const first = await page.getByLabel("Share URL").inputValue();
+    published.push(first.split("/").pop());
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await click(page, "Share");
+    await page.getByLabel("Include chapter titles and times").check();
+    await page.getByLabel("Shared chapter 2").fill("Handoff");
+    await page.getByLabel("Request a review").check();
+    await page
+      .getByLabel("Question for the reviewer")
+      .fill("Does the handoff make sense?");
+    const opted = page.waitForRequest(
+      (r) => r.method() === "POST" && r.url().endsWith("/api/uploads"),
+    );
+    await click(page, "Publish link");
+    const record = (await opted).postDataJSON();
+    expect(record.chapters).toEqual([
+      { time: 0, title: "Opening" },
+      { time: 1, title: "Handoff" },
+    ]);
+    expect(JSON.stringify(record)).not.toMatch(
+      /Private planning note|Do not publish|Rough ending/,
+    );
+    const url = await page.getByLabel("Share URL").inputValue();
+    const token = url.split("/").pop();
+    published.push(token);
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await click(page, "Back to library");
+    await click(page, "Shared links");
+    await click(page, "Awaiting review");
+    await expect(page.locator(".managedLink")).toHaveCount(1);
+    await click(page, "All links");
+    await guest.goto(url);
+    const player = guest.locator("video");
+    await expect(button(guest, "Play video")).toBeVisible();
+    await click(guest, "Next chapter");
+    await expect
+      .poll(() => player.evaluate((v) => v.currentTime))
+      .toBeCloseTo(1);
+    await guest.keyboard.press("[");
+    await expect
+      .poll(() => player.evaluate((v) => v.currentTime))
+      .toBeCloseTo(0);
+    await guest.keyboard.press("]");
+    await expect
+      .poll(() => player.evaluate((v) => v.currentTime))
+      .toBeCloseTo(1);
+    await click(guest, "Pin on video");
+    await guest.keyboard.press("Escape");
+    await expect(button(guest, "Place video pin")).toBeHidden();
+    await click(guest, "Pin on video");
+    await guest.keyboard.press("ArrowRight");
+    await guest.keyboard.press("Enter");
+    await expect(guest.getByText("Video pin attached")).toBeVisible();
+    await click(guest, "Remove video pin");
+    await click(guest, "Pin on video");
+    const surface = button(guest, "Place video pin");
+    const rect = await surface.boundingBox();
+    await surface.click({
+      position: { x: rect.width * 0.25, y: rect.height * 0.6 },
+    });
+    await expect(guest.getByText("Video pin attached")).toBeVisible();
+    await guest.getByLabel("Display name").fill("Sam");
+    await guest
+      .getByLabel("Comment", { exact: true })
+      .fill("Could the action sit here?");
+    await click(guest, "Comment");
+    const point = button(guest, "Show pin by Sam");
+    await expect(point).toBeVisible();
+    await guest.reload();
+    await click(guest, "Next chapter");
+    await expect(point).toBeVisible();
+    await point.click();
+    await expect(guest.locator(".comment.selectedNote")).toContainText(
+      "Could the action sit here?",
+    );
+    for (const width of [320, 390, 810, 1380]) {
+      await guest.setViewportSize({ width, height: 880 });
+      await expect
+        .poll(() =>
+          point.evaluate((btn) => {
+            const parent = btn.parentElement.getBoundingClientRect();
+            const p = btn.getBoundingClientRect();
+            return (p.x + p.width / 2 - parent.x) / parent.width;
+          }),
+        )
+        .toBeCloseTo(0.25, 1);
+      expect(
+        await guest.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+      if (width === 390)
+        await guest.screenshot({
+          path: "output/playwright/decision-mobile.png",
+          fullPage: true,
+        });
+    }
+    await guest.screenshot({
+      path: "output/playwright/decision.png",
+      fullPage: true,
+    });
+    await click(guest, "Request changes");
+    await guest.getByLabel("Reviewer name").fill("Sam");
+    await expect(button(guest, "Send change request")).toBeDisabled();
+    await guest
+      .getByLabel("What needs to change?")
+      .fill("Make the button easier to find.");
+    await click(guest, "Send change request");
+    await expect(guest.locator(".decisionCard")).toContainText(
+      "Changes requested",
+    );
+    await click(page, "Refresh shared links");
+    await click(page, "Changes requested");
+    const item = page.locator(".managedLink");
+    await expect(item).toHaveCount(1);
+    await expect(item).toContainText("Sam");
+    await expect(item).toContainText("Make the button easier to find.");
+    await expect(item.locator(".timeLink")).toHaveAttribute(
+      "href",
+      url + "?t=1",
+    );
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a instanceof CSSTransition)
+          .map((a) => a.finished.catch(() => {})),
+      ),
+    );
+    await page.screenshot({
+      path: "output/playwright/review-list.png",
+      fullPage: true,
+    });
+    for (const width of [320, 390, 768, 1024, 1380]) {
+      await page.setViewportSize({ width, height: 880 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+      if (width === 390)
+        await page.screenshot({
+          path: "output/playwright/review-list-mobile.png",
+          fullPage: true,
+        });
+    }
+    await click(page, "Request again");
+    await page
+      .getByLabel("Question for the reviewer")
+      .fill("Are the steps clear?");
+    await click(page, "Save changes");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await click(page, "Awaiting review");
+    await expect(item).toContainText("Are the steps clear?");
+    await item.locator("summary").click();
+    await expect(item.locator("details")).toContainText(
+      "Make the button easier to find.",
+    );
+    await click(guest, "Refresh comments");
+    await expect(guest.locator(".decisionCard")).toContainText(
+      "Are the steps clear?",
+    );
+    await click(guest, "Approve");
+    await click(guest, "Send approval");
+    await expect(guest.locator(".decisionCard")).toContainText("Approved");
+    await click(page, "Refresh shared links");
+    await click(page, "Approved");
+    await expect(item).toContainText("Sam");
+    expect(problems).toEqual([]);
+  } finally {
+    await guest.close();
+    for (const token of published)
+      await page.request.delete("/api/shares/" + token, { headers });
   }
 });

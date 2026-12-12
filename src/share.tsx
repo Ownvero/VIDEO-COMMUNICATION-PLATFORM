@@ -26,7 +26,6 @@ import {
   Eye,
   CheckCircle2,
   CornerDownRight,
-  ChevronRight,
   CheckCheck,
   MessageSquareText,
   Reply,
@@ -47,7 +46,7 @@ import {
 import { duration, fmt, subtitles } from "./model.ts";
 import { playable, put, get, remove } from "./store.ts";
 import { original, render } from "./render.ts";
-import type { Project, Publication, Share, Discussion } from "./contracts.ts";
+import type { Project, Publication, Share } from "./contracts.ts";
 import {
   Modal,
   Icon,
@@ -57,37 +56,23 @@ import {
   Notice,
   useEscapeError,
 } from "./ui.tsx";
-class HttpError extends Error {
-  status = 0;
-}
-async function api<T>(
-  path: string,
-  method = "GET",
-  body?: unknown,
-  signal?: AbortSignal,
-  offset?: number,
-): Promise<T> {
-  const blob = body instanceof Blob;
-  const response = await fetch("/api/" + path, {
-    method,
-    headers: {
-      "X-Ownvero": "1",
-      "Content-Type": blob ? "application/octet-stream" : "application/json",
-      ...(offset != null ? { "Upload-Offset": String(offset) } : {}),
-    },
-    body: blob ? body : JSON.stringify(body),
-    signal,
-    redirect: "error",
-  });
-  const result = await response.json();
-  if (!response.ok) {
-    const err = new HttpError(result.error || "Request failed");
-    err.status = response.status;
-    throw err;
-  }
-  return result;
-}
-const href = (token: string) => location.origin + "/s/" + token;
+import { api, HttpError, href } from "./reviewApi.ts";
+import {
+  useRequest,
+  ReviewQueue,
+  ManagedDecision,
+  DecisionCard,
+  type Decision,
+  type Status,
+} from "./decisions.tsx";
+import {
+  PinLayer,
+  chapterSkip,
+  ChapterBar,
+  type Mark,
+} from "./reviewPlayer.tsx";
+import type { Annotated as Discussion } from "./reviewPlayer.tsx";
+import { MapPin } from "lucide-react";
 const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 function Gate({ children }: { children: React.ReactNode }) {
   const { error, run } = useEscapeError();
@@ -207,6 +192,15 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
     [expiry, expire] = useState(0),
     [download, enable] = useState(false),
     [captions, include] = useState(false);
+  const review = useRequest();
+  const [withChapters, shareChapters] = useState(false);
+  // Project guide details are private. Select fields explicitly instead of
+  // spreading the local chapter objects into publication metadata.
+  const [chapters, preview] = useState(() =>
+    (p.edit.chapters ?? [])
+      .map(({ time, title }) => ({ time, title }))
+      .sort((a, b) => a.time - b.time),
+  );
   const [link, success] = useState<Share>(),
     [pending, queue] = useState<Upload>(),
     [stage, setStage] = useState(""),
@@ -228,6 +222,10 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
         progress(0);
         let job = pending;
         if (!job) {
+          if (review.request.requestReview === "")
+            throw Error("Enter a question for the reviewer.");
+          if (withChapters && chapters.some((c) => !c.title.trim()))
+            throw Error("Give each shared chapter a title.");
           setStage("Preparing video");
           const file = original(p)
             ? await playable(p.sources[0])
@@ -237,7 +235,12 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                 signal,
                 progress,
               );
-          const meta: Publication = {
+          const meta: Publication & {
+            chapters?: Chapter[];
+            requestReview?: string | null;
+          } = {
+            ...review.request,
+            ...(withChapters ? { chapters } : {}),
             title: p.title,
             mime: file.type,
             size: file.size,
@@ -420,6 +423,49 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                   Include searchable transcript
                 </label>
               )}
+              {!!chapters.length && (
+                <div className="chapterInclusion">
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={withChapters}
+                      onChange={(e) => shareChapters(e.target.checked)}
+                    />
+                    Include chapter titles and times ({chapters.length})
+                  </label>
+                  {withChapters && (
+                    <>
+                      <div className="publishChapters">
+                        {chapters.map((c, i) => (
+                          <div className="row" key={c.time}>
+                            <time>{fmt(c.time, true)}</time>
+                            <input
+                              required
+                              maxLength={120}
+                              aria-label={"Shared chapter " + (i + 1)}
+                              value={c.title}
+                              onChange={(e) =>
+                                preview(
+                                  chapters.map((row, j) =>
+                                    j === i
+                                      ? { time: c.time, title: e.target.value }
+                                      : row,
+                                  ),
+                                )
+                              }
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <small>
+                        These titles appear on the link. Your private guide text
+                        stays on this device.
+                      </small>
+                    </>
+                  )}
+                </div>
+              )}
+              {review.controls}
               <button className="primary">
                 <Link2 />
                 Publish link
@@ -447,6 +493,7 @@ const responses = [
 ] as const;
 type ResponseKind = (typeof responses)[number][0];
 type Review = Share & {
+  decision: Decision | null;
   revision: number;
   description: string;
   allowComments: boolean;
@@ -488,12 +535,15 @@ function ReviewEditor({
   save,
   close,
   at = 0,
+  requestNow = false,
 }: {
   link: Review;
   save: (v: Review) => void;
   close: () => void;
   at?: number;
+  requestNow?: boolean;
 }) {
+  const review = useRequest(link.decision, requestNow);
   const [title, rename] = useState(link.title),
     [description, describe] = useState(link.description);
   const [allowComments, discuss] = useState(link.allowComments),
@@ -535,6 +585,7 @@ function ReviewEditor({
       try {
         const updated = await api<Review>("shares/" + link.token, "PATCH", {
           revision: link.revision,
+          ...review.request,
           title,
           description,
           download,
@@ -563,6 +614,7 @@ function ReviewEditor({
           onChange={(e) => rename(e.target.value)}
         />
       </label>
+      {review.controls}
       <label>
         Message for viewers
         <textarea
@@ -697,13 +749,41 @@ function LinkList() {
     [query, search] = useState(""),
     [onlyOpen, filter] = useState(false);
   const [editing, edit] = useState<Managed>();
+  const [requestNow, request] = useState(false);
+  const [status, choose] = useState<Status>("all");
+  const [refreshed, stamp] = useState("");
+  const serial = useRef(0);
   const { error, run } = useEscapeError();
-  const refresh = async () => set(await api<Managed[]>("shares"));
+  const refresh = async () => {
+    const id = ++serial.current;
+    const result = await api<Managed[]>("shares");
+    if (id === serial.current) {
+      set(result);
+      stamp(
+        new Date().toLocaleTimeString(undefined, {
+          hour: "numeric",
+          minute: "2-digit",
+          second: "2-digit",
+        }),
+      );
+    }
+  };
   useEffect(() => {
-    run(refresh);
+    const update = () => {
+      if (!document.hidden) run(refresh);
+    };
+    update();
+    const timer = window.setInterval(update, 30000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      serial.current++;
+      document.removeEventListener("visibilitychange", update);
+      clearInterval(timer);
+    };
   }, []);
   const visible = links?.filter(
     (link) =>
+      (status === "all" || link.decision?.state === status) &&
       (!onlyOpen || link.activity.open > 0) &&
       link.title.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -725,6 +805,9 @@ function LinkList() {
         </div>
       )}
       {!!links?.length && (
+        <ReviewQueue items={links} filter={status} choose={choose} />
+      )}
+      {!!links?.length && (
         <div className="row wrap">
           <label className="reviewSearch grow">
             <Search />
@@ -739,6 +822,7 @@ function LinkList() {
           <button aria-pressed={onlyOpen} onClick={() => filter(!onlyOpen)}>
             Open threads
           </button>
+          <small className="reviewStamp">Updated {refreshed}</small>
           <Icon label="Refresh shared links" onClick={() => run(refresh)}>
             <RefreshCw />
           </Icon>
@@ -773,9 +857,25 @@ function LinkList() {
                   : "No expiry"}
               </div>
             </div>
-            <div className="row tight">
+            <div className="row tight wrap">
+              {!link.decision && (
+                <button
+                  onClick={() => {
+                    request(true);
+                    edit(link);
+                  }}
+                >
+                  Request review
+                </button>
+              )}
               <CopyText value={href(link.token)} />
-              <Icon label="Edit shared link" onClick={() => edit(link)}>
+              <Icon
+                label="Edit shared link"
+                onClick={() => {
+                  request(false);
+                  edit(link);
+                }}
+              >
                 <PencilLine />
               </Icon>
               <Icon
@@ -784,7 +884,7 @@ function LinkList() {
                   run(async () => {
                     if (
                       confirm(
-                        "Revoke this link and delete the shared copy, reactions and comments?",
+                        "Revoke this link and delete its shared copy, reviews, reactions and comments?",
                       )
                     ) {
                       await api("shares/" + link.token, "DELETE");
@@ -797,6 +897,14 @@ function LinkList() {
               </Icon>
             </div>
           </div>
+          <ManagedDecision
+            key={link.decision?.number}
+            link={link}
+            edit={() => {
+              request(link.decision?.state !== "open");
+              edit(link);
+            }}
+          />
           <div className="activityRow">
             {link.countViews && (
               <span>
@@ -829,10 +937,16 @@ function LinkList() {
         <Modal title="Edit shared link" close={() => edit(undefined)}>
           <ReviewEditor
             link={editing}
+            requestNow={requestNow}
             close={() => edit(undefined)}
             save={(v) => {
-              set(
-                links?.map((l) => (l.token === v.token ? { ...l, ...v } : l)),
+              serial.current++;
+              set((current) =>
+                current?.map((l) =>
+                  l.token === v.token && l.revision <= v.revision
+                    ? { ...l, ...v }
+                    : l,
+                ),
               );
               edit(undefined);
             }}
@@ -954,7 +1068,14 @@ function Reader({
   );
 }
 
+type DraftMark = { mark: Mark; time: number };
 function DiscussionPanel({
+  guest,
+  draft,
+  clearMark,
+  place,
+  placing,
+  showPin,
   comments,
   refresh,
   path,
@@ -964,6 +1085,12 @@ function DiscussionPanel({
   share,
   thread,
 }: {
+  guest: [string, (name: string) => void];
+  draft?: DraftMark;
+  clearMark: () => void;
+  place: () => void;
+  placing: boolean;
+  showPin: (c: Discussion) => void;
   comments: Discussion[];
   refresh: () => Promise<void>;
   path: string;
@@ -973,8 +1100,8 @@ function DiscussionPanel({
   share: Review;
   thread: string;
 }) {
-  const [name, author] = useState(""),
-    [message, body] = useState(""),
+  const [name, author] = guest;
+  const [message, body] = useState(""),
     [parent, reply] = useState("");
   const [sending, pending] = useState(false),
     [pin, setPin] = useState<number>(),
@@ -983,7 +1110,13 @@ function DiscussionPanel({
   const field = useRef<HTMLTextAreaElement>(null),
     composer = useRef<HTMLFormElement>(null);
   const at = Math.min(time, share.duration);
-  const selected = pin ?? at;
+  const selected = draft?.time ?? pin ?? at;
+  useEffect(() => {
+    if (!draft) return;
+    setPin(draft.time);
+    field.current?.focus({ preventScroll: true });
+    composer.current?.scrollIntoView({ block: "nearest" });
+  }, [draft]);
   const roots = useMemo(
     () => comments.filter((c) => !c.parent).sort((a, b) => a.time - b.time),
     [comments],
@@ -1016,9 +1149,11 @@ function DiscussionPanel({
           author: name,
           body: message,
           time: selected,
+          ...(draft ? { mark: draft.mark } : {}),
           ...(parent ? { parent } : {}),
         });
         body("");
+        clearMark();
         reply("");
         setPin(undefined);
         choose("All");
@@ -1053,7 +1188,12 @@ function DiscussionPanel({
             </span>
           )}
           <strong className="grow">{c.author}</strong>
-          <button className="pinTime" onClick={() => jump(c.time)}>
+          <button
+            className="pinTime"
+            onClick={() => showPin(c)}
+            title={c.mark ? "Show pin on video" : "Jump to comment"}
+          >
+            {c.mark && <MapPin />}
             {fmt(c.time, true)}
           </button>
         </div>
@@ -1069,6 +1209,7 @@ function DiscussionPanel({
               <button
                 onClick={() => {
                   pause();
+                  clearMark();
                   reply(c.id);
                   setPin(c.time);
                   field.current?.focus();
@@ -1152,23 +1293,48 @@ function DiscussionPanel({
             }}
           />
           <div className="between">
-            <button
-              type="button"
-              className="pinTime"
-              title="Use current playback time"
-              onClick={() => setPin(at)}
-            >
-              <Clock3 />
-              {fmt(selected, true)}
-            </button>
+            <div className="row tight">
+              <button
+                type="button"
+                className="pinTime"
+                title={
+                  draft ? "Go to pinned frame" : "Use current playback time"
+                }
+                onClick={() => (draft ? jump(draft.time) : setPin(at))}
+              >
+                <Clock3 />
+                {fmt(selected, true)}
+              </button>
+              {!parent && !share.audioOnly && (
+                <Icon
+                  className="pinAction"
+                  aria-pressed={placing || !!draft}
+                  label={
+                    draft
+                      ? "Remove video pin"
+                      : placing
+                        ? "Cancel pin"
+                        : "Pin on video"
+                  }
+                  onClick={() => (draft || placing ? clearMark() : place())}
+                >
+                  {draft || placing ? <X /> : <MapPin />}
+                </Icon>
+              )}
+            </div>
             <button
               className="primary"
-              disabled={sending || !name.trim() || !message.trim()}
+              disabled={sending || placing || !name.trim() || !message.trim()}
             >
               <Send />
               {parent ? "Send reply" : "Comment"}
             </button>
           </div>
+          {draft && (
+            <small className="hasMark">
+              <MapPin /> Video pin attached
+            </small>
+          )}
         </form>
       ) : (
         <p className="smallHint">This discussion is read-only.</p>
@@ -1279,7 +1445,7 @@ function Watch({
   setLink,
 }: {
   link: Review;
-  setLink: (s: Review) => void;
+  setLink: React.Dispatch<React.SetStateAction<Review | undefined>>;
 }) {
   const video = useRef<HTMLVideoElement>(null),
     stage = useRef<HTMLDivElement>(null),
@@ -1295,15 +1461,51 @@ function Watch({
     [cc, showCC] = useState(!!link.cues.length);
   const [tab, select] = useState("Comments"),
     [open, show] = useState(true),
-    [editing, edit] = useState(false);
+    [editing, edit] = useState<Review>();
   const [thread, highlight] = useState(""),
     [shortcuts, keys] = useState(false);
   const [comments, update] = useState<Discussion[]>([]);
   const [broken, fail] = useState("");
   const { error, run } = useEscapeError();
   const base = "shares/" + link.token;
-  const current = link.chapters.findLastIndex((c) => c.time <= time);
-  const active = link.chapters[current];
+  const guest = useState("");
+  const [placing, place] = useState(false);
+  const [draft, mark] = useState<DraftMark>();
+  function amend(next: Partial<Review>) {
+    setLink((current) =>
+      !current ||
+      (next.revision !== undefined && current.revision > next.revision)
+        ? current
+        : { ...current, ...next },
+    );
+  }
+  function clearMark() {
+    place(false);
+    mark(undefined);
+  }
+  const visibleDraft =
+    !playing && draft && Math.abs(draft.time - time) < 0.18
+      ? draft.mark
+      : undefined;
+  const marks = useMemo(
+    () =>
+      !playing
+        ? comments
+            .filter(
+              (c) =>
+                c.mark &&
+                Math.abs(c.time - time) < 0.18 &&
+                (!c.resolved || thread.startsWith(c.id)),
+            )
+            .sort(
+              (a, b) =>
+                Number(thread.startsWith(b.id)) -
+                Number(thread.startsWith(a.id)),
+            )
+            .slice(0, 12)
+        : [],
+    [comments, time, thread, playing],
+  );
   const pins = useMemo(
     () => comments.filter((c) => !c.parent && !c.resolved),
     [comments],
@@ -1314,9 +1516,21 @@ function Watch({
     // A poll that started before a new comment must not overwrite the reply.
     const request = ++lastRequest.current;
     try {
-      const notes = await api<Discussion[]>(base + "/comments");
+      const result = await api<
+        | Discussion[]
+        | {
+            comments: Discussion[];
+            review: Partial<Review>;
+          }
+      >(base + "/comments?review=1");
       if (request !== lastRequest.current) return;
-      update(notes);
+      if (Array.isArray(result)) {
+        update(result);
+      } else {
+        update(result.comments);
+        amend(result.review);
+        if (!result.review.allowComments) clearMark();
+      }
       delay(false);
     } catch (e) {
       if (request !== lastRequest.current) return;
@@ -1434,6 +1648,8 @@ function Watch({
         e.metaKey ||
         editing ||
         shortcuts ||
+        placing ||
+        document.querySelector("dialog[open]") ||
         (e.target instanceof HTMLElement &&
           e.target.closest(
             e.key === " "
@@ -1449,6 +1665,17 @@ function Watch({
         case "k":
           toggle();
           break;
+        case "[":
+        case "]": {
+          if (!link.chapters.length) return;
+          const target = chapterSkip(
+            link.chapters,
+            v.currentTime,
+            e.key === "[" ? -1 : 1,
+          );
+          if (target !== undefined) jump(target);
+          break;
+        }
         case "arrowleft":
           jump(v.currentTime - 5);
           break;
@@ -1477,7 +1704,7 @@ function Watch({
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [open, cc, editing, shortcuts, link.duration]);
+  }, [open, cc, editing, shortcuts, link.duration, link.chapters, placing]);
   const available = [
     "Comments",
     ...(link.cues.length ? ["Transcript"] : []),
@@ -1547,7 +1774,10 @@ function Watch({
                     "This media could not be loaded. Check your access and browser format support.",
                   )
                 }
-                onPlay={() => play(true)}
+                onPlay={() => {
+                  play(true);
+                  place(false);
+                }}
                 onPause={() => play(false)}
                 onTimeUpdate={(e) => clock(e.currentTarget.currentTime)}
                 onVolumeChange={(e) => {
@@ -1574,15 +1804,42 @@ function Watch({
                   <Music2 /> Audio recording
                 </div>
               )}
-              {!playing && ready && !broken && (
-                <button
-                  className="heroPlay"
-                  aria-label="Play video"
-                  onClick={toggle}
-                >
-                  <Play fill="currentColor" />
-                </button>
+              {!link.audioOnly && !broken && (
+                <PinLayer
+                  video={video}
+                  editing={placing}
+                  draft={visibleDraft}
+                  marks={marks}
+                  select={note}
+                  cancel={() => place(false)}
+                  place={(point) => {
+                    place(false);
+                    mark({
+                      time: Math.min(
+                        video.current?.currentTime ?? time,
+                        link.duration,
+                      ),
+                      mark: point,
+                    });
+                    select("Comments");
+                    show(true);
+                  }}
+                />
               )}
+              {!playing &&
+                ready &&
+                !broken &&
+                !placing &&
+                !visibleDraft &&
+                !marks.length && (
+                  <button
+                    className="heroPlay"
+                    aria-label="Play video"
+                    onClick={toggle}
+                  >
+                    <Play fill="currentColor" />
+                  </button>
+                )}
               {!ready && !broken && (
                 <span role="status" className="mediaStatus">
                   Loading video…
@@ -1595,6 +1852,12 @@ function Watch({
               )}
             </div>
             <div className="reviewTransport">
+              <ChapterBar
+                chapters={link.chapters}
+                time={time}
+                jump={jump}
+                reveal={() => reveal("Chapters")}
+              />
               <div className="reviewSeek">
                 <div className="seekLine">
                   <span style={{ width: percentage(time) }} />
@@ -1669,15 +1932,6 @@ function Watch({
                   {fmt(time)}
                   <span> / {fmt(link.duration)}</span>
                 </time>
-                {active && (
-                  <button
-                    className="activeChapter"
-                    onClick={() => reveal("Chapters")}
-                  >
-                    {active.title}
-                    <ChevronRight />
-                  </button>
-                )}
                 <div className="grow" />
                 <select
                   aria-label="Playback speed"
@@ -1759,7 +2013,7 @@ function Watch({
                   label="Edit shared link"
                   onClick={() => {
                     pause();
-                    edit(true);
+                    edit(link);
                   }}
                 >
                   <PencilLine />
@@ -1771,10 +2025,7 @@ function Watch({
           {link.description && (
             <p className="reviewDescription">{link.description}</p>
           )}
-          <Feedback
-            share={link}
-            onChange={(reaction) => setLink({ ...link, reaction })}
-          />
+          <Feedback share={link} onChange={(reaction) => amend({ reaction })} />
         </section>
         <aside
           ref={panel}
@@ -1782,6 +2033,20 @@ function Watch({
           className="reviewRail"
           aria-label="Review"
         >
+          <DecisionCard
+            key={link.decision?.number}
+            link={link}
+            time={Math.min(time, link.duration)}
+            jump={(at) => {
+              pause();
+              jump(at);
+              stage.current?.scrollIntoView({ block: "nearest" });
+            }}
+            pause={pause}
+            apply={amend}
+            refresh={refresh}
+            guest={guest}
+          />
           <div className="reviewTabs">
             {available.map((name) => (
               <button
@@ -1805,6 +2070,22 @@ function Watch({
                 </p>
               )}
               <DiscussionPanel
+                guest={guest}
+                draft={draft}
+                placing={placing}
+                clearMark={clearMark}
+                place={() => {
+                  if (ready && !broken) {
+                    pause();
+                    place(true);
+                  }
+                }}
+                showPin={(c) => {
+                  pause();
+                  jump(c.time);
+                  highlight(c.id + "." + Date.now());
+                  stage.current?.scrollIntoView({ block: "nearest" });
+                }}
                 comments={comments}
                 refresh={refresh}
                 path={base}
@@ -1828,15 +2109,15 @@ function Watch({
         </aside>
       </main>
       {editing && (
-        <Modal title="Edit shared link" close={() => edit(false)}>
+        <Modal title="Edit shared link" close={() => edit(undefined)}>
           <ReviewEditor
-            link={link}
+            link={editing}
             at={time}
             save={(newLink) => {
-              setLink({ ...link, ...newLink });
-              edit(false);
+              amend(newLink);
+              edit(undefined);
             }}
-            close={() => edit(false)}
+            close={() => edit(undefined)}
           />
         </Modal>
       )}
@@ -1846,6 +2127,9 @@ function Watch({
             {[
               ["Play or pause", "Space / K"],
               ["Seek five seconds", "← / →"],
+              ...(link.chapters.length
+                ? [["Previous or next chapter", "[ / ]"]]
+                : []),
               ["Mute or unmute", "M"],
               ["Toggle discussion", "T"],
               ...(track ? [["Toggle captions", "C"]] : []),

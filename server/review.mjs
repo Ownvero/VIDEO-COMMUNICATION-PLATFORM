@@ -1,9 +1,21 @@
-import { check } from "./auth.mjs";
+import { check, digest } from "./auth.mjs";
 import { clean } from "./media.mjs";
 
 // Extend the v1 catalogue without rewriting any original publication or
 // changing the metadata against which a retried upload is checked.
 export async function ensureReviews(query) {
+  await query(`CREATE TABLE IF NOT EXISTS review_seed (
+    upload TEXT PRIMARY KEY REFERENCES uploads(id) ON DELETE CASCADE,
+    fingerprint TEXT NOT NULL
+  )`).run();
+  await query(`CREATE TABLE IF NOT EXISTS review_archive (
+    upload TEXT REFERENCES uploads(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY(upload, number)
+  )`).run();
+  await query(`CREATE TABLE IF NOT EXISTS review_marks (
+    entry TEXT PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+    mark TEXT NOT NULL
+  )`).run();
   await query(`CREATE TABLE IF NOT EXISTS review_settings (
     upload TEXT PRIMARY KEY REFERENCES uploads(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL, settings TEXT NOT NULL
@@ -28,6 +40,7 @@ export function reviewDetails(row) {
     revision: row.revision ?? 0,
     description: row.description ?? "",
     chapters: row.chapters ?? [],
+    decision: row.decision ?? null,
     allowComments: row.allowComments ?? true,
     published: row.touched,
     locked: !!row.password,
@@ -45,13 +58,23 @@ function validate(input, duration) {
       !description.includes("\0"),
   );
   check(typeof download === "boolean" && typeof allowComments === "boolean");
+  return {
+    title: clean(title, 256),
+    description: description.trim(),
+    download,
+    allowComments,
+    chapters: chapterList(chapters, duration),
+  };
+}
+
+function chapterList(chapters, duration) {
   check(
     Array.isArray(chapters) && chapters.length <= 80,
     400,
     "Use up to 80 chapters.",
   );
   let previous = -1;
-  const list = chapters.map((entry) => {
+  return chapters.map((entry) => {
     check(
       entry &&
         Number.isFinite(entry.time) &&
@@ -64,13 +87,62 @@ function validate(input, duration) {
     previous = entry.time;
     return { time: entry.time, title: clean(entry.title, 120) };
   });
+}
+
+// Never keep private local chapter details or add them to a public link.
+// The fingerprint belongs to the initial upload, independent of later edits.
+export function seedReview(body, duration) {
+  const chapters = chapterList(
+    body.chapters === undefined ? [] : body.chapters,
+    duration,
+  );
+  const prompt =
+    body.requestReview == null ? null : clean(body.requestReview, 300);
+  if (!chapters.length && !prompt) return null;
   return {
-    title: clean(title, 256),
-    description: description.trim(),
-    download,
-    allowComments,
-    chapters: list,
+    chapters,
+    prompt,
+    fingerprint: digest(JSON.stringify({ chapters, prompt })),
   };
+}
+
+function opened(prompt, number) {
+  return {
+    number,
+    prompt: clean(prompt, 300),
+    state: "open",
+    requested: Date.now(),
+  };
+}
+
+export async function initializeReview(query, id, seed) {
+  if (!seed) return;
+  const settings = { chapters: seed.chapters };
+  if (seed.prompt) settings.decision = opened(seed.prompt, 1);
+  await query("INSERT INTO review_seed(upload,fingerprint) VALUES(?,?)").run(
+    id,
+    seed.fingerprint,
+  );
+  await query(
+    "INSERT INTO review_settings(upload,revision,settings) VALUES(?,0,?)",
+  ).run(id, JSON.stringify(settings));
+}
+
+export function checkMark(value, parent, audio) {
+  if (value == null) return;
+  check(
+    !parent &&
+      !audio &&
+      Number.isFinite(value.x) &&
+      value.x >= 0 &&
+      value.x <= 1 &&
+      Number.isFinite(value.y) &&
+      value.y >= 0 &&
+      value.y <= 1,
+    400,
+    "Pin a point inside a video on a new thread.",
+  );
+  return { x: value.x, y: value.y };
 }
 
 async function current(query, id) {
@@ -93,15 +165,97 @@ export async function editReview(store, user, row, input) {
       409,
       "This link was edited elsewhere. Refresh before saving.",
     );
-    await query(`INSERT INTO review_settings(upload,revision,settings) VALUES(?,?,?)
-     ON CONFLICT(upload) DO UPDATE SET revision=excluded.revision, settings=excluded.settings`).run(
-      row.id,
-      input.revision + 1,
-      JSON.stringify(settings),
-    );
+    const decision = latest.decision;
+    if (input.requestReview === undefined) {
+      // v0.2 clients can keep editing unrelated metadata during a request.
+      if (decision) settings.decision = decision;
+    } else if (input.requestReview === null) {
+      check(decision?.state === "open", 409, "There is no open review.");
+      settings.decision = {
+        ...decision,
+        state: "cancelled",
+        closed: Date.now(),
+      };
+      await store.audit(user, "review.cancelled", row.id, query);
+    } else {
+      check(
+        decision?.state !== "open",
+        409,
+        "Close the current review before starting another.",
+      );
+      const number = (decision?.number ?? 0) + 1;
+      check(
+        number <= 100,
+        409,
+        "This link has reached its limit of 100 reviews.",
+      );
+      settings.decision = opened(input.requestReview, number);
+      if (decision)
+        await query(
+          "INSERT INTO review_archive(upload,number,record) VALUES(?,?,?)",
+        ).run(row.id, decision.number, JSON.stringify(decision));
+      await store.audit(user, "review.requested", row.id, query);
+    }
+    const saved =
+      await query(`INSERT INTO review_settings(upload,revision,settings) VALUES(?,?,?)
+     ON CONFLICT(upload) DO UPDATE SET revision=excluded.revision, settings=excluded.settings
+     WHERE review_settings.revision=? RETURNING revision`).get(
+        row.id,
+        input.revision + 1,
+        JSON.stringify(settings),
+        input.revision,
+      );
+    check(saved, 409, "This link was edited elsewhere. Refresh before saving.");
     await store.audit(user, "share.updated", row.id, query);
     return { ...latest, ...settings, revision: input.revision + 1 };
   });
+}
+
+// One response closes a round. Competing viewers cannot replace the first
+// response, and a stale tab cannot respond to a new question.
+export async function decide(store, row, input) {
+  const { state, time, number, revision } = input;
+  check(state === "approved" || state === "changes");
+  check(Number.isFinite(time) && time >= 0 && time <= row.duration);
+  check(
+    Number.isSafeInteger(number) &&
+      number > 0 &&
+      Number.isSafeInteger(revision) &&
+      revision >= 0,
+  );
+  const author = clean(input.author, 100);
+  const text = input.note === undefined ? "" : input.note;
+  check(typeof text === "string" && text.length <= 2000);
+  const note = state === "approved" && !text.trim() ? "" : clean(text, 2000);
+  return store.atomic(async (query) => {
+    const latest = await current(query, row.id);
+    const open = latest.decision;
+    check(
+      open?.state === "open" &&
+        number === open.number &&
+        latest.revision === revision,
+      409,
+      "Review changed. Refresh to see the latest request.",
+    );
+    const decision = { ...open, state, author, time, note, closed: Date.now() };
+    const settings = { ...JSON.parse(latest.settings), decision };
+    const saved = await query(
+      "UPDATE review_settings SET settings=?, revision=revision+1 WHERE upload=? AND revision=? RETURNING revision",
+    ).get(JSON.stringify(settings), row.id, revision);
+    check(saved, 409, "This request has already changed.");
+    // This is guest feedback. Do not attribute a self-reported name to a publisher.
+    return { decision, revision: saved.revision };
+  });
+}
+
+export async function history(store, user, row) {
+  await store.owned(user, row.id);
+  const records = await store
+    .query(
+      "SELECT record FROM review_archive WHERE upload=? ORDER BY number DESC",
+    )
+    .all(row.id);
+  return records.map((item) => JSON.parse(item.record));
 }
 
 export async function choice(store, row, guest) {

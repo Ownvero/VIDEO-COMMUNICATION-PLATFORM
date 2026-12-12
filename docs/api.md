@@ -85,3 +85,42 @@ POST `/api/shares/{token}/reaction` with `{"reaction":"helpful"}`, `"love"` or `
 Choosing a reaction sets a random 30-day HttpOnly SameSite=Strict cookie scoped to this link's API path. The server stores a link-specific hash and one current choice per cookie. Clearing or losing the cookie leaves prior feedback in place. A new browser can submit another choice. The managed list includes `activity` counts for `comments` including replies, `open` unresolved root threads, `helpful`, `love` and `idea`. The `countViews` flag indicates whether metadata reads increment `views`. Counts do not measure unique visitors or viewing time. Revoking the share removes its settings and feedback.
 
 The [review integration tests](../tests/share-review.mjs) cover access controls, updates, persistence and removal.
+
+## Chapters and review requests at publication
+
+A Publication may include `chapters` with the same validation as a link edit, and `requestReview` with a nonempty question of up to 300 characters. These fields are optional and participate in upload idempotency checks. They follow the original upload through resumption. The Studio publishing form starts with both choices off. Previewing chapters and revising the public titles leaves the local guide unchanged. Only `time` and `title` are sent for each chapter. Guide instructions and preview images stay local.
+
+The player shows chapter controls and supports `[` and `]` to jump between chapters. A time link opens the matching frame and chapter. Viewers who need keyboard shortcuts can press `?` in the player.
+
+## Review rounds
+
+A publisher can ask a question such as “Is the handoff clear?” when publishing, or add `requestReview` to a full settings PATCH later. Leaving this field out preserves the current round. Send `null` to cancel an open request. Request again after an answer or cancellation to start a new round. There can be one open round at a time and up to 100 rounds per link. The owner audit lists `review.requested` and `review.cancelled` events for these actions.
+
+GET `/api/shares/{token}` and entries in the managed list include `decision`, initially null. A request has a `number` starting at 1, a `prompt`, a `requested` timestamp in Unix milliseconds and a `state` of `open`, `approved`, `changes` or `cancelled`. Closed rounds include `closed` in Unix milliseconds. An answer also includes the guest's `author`, `note` and playback `time` in seconds.
+
+Any viewer with access can answer an open question by sending a POST to `/api/shares/{token}/decision` with the current round number and link revision.
+
+```json
+{
+  "number": 1,
+  "revision": 0,
+  "state": "changes",
+  "author": "Sam",
+  "time": 12.5,
+  "note": "Please show where to save the file."
+}
+```
+
+The first accepted response closes the request and returns `{decision,revision}`. A stale revision or round returns 409. Review the current state before submitting a new response. A change request needs a note. Use `"state":"approved"` for approval with an optional note. Names allow 100 characters, notes allow 2,000, and the time must be within the recording. An explicit request can be answered even when comments are read-only. Decisions, comments and reactions share the discussion write limit.
+
+**Guest names are self-reported.** These responses are informal feedback. Everyone with link access can see the current answer. GET `/api/shares/{token}/decision` requires publisher management rights and lists earlier rounds, newest first. A new round preserves earlier answers. Revoking the link deletes all rounds. Studio refreshes the visible managed list every 30 seconds and when the tab becomes visible.
+
+## Frame pins and live updates
+
+To add a spatial pin to a new top-level video comment, include `"mark":{"x":0.25,"y":0.6}` alongside its required playback `time`. Both coordinates must be finite numbers between 0 and 1 inclusive. Measure from the top-left of the displayed video image, excluding any bars. Replies and audio-only recordings reject pins. The player pauses for placement and offers arrow keys to adjust the spot, Enter to confirm and Escape to cancel. Selecting the timestamp replays the marked position. Pins remain separate from the downloadable media.
+
+GET `/api/shares/{token}/comments?review=1` returns `{comments,review}`, including current editable link fields, revision and decision, without incrementing the opens counter. The viewer polls every 20 seconds while visible. GET without that query parameter retains its original array response. See the [two-browser review test](../tests/e2e/review.spec.mjs) for the publishing and feedback workflow.
+
+## Local speech
+
+GET `/api/transcription` checks availability. POST accepts local WAV audio for transcription. Both require publisher access and a direct loopback connection. The server limits POST to 12 requests per minute. See [Local speech](transcription.md) for configuration, formats and supported hosts.
