@@ -1,0 +1,399 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  appendFileSync,
+  writeFileSync,
+  readFileSync,
+  mkdtempSync,
+  rmSync,
+  existsSync,
+} from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { start } from "../server/index.mjs";
+import { config, randomId } from "../server/auth.mjs";
+
+// Fixtures are three solid-colour frames recorded with Chrome MediaRecorder
+// from a local 64x48 canvas (VP8 WebM and AVC MP4), with no device inputs.
+const webm = readFileSync(new URL("./server-colours.webm", import.meta.url));
+const mp4 = readFileSync(new URL("./server-colours.mp4", import.meta.url));
+const upload = "/api/uploads";
+const shares = "/api/shares";
+const session = "/api/session";
+const publication = {
+  title: "Work in progress",
+  duration: 0.3,
+  mime: "video/webm;codecs=vp8",
+  size: webm.length,
+  download: false,
+  cues: [{ start: 0, end: 0.2, text: "Orange" }],
+};
+
+async function setup(t, env = {}, accounts) {
+  const data = mkdtempSync(join(tmpdir(), "ownvero-test-"));
+  if (accounts) {
+    env.WORKSPACES_FILE = join(data, "keys");
+    writeFileSync(env.WORKSPACES_FILE, JSON.stringify(accounts));
+  }
+  const options = config({ ...env, PORT: "0", DATA_DIR: data });
+  let server;
+  const stop = async () => {
+    const closed = once(server, "close");
+    server.close();
+    await closed;
+  };
+  const restart = async () => {
+    if (server) await stop();
+    server = await start(options);
+  };
+  t.after(async () => {
+    if (server?.listening) await stop();
+    rmSync(data, { recursive: true, force: true });
+  });
+  await restart();
+  const call = async (method, path, body, headers = {}, expected = 200) => {
+    const binary = Buffer.isBuffer(body);
+    const payload = binary
+      ? body
+      : body === undefined
+        ? null
+        : Buffer.from(JSON.stringify(body));
+    const req = request({
+      host: "127.0.0.1",
+      port: server.address().port,
+      method,
+      path,
+      headers: {
+        ...(options.publicOrigin
+          ? {
+              host: options.publicOrigin.host,
+              origin: options.publicOrigin.origin,
+            }
+          : {}),
+        "x-ownvero": "1",
+        "content-type": binary
+          ? "application/octet-stream"
+          : "application/json",
+        ...(payload ? { "content-length": payload.length } : {}),
+        ...headers,
+      },
+    });
+    const response = once(req, "response");
+    req.end(payload);
+    const [res] = await response;
+    const chunks = [];
+    for await (const part of res) chunks.push(part);
+    const raw = Buffer.concat(chunks);
+    assert.equal(
+      res.statusCode,
+      expected,
+      method +
+        " " +
+        path +
+        " returned " +
+        res.statusCode +
+        " " +
+        raw.toString().slice(0, 150),
+    );
+    const cookie = res.headers["set-cookie"]?.[0].split(";")[0];
+    const value =
+      res.headers["content-type"]?.startsWith("application/json") && raw.length
+        ? JSON.parse(raw)
+        : raw;
+    return { value, headers: res.headers, cookie };
+  };
+  const patch = (id, offset, file, headers = {}, expected = 200) =>
+    call(
+      "PATCH",
+      upload + "/" + id,
+      file,
+      { "upload-offset": offset, ...headers },
+      expected,
+    );
+  const post = async (info = publication, headers = {}, file = webm) => {
+    const {
+      value: { id },
+    } = await call("POST", upload, info, headers);
+    await patch(id, 0, file, headers);
+    const { value } = await call(
+      "POST",
+      upload + "/" + id + "/complete",
+      {},
+      headers,
+    );
+    return { id, share: value, link: shares + "/" + value.token };
+  };
+  return { call, patch, post, restart, data };
+}
+
+test("loopback safeguards reject foreign hosts, origins, missing write headers and paths", async (t) => {
+  const { call } = await setup(t);
+  assert.equal((await call("GET", session)).value.authorized, true);
+  const health = await call("GET", "/healthz");
+  assert.equal(health.value.ok, true);
+  assert.match(health.headers["content-security-policy"], /script-src 'self';/);
+  assert.equal(health.headers["x-content-type-options"], "nosniff");
+  for (const h of [
+    { host: "bad.local" },
+    { "x-forwarded-host": "proxy" },
+    { origin: "https://invalid.test" },
+    { "x-ownvero": "0" },
+    { "sec-fetch-site": "cross-site" },
+  ]) {
+    await call("POST", upload, publication, h, 403);
+  }
+  for (const path of [
+    "/../catalog.sqlite",
+    "/data/catalog.sqlite",
+    "/%2e%2e/server/index.mjs",
+    "/server/index.mjs",
+  ]) {
+    await call("GET", path, undefined, {}, 404);
+  }
+  await call(
+    "POST",
+    upload,
+    publication,
+    { "content-type": "text/plain" },
+    415,
+  );
+  await call("POST", upload, { ...publication, mime: "text/html" }, {}, 415);
+  await call(
+    "POST",
+    upload,
+    { ...publication, cues: [{ start: 1, end: 2, text: "oops" }] },
+    {},
+    400,
+  );
+  await call("POST", upload, { ...publication, password: "abc" }, {}, 400);
+});
+
+test("restart, stale file tail, concurrent offsets, idempotent completion and ranges", async (t) => {
+  const { call, patch, restart, data } = await setup(t);
+  const idempotency = { "idempotency-key": randomId() };
+  const {
+    value: { id },
+  } = await call("POST", upload, publication, idempotency);
+  const path = upload + "/" + id;
+  await patch(id, 0, webm.subarray(0, 200));
+  await call("POST", path + "/complete", {}, {}, 409);
+  appendFileSync(join(data, "media", id + ".bin"), Buffer.alloc(1024, 123));
+  await restart();
+  assert.deepEqual((await call("GET", path)).value, { id, offset: 200 });
+  assert.deepEqual(
+    (await call("POST", upload, publication, idempotency)).value,
+    { id, offset: 200 },
+  );
+  await call(
+    "POST",
+    upload,
+    { ...publication, title: "Different" },
+    idempotency,
+    409,
+  );
+  await patch(id, 0, webm, {}, 409);
+  const racing = await Promise.allSettled([
+    patch(id, 200, webm.subarray(200)),
+    patch(id, 200, webm.subarray(200)),
+  ]);
+  assert.equal(racing.filter((r) => r.status === "fulfilled").length, 1);
+  assert.match(
+    racing.find((r) => r.status === "rejected").reason.message,
+    /returned 409/,
+  );
+  const { value: share } = await call("POST", path + "/complete", {});
+  assert.deepEqual((await call("POST", path + "/complete", {})).value, share);
+  const link = shares + "/" + share.token,
+    media = link + "/media";
+  assert.equal((await call("GET", link)).value.views, 1);
+  assert.deepEqual((await call("GET", media)).value, webm);
+  assert.equal(
+    (await call("HEAD", media)).headers["content-length"],
+    String(webm.length),
+  );
+  for (const [range, start, end] of [
+    ["bytes=0-0", 0, 0],
+    ["bytes=-20", webm.length - 20, webm.length - 1],
+    ["bytes=3-", 3, webm.length - 1],
+    ["bytes=2-9000", 2, webm.length - 1],
+  ]) {
+    const r = await call("GET", media, undefined, { range }, 206);
+    assert.deepEqual(r.value, webm.subarray(start, end + 1));
+    assert.equal(
+      r.headers["content-range"],
+      "bytes " + start + "-" + end + "/" + webm.length,
+    );
+  }
+  for (const range of [
+    "bytes=-",
+    "bytes=-0",
+    "bytes=1-0",
+    "bytes=800-",
+    "bytes=0-2,7-9",
+  ]) {
+    const r = await call("GET", media, undefined, { range }, 416);
+    assert.equal(r.headers["content-range"], "bytes */" + webm.length);
+  }
+  await call("GET", media + "?download=1", undefined, {}, 403);
+  await call("DELETE", path, undefined, {}, 409);
+  await call("DELETE", link);
+  assert(!existsSync(join(data, "media", id + ".bin")));
+  await call("GET", media, undefined, {}, 404);
+  await call("GET", path, undefined, {}, 404);
+});
+
+test("MP4, disabled counting, expiry, retention and abandoned parts", async (t) => {
+  const { call, post, patch, restart, data } = await setup(t, {
+    COUNT_VIEWS: "0",
+    RETENTION_DAYS: "1",
+  });
+  const { id, link } = await post(
+    {
+      ...publication,
+      mime: "video/mp4",
+      size: mp4.length,
+      expiresIn: 1,
+      download: true,
+    },
+    {},
+    mp4,
+  );
+  const file = await call("GET", link + "/media?download=1");
+  assert.match(file.headers["content-disposition"], /attachment;.*mp4/);
+  assert.deepEqual(file.value, mp4);
+  assert.equal((await call("GET", link)).value.views, 0);
+  const other = await post();
+  assert(
+    other.share.expiresAt - Date.now() <= 86400000 &&
+      other.share.expiresAt > Date.now() + 86000000,
+  );
+  const {
+    value: { id: pending },
+  } = await call("POST", upload, publication);
+  await patch(pending, 0, webm.subarray(0, 10));
+  await call("DELETE", upload + "/" + pending);
+  assert(!existsSync(join(data, "media", pending + ".bin")));
+  await delay(1020);
+  await call("GET", link + "/media", undefined, {}, 404);
+  assert.equal((await call("GET", shares)).value.length, 1);
+  await restart();
+  assert(!existsSync(join(data, "media", id + ".bin")));
+});
+
+test("password gates metadata, media and threaded review across restarts", async (t) => {
+  const { call, post, restart } = await setup(t);
+  const password = randomId();
+  const key = { "idempotency-key": randomId() };
+  const { link } = await post({ ...publication, password }, key);
+  await call(
+    "POST",
+    upload,
+    { ...publication, password: randomId() },
+    key,
+    409,
+  );
+  await call("POST", upload, { ...publication, password }, key);
+  for (const tail of ["", "/media", "/comments"])
+    await call("GET", link + tail, undefined, {}, 401);
+  await call("POST", link + "/unlock", { password: "incorrect" }, {}, 401);
+  const unlock = await call("POST", link + "/unlock", { password });
+  assert.match(unlock.headers["set-cookie"][0], /HttpOnly/);
+  const viewer = { cookie: unlock.cookie };
+  assert.deepEqual(
+    (await call("GET", link + "/media", undefined, viewer)).value,
+    webm,
+  );
+  const discussion = link + "/comments";
+  const root = { time: 0.1, author: "Reviewer", body: "Check the colour" };
+  await call("POST", discussion, { ...root, time: 1 }, viewer, 400);
+  const { value: first } = await call("POST", discussion, root, viewer);
+  const { value: reply } = await call(
+    "POST",
+    discussion,
+    { ...root, parent: first.id, body: "OK" },
+    viewer,
+  );
+  await call("PATCH", discussion + "/" + first.id, { resolved: true }, viewer);
+  assert.deepEqual((await call("GET", discussion, undefined, viewer)).value, [
+    { ...first, resolved: true },
+    reply,
+  ]);
+  await restart();
+  await call("GET", discussion, undefined, viewer, 401);
+  await call("DELETE", link);
+});
+
+test("private publishing keys, role scope, workspace isolation and revocation", async (t) => {
+  assert.throws(() => config({ HOST: "0.0.0.0" }));
+  assert.throws(() => config({ PUBLIC_ORIGIN: "http://invalid.test" }));
+  assert.throws(() => config({ PUBLIC_ORIGIN: "https://test.invalid" }));
+  const accounts = [
+    { actor: "alice", workspace: "x", role: "owner", key: randomId() },
+    { actor: "bob", workspace: "x", role: "publisher", key: randomId() },
+    { actor: "cara", workspace: "y", role: "owner", key: randomId() },
+  ];
+  const { call, post } = await setup(
+    t,
+    { PUBLIC_ORIGIN: "https://studio.invalid" },
+    accounts,
+  );
+  await call("POST", upload, publication, {}, 401);
+  await call("POST", session, { key: "invalid" }, {}, 401);
+  const headers = [];
+  for (const { key } of accounts) {
+    const login = await call("POST", session, { key });
+    assert.match(login.headers["set-cookie"][0], /SameSite=Strict;.*Secure/);
+    headers.push({ cookie: login.cookie });
+  }
+  const [owner, staff, foreign] = headers;
+  const { id, link } = await post(publication, owner);
+  await post(publication, staff);
+  assert.equal((await call("GET", shares, undefined, owner)).value.length, 2);
+  assert.equal((await call("GET", shares, undefined, staff)).value.length, 1);
+  assert.equal((await call("GET", shares, undefined, foreign)).value.length, 0);
+  const {
+    value: { id: comment },
+  } = await call("POST", link + "/comments", {
+    time: 0,
+    body: "Hello",
+    author: "Visitor",
+  });
+  for (const h of [foreign, staff]) {
+    await call("GET", upload + "/" + id, undefined, h, 404);
+    await call(
+      "PATCH",
+      link + "/comments/" + comment,
+      { resolved: true },
+      h,
+      404,
+    );
+    await call("DELETE", link, undefined, h, 404);
+  }
+  await call("GET", "/api/audit", undefined, staff, 403);
+  const audit = (await call("GET", "/api/audit", undefined, owner)).value;
+  assert(audit.every((event) => event.workspace === "x"));
+  assert(!JSON.stringify(audit).includes(id));
+  await call("DELETE", session, undefined, owner);
+  await call("GET", shares, undefined, owner, 401);
+});
+
+test("oversize, malformed container, storage reserve and quota", async (t) => {
+  const { call, patch } = await setup(t, { QUOTA_BYTES: "700" });
+  const {
+    value: { id },
+  } = await call("POST", upload, publication);
+  await call("POST", upload, publication, {}, 507);
+  await patch(id, 0, Buffer.alloc(4194305), {}, 413);
+  await patch(id, 0, Buffer.alloc(webm.length + 1), {}, 400);
+  await patch(id, 0, Buffer.alloc(webm.length));
+  await call("POST", upload + "/" + id + "/complete", {}, {}, 415);
+  await call("DELETE", upload + "/" + id);
+  assert.deepEqual((await call("GET", shares)).value, []);
+  const full = await setup(t, {
+    RESERVE_BYTES: String(Number.MAX_SAFE_INTEGER),
+  });
+  await full.call("POST", upload, publication, {}, 507);
+});
