@@ -1,0 +1,93 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { jobs, options, transcribe } from "../scripts/transcribe.mjs";
+import { parseCues } from "../src/model.ts";
+
+const settings = ["--model", "local model.bin", "--whisper", "whisper-cli"];
+test("Transcription requires local files and explicit conversion", async () => {
+  assert.equal(options(["--help"]), null);
+  assert.throws(() => options(["audio.wav"]), /--model/);
+  assert.throws(() => options(["recording.webm", ...settings]), /ffmpeg/);
+  assert.throws(
+    () => options(["audio.wav", ...settings, "--out", "captions.html"]),
+    /caption output/,
+  );
+  assert.throws(
+    () => options(["audio.wav", ...settings, "--language", "en --translate"]),
+    /language code/,
+  );
+  await assert.rejects(
+    transcribe(options([".", ...settings, "--ffmpeg", "ffmpeg"])),
+    /regular file/,
+  );
+});
+
+test("Whisper receives paths as arguments with no conversion step for WAV", () => {
+  const opts = options(["talk $(date).wav", ...settings]);
+  const { steps, result } = jobs(opts, "temp");
+  assert.equal(steps.length, 1);
+  assert.equal(
+    steps[0].args[steps[0].args.indexOf("-f") + 1],
+    resolve("talk $(date).wav"),
+  );
+  assert.equal(
+    steps[0].args[steps[0].args.indexOf("-m") + 1],
+    resolve("local model.bin"),
+  );
+  assert.equal(opts.out, resolve("talk $(date).wav.vtt"));
+  assert.equal(result, join("temp", "captions.srt"));
+});
+
+test("Video conversion allows only local input and passes a private mono WAV to recognition", () => {
+  const opts = options([
+    "clip.mp4",
+    ...settings,
+    "--ffmpeg",
+    "ffmpeg",
+    "--language",
+    "fr",
+    "--out",
+    "clip.fr.srt",
+  ]);
+  const {
+    steps: [convert, recognise],
+  } = jobs(opts, "temp");
+  const value = (job, name) => job.args[job.args.indexOf(name) + 1];
+  assert.equal(value(convert, "-protocol_whitelist"), "file");
+  assert.equal(value(convert, "-ac"), "1");
+  assert.equal(value(convert, "-ar"), "16000");
+  assert.equal(value(convert, "-c:a"), "pcm_s16le");
+  assert.equal(value(recognise, "-l"), "fr");
+  assert.equal(value(recognise, "-f"), convert.args.at(-1));
+});
+
+// Opt in to actual speech inference with local tools and a known voiced fixture.
+const { TEST_WHISPER, TEST_MODEL, TEST_SPEECH, TEST_FFMPEG } = process.env;
+if (TEST_WHISPER && TEST_MODEL && TEST_SPEECH) {
+  test("Local inference produces editable cues and preserves existing outputs", async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "ownvero-test-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const opts = options([
+      TEST_SPEECH,
+      "--whisper",
+      TEST_WHISPER,
+      "--model",
+      TEST_MODEL,
+      "--language",
+      "en",
+      "--out",
+      join(directory, TEST_FFMPEG ? "speech.srt" : "speech.vtt"),
+      ...(TEST_FFMPEG ? ["--ffmpeg", TEST_FFMPEG] : []),
+    ]);
+    const count = await transcribe(opts);
+    const raw = await readFile(opts.out, "utf8");
+    assert.equal(raw.startsWith("WEBVTT"), !TEST_FFMPEG);
+    assert.equal(parseCues(raw, Infinity).length, count);
+    assert.ok(count > 0);
+    await assert.rejects(transcribe(opts), { code: "EEXIST" });
+    assert.equal(await readFile(opts.out, "utf8"), raw);
+  });
+}
