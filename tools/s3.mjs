@@ -1,0 +1,156 @@
+// Path-style S3 transport for bounded, immutable snapshot objects.
+// Only the operator may configure an origin. Do not expose it as user input.
+import { createHash, createHmac } from "node:crypto";
+
+const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const sign = (key, data) => createHmac("sha256", key).update(data).digest();
+const maxBytes = 16 * 1024 * 1024 + 28;
+
+export function objectKey(key) {
+  if (
+    typeof key !== "string" ||
+    key.length > 1024 ||
+    !key.split("/").every((p) => /^[a-zA-Z0-9_-]+$/.test(p))
+  )
+    throw Error("Invalid storage key.");
+  return key;
+}
+
+export class S3Storage {
+  #endpoint;
+  #bucket;
+  #region;
+  #access;
+  #secret;
+  #session;
+
+  constructor({
+    endpoint,
+    bucket,
+    region = "us-east-1",
+    accessKey,
+    secretKey,
+    sessionToken,
+  }) {
+    const url = new URL(endpoint);
+    if (
+      url.origin !== endpoint ||
+      !(
+        url.protocol === "https:" ||
+        (url.protocol === "http:" &&
+          ["127.0.0.1", "[::1]"].includes(url.hostname))
+      )
+    )
+      throw Error(
+        "Use an exact HTTPS endpoint origin, or numeric loopback HTTP for local tests.",
+      );
+    if (
+      typeof bucket !== "string" ||
+      !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket) ||
+      typeof region !== "string" ||
+      !/^[a-z0-9-]{1,64}$/.test(region)
+    )
+      throw Error("Invalid bucket or region.");
+    if (
+      typeof accessKey !== "string" ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(accessKey) ||
+      typeof secretKey !== "string" ||
+      !secretKey ||
+      (sessionToken !== undefined && !/^[\x21-\x7e]+$/.test(sessionToken))
+    )
+      throw Error("Missing or invalid S3 credentials.");
+    this.#endpoint = url;
+    this.#bucket = bucket;
+    this.#region = region;
+    this.#access = accessKey;
+    this.#secret = secretKey;
+    this.#session = sessionToken;
+  }
+
+  async #request(key, body) {
+    const method = body ? "PUT" : "GET";
+    const path = "/" + this.#bucket + "/" + objectKey(key);
+    const date = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
+    const ymd = date.slice(0, 8);
+    const digest = hash(body ?? "");
+    const headers = {
+      host: this.#endpoint.host,
+      "x-amz-content-sha256": digest,
+      "x-amz-date": date,
+    };
+    if (this.#session) headers["x-amz-security-token"] = this.#session;
+    if (body) {
+      headers["content-type"] = "application/octet-stream";
+      headers["if-none-match"] = "*";
+    }
+    const names = Object.keys(headers).sort();
+    const signed = names.join(";");
+    const canonical = [
+      method,
+      path,
+      "",
+      names.map((k) => k + ":" + headers[k] + "\n").join(""),
+      signed,
+      digest,
+    ].join("\n");
+    const scope = [ymd, this.#region, "s3", "aws4_request"];
+    const signingKey = scope.reduce(
+      (prev, field) => sign(prev, field),
+      "AWS4" + this.#secret,
+    );
+    const credential = scope.join("/");
+    const stringToSign = [
+      "AWS4-HMAC-SHA256",
+      date,
+      credential,
+      hash(canonical),
+    ].join("\n");
+    const signature = sign(signingKey, stringToSign).toString("hex");
+    headers.authorization =
+      "AWS4-HMAC-SHA256 Credential=" +
+      this.#access +
+      "/" +
+      credential +
+      ", SignedHeaders=" +
+      signed +
+      ", Signature=" +
+      signature;
+    const response = await fetch(this.#endpoint.origin + path, {
+      method,
+      headers,
+      body,
+      redirect: "error",
+      signal: AbortSignal.timeout(120000),
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      throw Error(
+        "S3 " +
+          method +
+          " failed (HTTP " +
+          response.status +
+          "). Check credentials, endpoint, clock and object access.",
+      );
+    }
+    return response;
+  }
+
+  async put(key, bytes) {
+    if (!Buffer.isBuffer(bytes) || bytes.length > maxBytes)
+      throw Error("Invalid S3 object.");
+    const response = await this.#request(key, bytes);
+    await response.body?.cancel();
+  }
+
+  async get(key) {
+    const response = await this.#request(key);
+    const chunks = [];
+    let total = 0;
+    for await (const part of response.body) {
+      total += part.length;
+      if (total > maxBytes) throw Error("Oversized S3 object.");
+      chunks.push(part);
+    }
+    return Buffer.concat(chunks, total);
+  }
+}
