@@ -7,11 +7,12 @@
     <key>CFBundleDisplayName</key><string>Ownvero</string>
     <key>CFBundleName</key><string>Ownvero</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>CFBundleIconFile</key><string>Ownvero.icns</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSScreenCaptureUsageDescription</key><string>Record the display, application or window you choose and save it locally.</string>
     <key>NSMicrophoneUsageDescription</key><string>Include your microphone in the local recording when you turn it on.</string>
     <key>NSAudioCaptureUsageDescription</key><string>Include system audio in the local recording when you turn it on.</string>
 </dict>

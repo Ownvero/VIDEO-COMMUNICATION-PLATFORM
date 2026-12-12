@@ -94,6 +94,7 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
 
     let catalogue: Catalogue
     var showWindow: () -> Void = {}
+    var edit: (Take) -> Void = { _ in }
     var hideWindow: () -> Void = {}
     private var current: Take?
     private var stream: SCStream?
@@ -289,6 +290,13 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
             } catch { issue = error.localizedDescription }
             refreshLibrary()
         }
+    }
+
+    func rename(_ take: Take, to name: String) {
+        do {
+            try catalogue.rename(take, to: name)
+            takes = try catalogue.list()
+        } catch { issue = error.localizedDescription }
     }
 
     func recover(_ take: Take) {

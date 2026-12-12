@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; img-src 'self' blob: data:; media-src blob:; font-src 'self'; worker-src blob:; base-uri 'none'; object-src 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ownvero Studio</title>
+    <link rel="stylesheet" href="/editor.css" />
+    <style>
+      #boot {
+        height: 100vh;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 18px;
+        text-align: center;
+        padding: 40px;
+        color: #e9e9eb;
+        background: #141518;
+        font:
+          15px -apple-system,
+          sans-serif;
+      }
+      #boot h1 {
+        font-size: 20px;
+        letter-spacing: -0.6px;
+      }
+      #boot progress {
+        width: 260px;
+        accent-color: #ff624d;
+      }
+      #boot p {
+        max-width: 28em;
+        line-height: 1.5;
+        color: #c1c3ca;
+      }
+      #boot a {
+        color: #ff897a;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <main id="boot" aria-live="polite">
+        <img width="44" height="44" src="/icon.svg" alt="" />
+        <h1>Opening in Studio</h1>
+        <progress id="progress" aria-label="Import"></progress>
+        <p id="status">Loading your edits on this Mac…</p>
+        <a href="/close">Back to library</a>
+      </main>
+    </div>
+    <script src="/editor.js"></script>
+  </body>
+</html>

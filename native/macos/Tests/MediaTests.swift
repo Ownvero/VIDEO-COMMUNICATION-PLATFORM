@@ -116,6 +116,18 @@ struct MediaTests {
         try expect(abs(duration - 2) < 0.05, "joined duration")
         try expect(try library.list().first?.duration == duration, "committed duration")
         try await reopened.finish(take)
+        try library.rename(take, to: "  Team walkthrough  ")
+        try expect(try reopened.list().first?.title == "Team walkthrough", "rename persisted and trimmed")
+        let title = "What's new? – 版"
+        try reopened.rename(take, to: title)
+        for invalid in ["   ", String(repeating: "X", count: 141), "x\nx", "a\u{0000}b"] {
+            var refused = false
+            do { try reopened.rename(take, to: invalid) } catch { refused = true }
+            try expect(refused, "invalid name refused")
+        }
+        try expect(try library.list().first?.title == title, "bound title retained")
+        try expect(try library.list().first?.movie == take.movie, "rename keeps original URL")
+        print("PASS  SQLite display names, validation and stable file identity")
         let movie = AVURLAsset(url: take.movie)
         try await verifyFrame(movie, at: 0.5, red: true)
         try await verifyFrame(movie, at: 1.5, red: false)

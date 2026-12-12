@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import UniformTypeIdentifiers
 
 private let coral = Color(red: 1, green: 98/255, blue: 77/255)
@@ -20,6 +21,10 @@ private struct ActionStyle: ButtonStyle {
 
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
+    @State private var query = ""
+    @State private var selected: Take?
+    @State private var name = ""
+
     @Environment(\.colorScheme) var scheme
     private var options: Bool { recorder.optionsVisible }
     private var accent: Color { scheme == .dark ? coral : Color(red: 0.74, green: 0.19, blue: 0.12) }
@@ -60,9 +65,24 @@ struct RecorderView: View {
             else { setup }
         }
         .padding(.horizontal, 22).padding(.top, 6).padding(.bottom, 22)
-        .frame(width: 412)
+        .frame(width: phase == .idle && recorder.libraryVisible ? 530 : 412)
         .background((scheme == .dark ? charcoal : Color.white).ignoresSafeArea())
         .tint(accent)
+        .sheet(item: $selected) { take in
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Rename recording").font(.title2.bold())
+                TextField("Recording name", text: $name).textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { selected = nil }.keyboardShortcut(.cancelAction)
+                    Button("Rename") {
+                        selected = nil
+                        recorder.rename(take, to: name)
+                    }.keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.utf16.count > 140)
+                }
+            }.padding(24).frame(width: 360)
+        }
         .alert("Ownvero", isPresented: Binding(get: { recorder.issue != nil }, set: { if !$0 { recorder.issue = nil } })) {
             Button("OK") { recorder.issue = nil }
         } message: { Text(recorder.issue ?? "") }
@@ -224,48 +244,70 @@ struct RecorderView: View {
                 Button("New recording") { recorder.libraryVisible = false }
                     .buttonStyle(ActionStyle(primary: true))
             } else {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(detail)
+                    TextField("Find by name or date", text: $query).textFieldStyle(.plain)
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                    }
+                }.padding(10).background(panel, in: RoundedRectangle(cornerRadius: 9))
+                let items = recorder.takes.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.date.localizedCaseInsensitiveContains(query) }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(recorder.takes) { take in
-                            HStack(spacing: 12) {
-                                if take.duration != nil {
-                                    Button {
-                                        if !NSWorkspace.shared.open(take.movie) { recorder.issue = "The file could not be opened. Check its location in Finder." }
-                                    } label: {
-                                        Image(systemName: "play.circle.fill").font(.system(size: 26)).foregroundStyle(accent)
-                                    }
-                                    .buttonStyle(.plain).help("Play in the default player").accessibilityLabel("Play \(take.title)")
-                                }
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(take.title).font(.system(size: 13, weight: .medium))
-                                    Text(take.duration.map { "\(clockString($0))  ·  MP4" } ?? "Unfinished")
-                                        .font(.system(size: 12)).monospacedDigit().foregroundStyle(detail)
-                                }
-                                Spacer()
-                                if take.duration == nil {
-                                    Button("Recover") { recorder.recover(take) }
-                                } else {
-                                    Button { export(take) } label: {
-                                        Image(systemName: "square.and.arrow.down")
-                                    }.help("Save a copy").accessibilityLabel("Save a copy")
-                                }
-                                Button {
-                                    NSWorkspace.shared.activateFileViewerSelecting([take.duration == nil ? take.directory : take.movie])
-                                } label: {
-                                    Image(systemName: "folder")
-                                }.help("Show in Finder").accessibilityLabel("Show in Finder")
-                            }
-                            .padding(12)
-                            .background(panel, in: RoundedRectangle(cornerRadius: 12))
-                            .onDrag { NSItemProvider(contentsOf: take.duration == nil ? take.directory : take.movie) ?? NSItemProvider() }
+                        if items.isEmpty {
+                            Text("No matching recordings").foregroundStyle(detail).padding()
                         }
+                        ForEach(items) { take in row(take) }
                     }
-                }.frame(height: 280)
-                Text("Drag an MP4 into your Ownvero Studio library to edit it. Nothing uploads automatically.")
+                }.frame(height: 306)
+                Label("Studio edits a local copy. Your original MP4 stays here.", systemImage: "lock")
                     .font(.system(size: 12)).foregroundStyle(detail)
-                    .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func row(_ take: Take) -> some View {
+        HStack(spacing: 12) {
+            if take.duration != nil {
+                Button {
+                    if !NSWorkspace.shared.open(take.movie) { recorder.issue = "The file could not be opened. Check its location in Finder." }
+                } label: { Thumbnail(take: take) }
+                .buttonStyle(.plain).help("Play in the default player").accessibilityLabel("Play \(take.title)")
+            } else {
+                Image(systemName: "arrow.counterclockwise.circle").font(.title).foregroundStyle(accent)
+                    .frame(width: 110, height: 66).background(panel, in: RoundedRectangle(cornerRadius: 8))
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(take.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).help(take.title)
+                if take.customName != nil { Text(take.date).font(.system(size: 11)).foregroundStyle(detail).lineLimit(1) }
+                Text(take.duration.map { "\(clockString($0))  ·  MP4" } ?? "Unfinished")
+                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(detail)
+            }
+            Spacer(minLength: 0)
+            if take.duration == nil {
+                Button("Recover") { recorder.recover(take) }
+            } else {
+                Button { recorder.edit(take) } label: {
+                    Text("Edit in Studio").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(charcoal).padding(.horizontal, 12).frame(height: 31)
+                        .background(coral, in: RoundedRectangle(cornerRadius: 9))
+                }.buttonStyle(.plain).fixedSize()
+            }
+            Menu {
+                if take.duration != nil {
+                    Button("Rename…") { name = take.title; selected = take }
+                    Button("Save a copy…") { export(take) }
+                }
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([take.duration == nil ? take.directory : take.movie])
+                }
+            } label: { Image(systemName: "ellipsis.circle").font(.system(size: 17)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22).accessibilityLabel("Recording actions")
+        }
+        .padding(12)
+        .background(panel, in: RoundedRectangle(cornerRadius: 12))
+        .onDrag { NSItemProvider(contentsOf: take.duration == nil ? take.directory : take.movie) ?? NSItemProvider() }
     }
 
     private func export(_ take: Take) {
@@ -282,6 +324,28 @@ struct RecorderView: View {
                 }.value
             } catch {
                 recorder.issue = "Could not save the copy. Use a new filename and check available space. " + error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct Thumbnail: View {
+    let take: Take
+    @State private var image: NSImage?
+    var body: some View {
+        ZStack {
+            Color.black
+            if let image { Image(nsImage: image).resizable().scaledToFill() }
+            Image(systemName: "play.circle.fill").font(.system(size: 25)).foregroundStyle(.white).shadow(radius: 4)
+        }
+        .frame(width: 110, height: 66).clipShape(RoundedRectangle(cornerRadius: 8))
+        .task(id: take.id) {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: take.movie))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 320, height: 240)
+            let time = CMTime(seconds: min(0.25, (take.duration ?? 0) / 2), preferredTimescale: 600)
+            if let frame = try? await generator.image(at: time), !Task.isCancelled {
+                image = NSImage(cgImage: frame.image, size: .zero)
             }
         }
     }

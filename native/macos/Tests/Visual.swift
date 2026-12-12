@@ -14,6 +14,7 @@ struct VisualTests {
         let take = try library.begin()
         try await fixture(take.part(0), red: true)
         try await library.finish(take)
+        try library.rename(take, to: "Design review")
         _ = try library.begin()
         let recorder = try Recorder(catalogue: library)
         for (style, name, showLibrary) in [(NSAppearance.Name.darkAqua, "recorder-dark", false),
@@ -28,7 +29,7 @@ struct VisualTests {
                                   styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = host.appearance
             window.contentView = host
-            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(450))
             window.setContentSize(host.fittingSize)
             window.displayIfNeeded()
             host.layoutSubtreeIfNeeded()

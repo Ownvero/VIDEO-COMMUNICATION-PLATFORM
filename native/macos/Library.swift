@@ -13,7 +13,9 @@ struct Take: Identifiable {
     let duration: Double?
     let directory: URL
 
-    var title: String { created.formatted(date: .abbreviated, time: .standard) }
+    var customName: String? = nil
+    var date: String { created.formatted(date: .abbreviated, time: .standard) }
+    var title: String { customName ?? date }
     var movie: URL { directory.appending(path: "Ownvero-\(id.uuidString.prefix(8)).mp4") }
     func part(_ number: Int) -> URL {
         directory.appending(path: String(format: "part-%06d.mp4", number))
@@ -71,6 +73,7 @@ final class Catalogue {
         }
         sqlite3_busy_timeout(db, 2000)
         try execute("CREATE TABLE IF NOT EXISTS takes(id TEXT PRIMARY KEY, created REAL NOT NULL, duration REAL)")
+        try execute("CREATE TABLE IF NOT EXISTS names(id TEXT PRIMARY KEY REFERENCES takes(id), name TEXT NOT NULL)")
     }
 
     deinit { sqlite3_close(db) }
@@ -99,7 +102,7 @@ final class Catalogue {
     }
 
     func list() throws -> [Take] {
-        let cursor = try prepare("SELECT id, created, duration FROM takes ORDER BY created DESC")
+        let cursor = try prepare("SELECT t.id, t.created, t.duration, n.name FROM takes t LEFT JOIN names n ON n.id = t.id ORDER BY t.created DESC")
         defer { sqlite3_finalize(cursor) }
         var results: [Take] = []
         while true {
@@ -111,10 +114,24 @@ final class Catalogue {
                 results.append(Take(id: id,
                                     created: Date(timeIntervalSince1970: sqlite3_column_double(cursor, 1)),
                                     duration: sqlite3_column_type(cursor, 2) == SQLITE_NULL ? nil : sqlite3_column_double(cursor, 2),
-                                    directory: root.appending(path: id.uuidString)))
+                                    directory: root.appending(path: id.uuidString),
+                                    customName: sqlite3_column_text(cursor, 3).map { String(cString: $0) }))
             default: throw failure
             }
         }
+    }
+
+    func rename(_ take: Take, to text: String) throws {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.utf16.count <= 140, !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw RecorderIssue("Choose a name between 1 and 140 characters.")
+        }
+        let statement = try prepare("INSERT INTO names(id,name) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name")
+        defer { sqlite3_finalize(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(statement, 1, take.id.uuidString, -1, transient)
+        sqlite3_bind_text(statement, 2, name, -1, transient)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw failure }
     }
 
     func begin() throws -> Take {

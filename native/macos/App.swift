@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var status: NSStatusItem!
     private var subscription: AnyCancellable?
     private var quitPending = false
+    private var editors: [UUID: StudioWindow] = [:]
     private var lock: LibraryLock?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.center()
+        recorder.edit = { [weak self] take in self?.openStudio(take) }
         recorder.showWindow = { [weak self] in self?.showWindow() }
         recorder.hideWindow = { [weak self] in self?.window.orderOut(nil) }
 
@@ -50,6 +52,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(root)
         root.submenu = NSMenu()
         root.submenu?.delegate = self
+        let edit = NSMenu(title: "Edit")
+        for (label, action, key) in [("Undo","undo:","z"), ("Redo","redo:","Z"), ("Cut","cut:","x"), ("Copy","copy:","c"),
+                                      ("Paste","paste:","v"), ("Select All","selectAll:","a")] {
+            edit.addItem(withTitle: label, action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+        let item = NSMenuItem()
+        menu.addItem(item)
+        item.submenu = edit
         NSApp.mainMenu = menu
 
         subscription = recorder.objectWillChange.sink { [weak self] _ in
@@ -58,6 +68,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
         showWindow()
         recorder.recoverInterrupted()
+    }
+
+    private func openStudio(_ take: Take) {
+        guard let resources = Bundle.main.resourceURL else { return }
+        if let open = editors[take.id] {
+            open.window.makeKeyAndOrderFront(nil)
+            return
+        }
+        let studio = StudioWindow(take: take, folder: resources.appending(path: "Studio"))
+        editors[take.id] = studio
+        studio.onClose = { [weak self] in
+            self?.editors[take.id] = nil
+            self?.showWindow()
+        }
+        studio.window.makeKeyAndOrderFront(nil)
     }
 
     private func refresh() {
@@ -105,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if phase.canStop { command("Stop & save", #selector(stop), ".") }
         menu.addItem(.separator())
-        command("Hide window", #selector(hide), "w")
+        command("Close window", #selector(hide), "w")
         command("Quit Ownvero", #selector(quit), "q")
     }
 
@@ -115,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func stop() { recorder.stop() }
     @objc private func cancel() { recorder.cancel() }
     @objc private func quit() { NSApp.terminate(nil) }
-    @objc private func hide() { window.orderOut(nil) }
+    @objc private func hide() { NSApp.keyWindow?.performClose(nil) }
     @objc private func showWindow() {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -127,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard editors.values.allSatisfy({ $0.windowShouldClose($0.window) }) else { return .terminateCancel }
         guard let recorder, recorder.phase != .idle else { return .terminateNow }
         if recorder.phase.canCancel { recorder.cancel(); return .terminateNow }
         if recorder.phase == .permission { return .terminateCancel }
