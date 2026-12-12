@@ -30,7 +30,7 @@ import {
   Search,
   Star,
 } from "lucide-react";
-import type { Project, Edit, Source, Layout, Cue } from "./contracts.ts";
+import type { Project, Edit, Source, Layout, Cue, Focus } from "./contracts.ts";
 import {
   fmt,
   bytes,
@@ -46,6 +46,9 @@ import {
   draft,
   defaults,
   defaultMix,
+  focusAt,
+  quietSpans,
+  excerpts,
 } from "./model.ts";
 import { Publish } from "./share.tsx";
 import {
@@ -224,6 +227,52 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
     total = duration(edit.clips);
   const layout = (v: Partial<Layout>) =>
     change({ ...edit, layout: { ...l, ...v } });
+  const { clip: part, index, at, offset } = locate(edit.clips, time);
+  const keys = part.focus ?? [],
+    focus = focusAt(keys, at);
+  const [question, ask] = useState("");
+  const [analysis, setAnalysis] = useState<{
+    clip: typeof part;
+    gaps: { start: number; end: number }[];
+  }>();
+  const [checking, check] = useState(false);
+  const setKeys = (focus: Focus[]) =>
+    change({
+      ...edit,
+      clips: edit.clips.map((c, i) => (index === i ? { ...c, focus } : c)),
+    });
+  const frame = (patch: Partial<Focus>) =>
+    setKeys(
+      [
+        ...keys.filter((k) => Math.abs(at - k.at) > 0.01),
+        { ...focus, ...patch },
+      ].sort((a, b) => a.at - b.at),
+    );
+  const analyse = () =>
+    run(async () => {
+      check(true);
+      try {
+        const src = p.sources.find((s) => s.id === part.source)!;
+        const tracks = src.tracks
+          ? [src.tracks.mic, src.tracks.system].filter(Boolean)
+          : [src.id];
+        if (!tracks.length) throw Error("No audio track to analyse.");
+        const inputs = await Promise.all(
+          tracks.map((k) => decoded(p.sources.find((s) => s.id === k)!)),
+        );
+        const samples = inputs.flatMap((b) =>
+          Array.from({ length: b.numberOfChannels }, (_, i) =>
+            b.getChannelData(i),
+          ),
+        );
+        setAnalysis({
+          clip: part,
+          gaps: quietSpans(samples, inputs[0].sampleRate, part.start, part.end),
+        });
+      } finally {
+        check(false);
+      }
+    });
   const setCues = (c: Cue[]) => change({ ...edit, cues: c });
   const file = useRef<HTMLInputElement>(null);
   return (
@@ -379,6 +428,86 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             suffix="%"
             change={(v) => layout({ gain: v / 100 })}
           />
+          <details>
+            <summary>Zoom keyframes</summary>
+            <div className="stack tight">
+              <small>
+                Set a keyframe at the playhead. Add another at a different time
+                for a smooth move.
+              </small>
+              {(["scale", "x", "y"] as const).map((k, i) => (
+                <Slider
+                  key={k}
+                  name={["Magnification", "Focus across", "Focus down"][i]}
+                  value={focus[k]}
+                  min={k === "scale" ? 1 : 0}
+                  max={k === "scale" ? 4 : 100}
+                  step={k === "scale" ? 0.05 : 1}
+                  suffix={k === "scale" ? "×" : "%"}
+                  change={(v) => frame({ [k]: v })}
+                />
+              ))}
+              <button onClick={() => frame({})} disabled={keys.length >= 1000}>
+                Set keyframe at {fmt(time, true)}
+              </button>
+              {keys
+                .filter((k) => k.at >= part.start && k.at <= part.end)
+                .map((k) => (
+                  <div className="between" key={k.at}>
+                    <button
+                      className="text"
+                      onClick={() => jump(offset + k.at - part.start)}
+                    >
+                      {fmt(offset + k.at - part.start, true)} ·{" "}
+                      {+k.scale.toFixed(2)}×
+                    </button>
+                    <Icon
+                      label="Remove keyframe"
+                      onClick={() => setKeys(keys.filter((a) => a !== k))}
+                    >
+                      <Trash2 />
+                    </Icon>
+                  </div>
+                ))}
+              {!!keys.length && (
+                <button onClick={() => setKeys([])}>Clear clip zoom</button>
+              )}
+            </div>
+          </details>
+          <details>
+            <summary>Silence detection</summary>
+            <div className="stack tight">
+              <small>
+                Check this clip for pauses longer than 0.65 seconds. Review each
+                suggestion before cutting.
+              </small>
+              <button disabled={checking} onClick={analyse}>
+                {checking ? "Checking audio…" : "Find quiet sections"}
+              </button>
+              {analysis?.clip === part &&
+                (analysis.gaps.length ? (
+                  analysis.gaps.map((g) => {
+                    const a = g.start - part.start + offset,
+                      b = g.end - part.start + offset;
+                    return (
+                      <div className="between" key={a}>
+                        <button
+                          className="text"
+                          onClick={() => jump(Math.max(0, a - 0.4))}
+                        >
+                          {fmt(a, true)} · {(b - a).toFixed(1)}s
+                        </button>
+                        <button onClick={() => change(cut(edit, a, b))}>
+                          Cut
+                        </button>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <small>No quiet sections found.</small>
+                ))}
+            </div>
+          </details>
           <hr />
           <button
             onClick={() =>
@@ -578,6 +707,35 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
               }
             />
           </label>
+          {cues.length > 0 && (
+            <div className="stack tight">
+              <label>
+                Find an answer
+                <input
+                  type="search"
+                  value={question}
+                  onChange={(e) => ask(e.target.value)}
+                  placeholder="What did we decide?"
+                />
+              </label>
+              {question && (
+                <small>Transcript excerpts ranked by matching words</small>
+              )}
+              {question && !excerpts(cues, question).length && (
+                <small>No matching evidence.</small>
+              )}
+              {question &&
+                excerpts(cues, question).map((c, i) => (
+                  <button
+                    className="excerpt"
+                    key={i}
+                    onClick={() => jump(c.start)}
+                  >
+                    {fmt(c.start)} · {c.text}
+                  </button>
+                ))}
+            </div>
+          )}
           <label>
             Draft from transcript
             <select value={kind} onChange={(e) => choose(e.target.value)}>

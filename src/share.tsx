@@ -149,7 +149,23 @@ async function send(
         (e instanceof HttpError && e.status < 500 && e.status !== 409)
       )
         throw e;
-      await new Promise((resolve) => setTimeout(resolve, 400 * 2 ** attempt));
+      if (!navigator.onLine)
+        await new Promise<void>((resolve, reject) => {
+          const online = () => {
+            signal.removeEventListener("abort", abort);
+            resolve();
+          };
+          const abort = () => {
+            window.removeEventListener("online", online);
+            reject(signal.reason);
+          };
+          window.addEventListener("online", online, { once: true });
+          signal.addEventListener("abort", abort, { once: true });
+          if (signal.aborted) abort();
+          else if (navigator.onLine) online();
+        });
+      else
+        await new Promise((resolve) => setTimeout(resolve, 400 * 2 ** attempt));
     }
   }
 }
@@ -163,9 +179,13 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
     [stage, setStage] = useState(""),
     [percent, progress] = useState(0);
   const controller = useRef<AbortController | null>(null);
+  const [checked, check] = useState(false);
   const { error, run } = useEscapeError();
   useEffect(() => {
-    run(async () => queue(await get<Upload>("uploads", p.id)));
+    run(async () => {
+      queue(await get<Upload>("uploads", p.id));
+      check(true);
+    });
     return () => controller.current?.abort();
   }, []);
   function publish() {
@@ -201,7 +221,12 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             signal,
           );
           job = { id, file, title: p.title, updated: p.updated };
-          await put("uploads", p.id, job);
+          try {
+            await put("uploads", p.id, job);
+          } catch (e) {
+            await api("uploads/" + id, "DELETE").catch(() => {});
+            throw e;
+          }
           queue(job);
         }
         progress(0);
@@ -228,7 +253,9 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             </p>
           )}
           <Notice error={error} />
-          {link ? (
+          {!checked ? (
+            <small>Checking previous uploads…</small>
+          ) : link ? (
             <>
               <input
                 aria-label="Share URL"
@@ -264,9 +291,16 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                 Resume the previous upload of “{pending.title}” with its
                 original edits and access settings.
               </p>
-              <button className="primary" onClick={publish}>
-                Resume upload
-              </button>
+              {pending.updated !== p.updated ? (
+                <p className="hint">
+                  Your project has changed. Discard the previous upload to
+                  publish your latest edit safely.
+                </p>
+              ) : (
+                <button className="primary" onClick={publish}>
+                  Resume upload
+                </button>
+              )}
               <button
                 onClick={() =>
                   run(async () => {

@@ -230,3 +230,69 @@ export function draft(cues: Cue[], format: string) {
     "# " + lines[0].slice(0, 80) + "\n\n## Transcript highlights\n" + summary
   );
 }
+
+// Keyframes stay on the source clock across trims and splits.
+import type { Focus } from "./contracts.ts";
+export function focusAt(keys: Focus[] | undefined, at: number): Focus {
+  if (!keys?.length) return { at, scale: 1, x: 50, y: 50 };
+  const next = keys.findIndex((k) => k.at > at);
+  if (next < 1) return { ...keys[next < 0 ? keys.length - 1 : 0], at };
+  const a = keys[next - 1],
+    b = keys[next];
+  const u = (at - a.at) / (b.at - a.at),
+    t = u * u * (3 - 2 * u);
+  return {
+    at,
+    scale: a.scale + (b.scale - a.scale) * t,
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+  };
+}
+export function excerpts(cues: Cue[], query: string) {
+  const words = (s: string) =>
+    new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const skip = words(
+    "the is a to of do where what did how which we and it this an when can i for who",
+  );
+  const terms = [...words(query)].filter((t) => !skip.has(t));
+  return cues
+    .map((c) => {
+      const bag = words(c.text);
+      return { c, score: terms.filter((t) => bag.has(t)).length };
+    })
+    .filter((r) => r.score)
+    .sort((a, b) => b.score - a.score || a.c.start - b.c.start)
+    .slice(0, 5)
+    .map((r) => r.c);
+}
+// Conservative silence candidates. Reject a window if any channel exceeds -42 dBFS.
+export function quietSpans(
+  channels: Float32Array[],
+  rate: number,
+  from: number,
+  to: number,
+) {
+  const result: { start: number; end: number }[] = [];
+  const stride = Math.ceil(rate * 0.02);
+  let start = -1;
+  const finish = (at: number) => {
+    if (start >= 0 && at - start >= 0.65)
+      result.push({ start: start + 0.08, end: at - 0.08 });
+    start = -1;
+  };
+  const limit = Math.min(
+    Math.floor(to * rate),
+    ...channels.map((a) => a.length),
+  );
+  for (let i = Math.ceil(from * rate); i + stride <= limit; i += stride) {
+    const quiet = channels.every((samples) => {
+      for (let k = i; k < i + stride; k++)
+        if (Math.abs(samples[k]) > 0.00795) return false;
+      return true;
+    });
+    if (!quiet) finish(i / rate);
+    else if (start < 0) start = i / rate;
+  }
+  finish(limit / rate);
+  return result;
+}

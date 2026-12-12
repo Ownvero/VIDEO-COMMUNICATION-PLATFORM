@@ -1,6 +1,6 @@
 import { withDuration } from "./webm.ts";
 import { GIFEncoder, quantize, applyPalette } from "./gif.ts";
-import { duration, defaultMix, defaults, locate } from "./model.ts";
+import { duration, defaultMix, defaults, locate, focusAt } from "./model.ts";
 import type { Project, Source, Edit } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
 import { mimeFor, release } from "./capture.ts";
@@ -98,7 +98,13 @@ export function draw(
       ctx.shadowColor = "transparent";
     }
     ctx.clip();
-    ctx.drawImage(v, x, y, sw, sh);
+    const { clip, at } = locate(edit.clips, t);
+    const f = focusAt(clip.focus, at);
+    const dw = sw * f.scale,
+      dh = sh * f.scale,
+      dx = x + ((sw - dw) * f.x) / 100,
+      dy = y + ((sh - dh) * f.y) / 100;
+    ctx.drawImage(v, dx, dy, dw, dh);
     const cam = v.layers?.camera,
       mix = l.mix ?? defaultMix;
     if (cam?.videoWidth && cam.readyState >= 2 && mix.size > 0) {
@@ -127,10 +133,10 @@ export function draw(
     for (const m of l.masks) {
       // Round outward so fractional edge samples are also occluded.
       ctx.fillRect(
-        Math.floor(x + sw * m.x) - 1,
-        Math.floor(y + sh * m.y) - 1,
-        Math.ceil(sw * m.w) + 3,
-        Math.ceil(sh * m.h) + 3,
+        Math.floor(dx + dw * m.x) - 1,
+        Math.floor(dy + dh * m.y) - 1,
+        Math.ceil(dw * m.w) + 3,
+        Math.ceil(dh * m.h) + 3,
       );
     }
     ctx.restore();
@@ -261,6 +267,7 @@ export function original(p: Project) {
     s = p.sources[0];
   return (
     p.edit.clips.length === 1 &&
+    !c.focus?.length &&
     !s.tracks &&
     s.id === c.source &&
     c.start === 0 &&

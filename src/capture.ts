@@ -349,6 +349,18 @@ export async function record(
       await save(p);
       return p;
     });
+    // A paused take may have no new fragments for hours. Browser locks are
+    // released automatically on tab loss so other tabs can safely offer recovery.
+    for (const { source } of channels) {
+      void navigator.locks
+        ?.request("ownvero-take-" + source.id, () =>
+          done.then(
+            () => {},
+            () => {},
+          ),
+        )
+        .catch(() => {});
+    }
     signal.addEventListener("abort", stop, { once: true });
     started = performance.now();
     return {

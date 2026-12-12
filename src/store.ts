@@ -298,7 +298,31 @@ export async function unpack(file: File) {
         c.end > s.duration + 0.1
       )
         throw Error("Invalid clip");
-      return { id: id(), source: s.id, start: c.start, end: c.end };
+      if (
+        c.focus !== undefined &&
+        (!Array.isArray(c.focus) ||
+          c.focus.length > 1000 ||
+          c.focus.some(
+            (k, i) =>
+              ![k.at, k.x, k.y, k.scale].every(Number.isFinite) ||
+              k.at < 0 ||
+              k.x < 0 ||
+              k.x > 100 ||
+              k.y < 0 ||
+              k.y > 100 ||
+              k.scale < 1 ||
+              k.scale > 4 ||
+              (i > 0 && k.at <= c.focus![i - 1].at),
+          ))
+      )
+        throw Error("Invalid zoom keyframes");
+      return {
+        id: id(),
+        source: s.id,
+        start: c.start,
+        end: c.end,
+        focus: c.focus,
+      };
     });
     const copy = {
       ...project(sources[0]),

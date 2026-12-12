@@ -111,3 +111,15 @@ On an Apple M2 with 8 GiB RAM, macOS 27.2.1 and Node 22.23.4, five consecutive l
 | Remaining 8 MiB and finalization | 42 ms | 42–71 ms |
 
 These measurements cover the server on one host. They do not establish UI startup, capture latency, long-recording reliability, remote network throughput or concurrent load capacity.
+
+## Optional evaluation downloads
+
+By default the server offers no downloads of the application itself. To offer verified packages, place the files listed in SHA256SUMS and the checksum file together in a private, operator-managed directory. Set OWNVERO_DOWNLOAD_DIR to its absolute path and restart. For local testing after packaging, run the following in the source checkout.
+
+```sh
+OWNVERO_DOWNLOAD_DIR="$PWD/artifacts" npm start
+```
+
+Every file in this list becomes publicly accessible to anyone who can reach that server. Restrict the evaluation server to the intended audience and do not distribute an untrusted build. The server loads only approved filenames, checks hashes at startup and keeps these files in memory until restart. The 64 MiB cap applies per asset. A checksum mismatch stops startup. Protect the directory and checksum file together and use an independent signature to establish authenticity.
+
+The routes are [Studio ZIP](http://127.0.0.1:4173/downloads/Ownvero-self-hosted.zip), [Chromium ZIP](http://127.0.0.1:4173/downloads/Ownvero-Chromium.zip), [Mac disk image](http://127.0.0.1:4173/downloads/Ownvero-macOS-universal.dmg) when supplied, [runtime inventory](http://127.0.0.1:4173/downloads/Ownvero-runtime.cdx.json) and [checksums](http://127.0.0.1:4173/downloads/SHA256SUMS). Substitute your configured origin if needed.

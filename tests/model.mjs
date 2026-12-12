@@ -43,3 +43,38 @@ test("drafts carry timestamps and mask common tokens", () => {
   assert.match(text, /00:02/);
   assert.doesNotMatch(text, /abc/);
 });
+import { focusAt, quietSpans, excerpts } from "../src/model.ts";
+test("eased, bounded animation keeps source time through a split", () => {
+  const a = { at: 0, scale: 1, x: 0, y: 50 },
+    b = { at: 2, scale: 3, x: 100, y: 50 };
+  const e = split(
+    { ...edit, clips: [{ ...edit.clips[0], focus: [a, b] }] },
+    0.8,
+  );
+  assert.deepEqual(focusAt(e.clips[1].focus, 1), {
+    at: 1,
+    scale: 2,
+    x: 50,
+    y: 50,
+  });
+  assert.equal(focusAt([a, b], 0.5).x, 15.625);
+  assert.equal(focusAt([a, b], 5).x, 100);
+});
+test("silence candidates require every channel and retain speech margins", () => {
+  const a = new Float32Array(3000),
+    b = a.slice();
+  b.fill(1, 1000, 2000);
+  const gaps = quietSpans([a, b], 1000, 0, 3);
+  assert.deepEqual(gaps, [
+    { start: 0.08, end: 0.92 },
+    { start: 2.08, end: 2.92 },
+  ]);
+});
+test("transcript lookup only returns cited matches", () => {
+  assert.deepEqual(excerpts(edit.cues, "where is the test?"), [edit.cues[1]]);
+  assert.deepEqual(excerpts(edit.cues, "missing"), []);
+  assert.doesNotMatch(
+    draft([{ start: 1, end: 2, text: "password=abc" }], "Summary"),
+    /abc/,
+  );
+});

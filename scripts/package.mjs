@@ -136,6 +136,7 @@ try {
     await copy("dist/" + file, web);
   }
   await copy("dist/sw.js", web);
+  await copy("scripts/Start Ownvero.command", web, "Start Ownvero.command");
   await copy("extension/manifest.json", extension, "manifest.json");
   await copy("extension/launch.js", extension, "launch.js");
   await writeFile(
@@ -152,7 +153,7 @@ try {
   ])
     await copy(item, web);
   await copyModules("node_modules/postgres/src", ".js");
-  for (const name of ["auth", "database", "index", "media", "store"])
+  for (const name of ["auth", "database", "downloads", "index", "media", "store"])
     await copy("server/" + name + ".mjs", web);
   for (const name of [
     "license",
@@ -198,6 +199,7 @@ try {
 Extract to a new private directory. Use Node.js 22.22 or later.
 Run "node server/index.mjs" from this directory, then open
 http://127.0.0.1:4173/ in your browser. The runtime is prebuilt.
+On macOS you can also double-click "Start Ownvero.command".
 The default service is local and accessible to other users of this machine.
 
 See docs/operations.md for access controls, HTTPS, storage and upgrades.

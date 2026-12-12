@@ -140,6 +140,7 @@ export function config(env = process.env) {
     reserve,
     retention,
     postgres,
+    downloadDirectory: env.OWNVERO_DOWNLOAD_DIR,
     data: env.DATA_DIR || "data",
     views: env.COUNT_VIEWS !== "0",
   };

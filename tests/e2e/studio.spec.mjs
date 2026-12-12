@@ -260,7 +260,7 @@ test("reopen persisted fragments after tab loss", async ({ page, context }) => {
   await page.waitForTimeout(2600);
   await page.close();
   const fresh = await context.newPage();
-  await fresh.waitForTimeout(4200);
+
   await open(fresh);
   await click(fresh, "Recover");
   await expect(button(fresh, "Play")).toBeEnabled({ timeout: 16000 });
@@ -324,14 +324,11 @@ test("separate screen, webcam, speech and shared audio survive round trip and mi
   await page.getByRole("slider", { name: /Shared audio level/ }).fill("55");
   const archive = await readFile(await save(page, "Editable project"));
   await click(page, "Back to library");
-  await page
-    .locator("input[type=file]")
-    .first()
-    .setInputFiles({
-      name: "linked.ownvero",
-      buffer: archive,
-      mimeType: "application/octet-stream",
-    });
+  await page.locator("input[type=file]").first().setInputFiles({
+    name: "linked.ownvero",
+    buffer: archive,
+    mimeType: "application/octet-stream",
+  });
   await expect(button(page, "Play")).toBeEnabled({ timeout: 15000 });
   await expect(
     page.getByRole("slider", { name: /Shared audio level/ }),
@@ -361,12 +358,10 @@ test("GIF and edited MP4 decode independently", async ({ page }) => {
   const available = await button(page, "MP4").isVisible();
   await click(page, "Close");
   if (!available) {
-    test
-      .info()
-      .annotations.push({
-        type: "capability",
-        description: "MP4 encoder unavailable",
-      });
+    test.info().annotations.push({
+      type: "capability",
+      description: "MP4 encoder unavailable",
+    });
     return;
   }
   const mp4 = await readFile(await save(page, "MP4"));
@@ -377,4 +372,71 @@ test("GIF and edited MP4 decode independently", async ({ page }) => {
     .first()
     .setInputFiles({ name: "result.mp4", buffer: mp4, mimeType: "video/mp4" });
   await expect(button(page, "Play")).toBeEnabled();
+});
+test("zoom and masks follow source pixels and inspector controls have names", async ({
+  page,
+}) => {
+  await imported(page);
+  await page.getByText("Zoom keyframes").click();
+  await page.getByRole("slider", { name: "Magnification" }).fill("2");
+  await page.getByRole("slider", { name: "Focus across" }).fill("0");
+  await page.getByRole("slider", { name: "Focus down" }).fill("0");
+  await click(page, "Add privacy mask");
+  await expect
+    .poll(() =>
+      page
+        .locator("canvas")
+        .evaluate((c) => [
+          ...c.getContext("2d").getImageData(150, 75, 1, 1).data,
+        ]),
+    )
+    .toEqual([0, 0, 0, 255]);
+  await expect
+    .poll(() =>
+      page
+        .locator("canvas")
+        .evaluate(
+          (c) => c.getContext("2d").getImageData(280, 130, 1, 1).data[0],
+        ),
+    )
+    .toBeGreaterThan(150);
+  for (const role of [
+    "slider",
+    "button",
+    "textbox",
+    "combobox",
+    "spinbutton",
+  ]) {
+    for (const field of await page.getByRole(role).all())
+      await expect(field).toHaveAccessibleName(/.+/);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, "studio-mobile");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+});
+test("low storage refuses capture and releases every opened synthetic track", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => {
+    navigator.storage.estimate = async () => ({ usage: 10, quota: 100 });
+    const actual = navigator.mediaDevices.getUserMedia.bind(
+      navigator.mediaDevices,
+    );
+    navigator.mediaDevices.getUserMedia = async (options) => {
+      const stream = await actual(options);
+      window.tracks = stream.getTracks();
+      return stream;
+    };
+  });
+  await page.getByLabel("Recording mode").selectOption("Camera");
+  await click(page, "Start recording");
+  await expect(page.getByRole("alert")).toContainText("16 MB");
+  expect(
+    await page.evaluate(() =>
+      window.tracks.every((t) => t.readyState === "ended"),
+    ),
+  ).toBe(true);
 });

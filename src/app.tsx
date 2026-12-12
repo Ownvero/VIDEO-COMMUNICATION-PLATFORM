@@ -87,9 +87,13 @@ function App() {
   function refresh() {
     run(async () => {
       set(await all<Project>("projects"));
+      const rows = await all<Pending>("pending");
+      const locks = await navigator.locks?.query().catch(() => null);
       interrupted(
-        (await all<Pending>("pending")).filter(
-          (v) => Date.now() - v.updated > 4000,
+        rows.filter((v) =>
+          locks?.held
+            ? !locks.held.some((l) => l.name === "ownvero-take-" + v.source.id)
+            : Date.now() - v.updated > 30000,
         ),
       );
     });
@@ -106,7 +110,11 @@ function App() {
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("focus", refresh);
+    };
   }, [current]);
   function navigate(n: string) {
     search("");

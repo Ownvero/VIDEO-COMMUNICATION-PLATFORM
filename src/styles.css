@@ -1446,3 +1446,47 @@ dialog.activeCapture {
   height: 100%;
   border-radius: 0;
 }
+.inspector summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.inspector details[open] summary {
+  margin-bottom: 8px;
+}
+.excerpt {
+  white-space: normal;
+  text-align: left;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+  .toolbar .trim {
+    order: 4;
+    flex-basis: 100%;
+    border-left: none;
+    padding: 3px 0;
+  }
+  .toolbar .trim label {
+    flex: 1;
+    justify-content: space-between;
+  }
+  .toolbar .trim input[type="number"] {
+    flex: 1;
+  }
+  .ruler time {
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .ruler time:nth-child(even) {
+    display: none;
+  }
+  .recordControls .inputs {
+    flex-wrap: wrap;
+  }
+  .sidebar button {
+    padding-inline: 5px;
+  }
+}

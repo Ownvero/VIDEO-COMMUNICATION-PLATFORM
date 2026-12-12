@@ -1,3 +1,4 @@
+import { downloads } from "./downloads.mjs";
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -138,7 +139,7 @@ async function media(req, res, store, row, download) {
   }
 }
 
-async function request(req, res, auth, store) {
+async function request(req, res, auth, store, releases) {
   const method = req.method;
   const read = method === "GET" || method === "HEAD";
   auth.validate(req);
@@ -147,6 +148,17 @@ async function request(req, res, auth, store) {
   if (read && path === "/healthz") {
     await store.query("SELECT 1 FROM uploads LIMIT 1").get();
     return json(res, { ok: true });
+  }
+  if (read && path.startsWith("/downloads/")) {
+    const name = path.slice(11),
+      file = releases.get(name);
+    check(file, ...absent);
+    res.writeHead(200, {
+      "Content-Type": file.type,
+      "Content-Length": file.bytes.length,
+      "Content-Disposition": 'attachment; filename="' + name + '"',
+    });
+    return res.end(method === "HEAD" ? undefined : file.bytes);
   }
   if (read && !path.startsWith("/api/")) return asset(req, res, path);
   const user = auth.user(req);
@@ -265,6 +277,7 @@ async function request(req, res, auth, store) {
 }
 
 export async function start(options = config()) {
+  const releases = await downloads(options.downloadDirectory);
   const store = new Store(options);
   await store.open();
   try {
@@ -292,7 +305,7 @@ export async function start(options = config()) {
       for (const [key, value] of Object.entries(security))
         res.setHeader(key, value);
       try {
-        await request(req, res, auth, store);
+        await request(req, res, auth, store, releases);
       } catch (error) {
         if (res.headersSent || res.destroyed) return res.destroy();
         if (!req.complete) req.resume();

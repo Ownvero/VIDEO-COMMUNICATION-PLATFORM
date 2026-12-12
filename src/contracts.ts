@@ -1,6 +1,13 @@
 // All times use seconds. A clip is a half-open interval of a source.
 export type Cue = { start: number; end: number; text: string };
-export type Clip = { id: string; source: string; start: number; end: number };
+export type Focus = { at: number; scale: number; x: number; y: number };
+export type Clip = {
+  focus?: Focus[];
+  id: string;
+  source: string;
+  start: number;
+  end: number;
+};
 export type Box = { x: number; y: number; w: number; h: number }; // normalized to source
 export type Tracks = { camera?: string; mic?: string; system?: string };
 export type Mix = {
