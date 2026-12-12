@@ -1,10 +1,13 @@
 import { append, inspect, media, save } from "./store.ts";
+import { compositor, type Selection, type Board } from "./captureMarkup.ts";
 import { id, project } from "./model.ts";
 import type { Project, Source, Tracks } from "./contracts.ts";
 export type Mode = "Screen" | "Screen + camera" | "Camera" | "Audio";
 export type CaptureOptions = {
   mode: Mode;
   separate: boolean;
+  markup: boolean;
+  cleanupMic: boolean;
   mic: boolean;
   system: boolean;
   cameraId: string;
@@ -20,6 +23,8 @@ export type CaptureOptions = {
 export const initial: CaptureOptions = {
   mode: "Screen",
   separate: false,
+  markup: false,
+  cleanupMic: true,
   mic: false,
   system: false,
   cameraId: "",
@@ -48,47 +53,89 @@ export function mimeFor(audio = false, mp4 = false) {
 export function release(stream?: MediaStream | null) {
   stream?.getTracks().forEach((t) => t.stop());
 }
-async function feed(stream: MediaStream) {
-  const v = document.createElement("video");
-  v.muted = true;
-  v.playsInline = true;
-  v.srcObject = stream;
-  await v.play();
-  return v;
+export function micConstraints(o: CaptureOptions) {
+  return {
+    deviceId: o.micId ? { exact: o.micId } : undefined,
+    echoCancellation: o.cleanupMic,
+    noiseSuppression: o.cleanupMic,
+    autoGainControl: o.cleanupMic,
+  };
 }
-function compose(
-  c: HTMLCanvasElement,
-  screen: HTMLVideoElement,
-  cam: HTMLVideoElement,
-  o: CaptureOptions,
+export function permissionError(e: unknown, source: string) {
+  if (!(e instanceof DOMException)) return e;
+  if (e.name === "NotAllowedError")
+    return Error(
+      "Permission was declined or the picker was closed. " +
+        (source === "screen"
+          ? "Choose a window, screen or tab when ready. Check your browser and system screen recording permissions if the picker does not open."
+          : "Allow " +
+            source +
+            " access in browser and system settings, then retry."),
+    );
+  if (e.name === "NotFoundError" || e.name === "OverconstrainedError")
+    return Error(
+      "The selected " +
+        source +
+        " is unavailable. Reconnect it or choose the system default in Recording settings.",
+    );
+  if (e.name === "NotReadableError")
+    return Error(
+      "Cannot read the " +
+        source +
+        ". Check system permissions or close other apps using it.",
+    );
+  return e;
+}
+export type Preparation = {
+  stream: MediaStream;
+  width: number;
+  height: number;
+  accept: (selection: Selection) => void;
+};
+function selectFrame(
+  stream: MediaStream,
+  video: HTMLVideoElement,
+  show: (p: Preparation) => void,
+  signal: AbortSignal,
 ) {
-  const ctx = c.getContext("2d", { alpha: false })!;
-  const w = c.width,
-    h = c.height,
-    size = (h * o.size) / 100;
-  const x = o.position.endsWith("left") ? h * 0.04 : w - size - h * 0.04;
-  const y = o.position.startsWith("Top") ? h * 0.04 : h - size - h * 0.04;
-  ctx.drawImage(screen, 0, 0, w, h);
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(x, y, size, size, o.shape === "Circle" ? size / 2 : size * 0.1);
-  ctx.clip();
-  const edge = Math.min(cam.videoWidth, cam.videoHeight);
-  ctx.drawImage(
-    cam,
-    (cam.videoWidth - edge) / 2,
-    (cam.videoHeight - edge) / 2,
-    edge,
-    edge,
-    x,
-    y,
-    size,
-    size,
-  );
-  ctx.restore();
+  return new Promise<Selection>((resolve, reject) => {
+    const track = stream.getVideoTracks()[0];
+    function clear() {
+      signal.removeEventListener("abort", cancel);
+      track.removeEventListener("ended", cancel);
+    }
+    function cancel() {
+      clear();
+      reject(Error("The selected input stopped before recording began."));
+    }
+    if (signal.aborted || track.readyState === "ended") return cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    track.addEventListener("ended", cancel, { once: true });
+    const width = video.videoWidth,
+      height = video.videoHeight;
+    if (width < 16 || height < 16) {
+      clear();
+      return reject(Error("Choose a larger window to record."));
+    }
+    show({
+      stream,
+      width,
+      height,
+      accept: (selection) => {
+        clear();
+        if (video.videoWidth !== width || video.videoHeight !== height)
+          return reject(Error("Source size changed. Choose the area again."));
+        resolve(selection);
+      },
+    });
+  });
 }
 export type Session = {
   preview: MediaStream;
+  board?: Board;
+  sounds: { name: string; track: MediaStreamTrack; level: () => number }[];
+  interrupted: () => string;
+  separate: boolean;
   pause: () => void;
   resume: () => void;
   stop: () => void;
@@ -101,6 +148,8 @@ export async function record(
   o: CaptureOptions,
   onCountdown: (n: number) => void,
   signal: AbortSignal,
+  prepare?: (p: Preparation) => void,
+  status?: (label: string) => void,
 ): Promise<Session> {
   const audio = o.mode === "Audio",
     display = o.mode.startsWith("Screen"),
@@ -115,21 +164,60 @@ export async function record(
       "Screen capture is unavailable here. Choose camera or audio, or use desktop Chrome.",
     );
   const streams: MediaStream[] = [];
-  let context: AudioContext | undefined,
-    timer = 0;
+  let context: AudioContext | undefined;
+  let composed: ReturnType<typeof compositor> | undefined;
+  const feeds: HTMLVideoElement[] = [];
   const cleanup = () => {
     streams.forEach(release);
-    clearInterval(timer);
+    feeds.forEach((v) => {
+      v.pause();
+      v.srcObject = null;
+    });
+    composed?.close();
     if (context && context.state !== "closed") void context.close();
     context = undefined;
   };
+  signal.throwIfAborted();
   signal.addEventListener("abort", cleanup, { once: true });
-  const acquire = async (promise: Promise<MediaStream>) => {
-    const stream = await promise;
-    streams.push(stream);
-    signal.throwIfAborted();
-    return stream;
-  };
+  async function acquire(promise: Promise<MediaStream>, source: string) {
+    try {
+      const stream = await promise;
+      streams.push(stream);
+      if (signal.aborted) release(stream);
+      signal.throwIfAborted();
+      return stream;
+    } catch (e) {
+      throw permissionError(e, source);
+    }
+  }
+  async function feed(stream: MediaStream) {
+    const v = document.createElement("video");
+    feeds.push(v);
+    v.muted = true;
+    v.playsInline = true;
+    v.srcObject = stream;
+    let timer = 0;
+    try {
+      await Promise.race([
+        v.play(),
+        new Promise<never>((_, reject) => {
+          timer = window.setTimeout(
+            () =>
+              reject(
+                Error(
+                  "No video frames arrived. Reconnect the source and try again.",
+                ),
+              ),
+            10000,
+          );
+        }),
+      ]);
+      signal.throwIfAborted();
+      return v;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   try {
     const frameRate = { ideal: o.fps, max: o.fps };
     const screen = display
@@ -138,9 +226,18 @@ export async function record(
             video: { height: { max: o.height }, frameRate: { max: o.fps } },
             audio: o.system,
           }),
+          "screen",
         )
       : null;
     const mic = o.mic || audio;
+    if (webcam || mic)
+      status?.(
+        webcam && mic
+          ? "Waiting for camera and microphone…"
+          : webcam
+            ? "Waiting for camera…"
+            : "Waiting for microphone…",
+      );
     const devices =
       mic || webcam
         ? await acquire(
@@ -152,48 +249,99 @@ export async function record(
                     frameRate,
                   }
                 : false,
-              audio: mic
-                ? {
-                    deviceId: o.micId ? { exact: o.micId } : undefined,
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                  }
-                : false,
+              audio: mic ? micConstraints(o) : false,
             }),
+            webcam && mic
+              ? "camera and microphone"
+              : webcam
+                ? "camera"
+                : "microphone",
           )
         : null;
-    const inputs = streams.flatMap((s) => s.getTracks());
+    status?.("Preparing inputs…");
+    const screenTrack = screen?.getVideoTracks()[0],
+      cameraTrack = devices?.getVideoTracks()[0];
+    const microphone = devices?.getAudioTracks()[0],
+      shared = o.system ? screen?.getAudioTracks()[0] : undefined;
+    if (
+      (display && !screenTrack) ||
+      (webcam && !cameraTrack) ||
+      (mic && !microphone)
+    )
+      throw Error(
+        "One of the requested inputs is missing. Check Recording settings and try again.",
+      );
+    const inputs = [screenTrack, cameraTrack, microphone, shared].filter(
+      (track): track is MediaStreamTrack => !!track,
+    );
+    const separate = o.separate && !audio && inputs.length > 1;
     const output = new MediaStream();
     streams.push(output);
-    const screenTrack = screen?.getVideoTracks()[0];
-    if (screen && webcam && devices) {
-      const [sv, cv] = await Promise.all([feed(screen), feed(devices)]);
-      const c = document.createElement("canvas");
-      c.width = sv.videoWidth;
-      c.height = sv.videoHeight;
-      const draw = () => compose(c, sv, cv, o);
-      draw();
-      timer = window.setInterval(draw, 1000 / o.fps);
-      output.addTrack(c.captureStream(o.fps).getVideoTracks()[0]);
-    } else if (!audio)
-      output.addTrack(screenTrack ?? devices!.getVideoTracks()[0]);
-    const sounds = inputs.filter((t) => t.kind === "audio");
+    const mix = {
+      mic: 1,
+      system: 1,
+      size: o.size,
+      square: o.shape === "Square",
+      x: o.position.endsWith("left") ? 5 : 95,
+      y: o.position.startsWith("Top") ? 5 : 95,
+    };
+    const markup = o.markup && !audio;
+    let compositionError: Error | undefined,
+      interrupt: (() => void) | undefined;
+    let baseTrack = screenTrack ?? cameraTrack;
+    if (markup || (screen && webcam)) {
+      if (markup && !prepare)
+        throw Error("The framing workspace is unavailable.");
+      const base = await feed((screen ?? devices)!);
+      const cam = screen && webcam ? await feed(devices!) : undefined;
+      const framing = markup
+        ? await selectFrame((screen ?? devices)!, base, prepare!, signal)
+        : undefined;
+      signal.throwIfAborted();
+      status?.("Preparing recording…");
+      composed = compositor(
+        base,
+        cam,
+        framing,
+        mix,
+        separate,
+        o.fps,
+        (error) => {
+          compositionError = error;
+          interrupt?.();
+        },
+      );
+      if (markup && separate) baseTrack = composed.screen!.getVideoTracks()[0];
+      output.addTrack(composed.visible.getVideoTracks()[0]);
+    } else if (!audio) output.addTrack(baseTrack!);
+    const sounds: Session["sounds"] = [];
     let level = () => 0;
-    if (sounds.length) {
+    if (microphone || shared) {
       const ctx = (context = new AudioContext());
       await ctx.resume();
-      const dest = ctx.createMediaStreamDestination(),
-        meter = ctx.createAnalyser();
-      meter.fftSize = 512;
-      const samples = new Float32Array(meter.fftSize);
-      sounds.forEach((t) =>
-        ctx.createMediaStreamSource(new MediaStream([t])).connect(meter),
-      );
-      meter.connect(dest);
-      level = () => {
-        meter.getFloatTimeDomainData(samples);
-        return Math.min(1, Math.max(...samples.map(Math.abs)) * 3);
-      };
+      const dest = ctx.createMediaStreamDestination();
+      for (const [track, name] of [
+        [microphone, "Microphone"],
+        [shared, "Shared audio"],
+      ] as const) {
+        if (!track) continue;
+        const meter = ctx.createAnalyser();
+        meter.fftSize = 512;
+        const samples = new Float32Array(meter.fftSize);
+        ctx.createMediaStreamSource(new MediaStream([track])).connect(meter);
+        meter.connect(dest);
+        sounds.push({
+          name,
+          track,
+          level: () => {
+            meter.getFloatTimeDomainData(samples);
+            let peak = 0;
+            for (const n of samples) peak = Math.max(peak, Math.abs(n));
+            return Math.min(1, peak * 3);
+          },
+        });
+      }
+      level = () => Math.max(...sounds.map((s) => s.level()));
       output.addTrack(dest.stream.getAudioTracks()[0]);
     }
     const remaining = async () => {
@@ -212,7 +360,7 @@ export async function record(
     if (inputs.some((t) => t.readyState === "ended"))
       throw Error("The selected input stopped before recording began.");
     signal.throwIfAborted();
-    const separate = o.separate && !audio && inputs.length > 1;
+    if (compositionError) throw compositionError;
     const title =
       o.mode +
       " · " +
@@ -242,9 +390,7 @@ export async function record(
       return { recorder, source };
     }
     const main = channel(
-      separate
-        ? new MediaStream([screenTrack ?? devices!.getVideoTracks()[0]])
-        : output,
+      separate ? new MediaStream([baseTrack!]) : output,
       title,
     );
     const channels = [main],
@@ -262,7 +408,7 @@ export async function record(
     if (separate) {
       if (screen) attach("camera", devices?.getVideoTracks()[0], "Camera");
       attach("mic", devices?.getAudioTracks()[0], "Microphone");
-      attach("system", screen?.getAudioTracks()[0], "Shared audio");
+      attach("system", shared, "Shared audio");
     }
     const rec = main.recorder;
     let failure: unknown,
@@ -277,6 +423,7 @@ export async function record(
         if (r.state !== "inactive") r.stop();
       });
     };
+    interrupt = stop;
     const flushed = channels.map(
       ({ recorder: r, source }) =>
         new Promise<void>((resolve, reject) => {
@@ -337,14 +484,7 @@ export async function record(
       if (separate) {
         main.source.tracks = links;
         p.sources = channels.map((c) => c.source);
-        p.edit.layout.mix = {
-          mic: 1,
-          system: 1,
-          size: o.size,
-          square: o.shape === "Square",
-          x: o.position.endsWith("left") ? 5 : 95,
-          y: o.position.startsWith("Top") ? 5 : 95,
-        };
+        p.edit.layout.mix = { ...mix };
       }
       await save(p);
       return p;
@@ -365,6 +505,15 @@ export async function record(
     started = performance.now();
     return {
       preview: output,
+      board: composed?.board,
+      separate,
+      sounds,
+      interrupted: () =>
+        compositionError?.message ??
+        (inputs.some((t) => t.muted)
+          ? "An input is temporarily unavailable. Check the selected source."
+          : ""),
+
       level,
       elapsed,
       stop,

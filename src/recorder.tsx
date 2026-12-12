@@ -10,12 +10,19 @@ import {
   Play,
   SlidersHorizontal,
   Square,
-  Video,
   Volume2,
   VolumeX,
-  StopCircle,
 } from "lucide-react";
-import { record, release, initial } from "./capture.ts";
+import {
+  record,
+  release,
+  initial,
+  micConstraints,
+  permissionError,
+  type Preparation,
+} from "./capture.ts";
+import { PrepareFrame, LiveTools } from "./recordingTools.tsx";
+import "./recording.css";
 import type { CaptureOptions, Session, Mode } from "./capture.ts";
 import { fmt } from "./model.ts";
 import type { Project } from "./contracts.ts";
@@ -40,6 +47,7 @@ function Options({
   const [devices, set] = useState<MediaDeviceInfo[]>([]),
     [stream, preview] = useState<MediaStream>();
   const { error, run } = useEscapeError();
+  const [testing, busy] = useState(false);
   const camera = o.mode.toLowerCase().includes("camera"),
     mic = o.mic || o.mode === "Audio";
   const video = useRef<HTMLVideoElement>(null);
@@ -79,17 +87,38 @@ function Options({
       preview(undefined);
       return;
     }
+    if (testing) return;
+    busy(true);
     run(async () => {
-      const input = await navigator.mediaDevices.getUserMedia({
-        video: camera ? { deviceId: o.cameraId || undefined } : false,
-        audio: mic ? { deviceId: o.micId || undefined } : false,
-      });
-      if (!mounted.current) {
-        release(input);
-        return;
+      try {
+        if (!navigator.mediaDevices?.getUserMedia)
+          throw Error(
+            "Device preview needs a supported browser over HTTPS or localhost.",
+          );
+        const input = await navigator.mediaDevices.getUserMedia({
+          video: camera
+            ? { deviceId: o.cameraId ? { exact: o.cameraId } : undefined }
+            : false,
+          audio: mic ? micConstraints(o) : false,
+        });
+        if (!mounted.current) {
+          release(input);
+          return;
+        }
+        preview(input);
+        set(await navigator.mediaDevices.enumerateDevices());
+      } catch (e) {
+        throw permissionError(
+          e,
+          camera && mic
+            ? "camera and microphone"
+            : camera
+              ? "camera"
+              : "microphone",
+        );
+      } finally {
+        busy(false);
       }
-      preview(input);
-      set(await navigator.mediaDevices.enumerateDevices());
     });
   }
   function select(
@@ -99,6 +128,7 @@ function Options({
     return (
       <select
         aria-label={key === "cameraId" ? "Camera device" : "Microphone device"}
+        disabled={testing}
         value={o[key]}
         onChange={(e) => {
           preview(undefined);
@@ -120,7 +150,7 @@ function Options({
   }
   return (
     <Modal title="Recording settings" close={close}>
-      <div className="stack">
+      <div className="stack recordPreferences">
         <Notice error={error} />
         <div className="row fields">
           {o.mode !== "Audio" && (
@@ -167,6 +197,22 @@ function Options({
             </select>
           </label>
         </div>
+        {o.mode !== "Audio" && (
+          <div className="recordFeature">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={o.markup}
+                onChange={(e) => change({ markup: e.target.checked })}
+              />
+              Frame, mask and draw
+            </label>
+            <small>
+              Choose a region and cover private details before recording. Draw
+              and highlight live in the preview.
+            </small>
+          </div>
+        )}
         {o.mode.startsWith("Screen") && (
           <>
             <label className="check">
@@ -185,6 +231,20 @@ function Options({
         )}
         {camera && <label>Camera{select("videoinput", "cameraId")}</label>}
         {mic && <label>Microphone{select("audioinput", "micId")}</label>}
+        {mic && (
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={testing}
+              checked={o.cleanupMic}
+              onChange={(e) => {
+                preview(undefined);
+                change({ cleanupMic: e.target.checked });
+              }}
+            />
+            Request noise reduction and echo cancellation
+          </label>
+        )}
         {!!(camera || mic) && (
           <button onClick={test}>
             {stream ? "Stop preview" : "Test selected devices"}
@@ -243,7 +303,9 @@ function Options({
           </>
         )}
         {o.mode !== "Audio" &&
-          (mic || o.system || o.mode === "Screen + camera") && (
+          (mic ||
+            (o.mode.startsWith("Screen") && o.system) ||
+            o.mode === "Screen + camera") && (
             <>
               <label className="check">
                 <input
@@ -267,6 +329,12 @@ function Options({
             onChange={(e) => change({ script: e.target.value })}
           />
         </label>
+        {o.markup && o.mode !== "Audio" && (
+          <small>
+            Keep Ownvero visible while recording. Choose a different tab or
+            window to avoid capturing this preview.
+          </small>
+        )}
         <button className="primary" onClick={close}>
           Done
         </button>
@@ -274,34 +342,134 @@ function Options({
     </Modal>
   );
 }
+function Sound({ source }: { source: Session["sounds"][number] }) {
+  const meter = useRef<HTMLMeterElement>(null);
+  const [muted, mute] = useState(!source.track.enabled);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (meter.current)
+        meter.current.value = source.track.enabled ? source.level() : 0;
+    }, 80);
+    return () => clearInterval(timer);
+  }, [source]);
+  const Symbol =
+    source.name === "Microphone"
+      ? muted
+        ? MicOff
+        : Mic
+      : muted
+        ? VolumeX
+        : Volume2;
+  return (
+    <div className="captureSound">
+      <Icon
+        label={(muted ? "Unmute " : "Mute ") + source.name.toLowerCase()}
+        onClick={() => {
+          source.track.enabled = muted;
+          mute(!muted);
+        }}
+      >
+        <Symbol />
+      </Icon>
+      <div>
+        <small>
+          {source.name}
+          {muted ? " · Muted" : ""}
+        </small>
+        <meter aria-label={source.name + " level"} ref={meter} max={1} />
+      </div>
+    </div>
+  );
+}
+
+function AudioPreview({
+  session,
+  paused,
+}: {
+  session: Session;
+  paused: boolean;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = canvas.current!.getContext("2d")!;
+    const samples = Array<number>(96).fill(0);
+    const interval = setInterval(() => {
+      if (paused) return;
+      samples.shift();
+      samples.push(session.level());
+      ctx.clearRect(0, 0, 960, 220);
+      samples.forEach((value, i) => {
+        ctx.fillStyle = i > 85 ? "#ff624d" : "#cfccd7";
+        const h = Math.max(4, value * 208);
+        ctx.beginPath();
+        ctx.roundRect(i * 10, 110 - h / 2, 6, h, 3);
+        ctx.fill();
+      });
+    }, 60);
+    return () => clearInterval(interval);
+  }, [paused, session]);
+  return (
+    <canvas
+      ref={canvas}
+      width={960}
+      height={220}
+      aria-label="Live audio levels"
+      className="voiceHistory"
+    />
+  );
+}
+
 function Active({ session, script }: { session: Session; script: string }) {
   const [time, show] = useState(0),
     [paused, pause] = useState(false),
     [scroll, auto] = useState(false),
-    [stopped, stop] = useState(false);
+    [speed, rate] = useState(20),
+    [stopped, stop] = useState(false),
+    [warning, warn] = useState(""),
+    [resolution, setResolution] = useState("");
   const video = useRef<HTMLVideoElement>(null),
-    meter = useRef<HTMLMeterElement>(null),
     notes = useRef<HTMLDivElement>(null);
   const toggle = () => {
+    if (stopped) return;
     paused ? session.resume() : session.pause();
     pause(!paused);
   };
+  function finish() {
+    session.stop();
+    stop(true);
+  }
+  const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    const d = dialog.current!;
+    d.showModal();
     if (video.current) video.current.srcObject = session.preview;
+    return () => d.close();
+  }, [session]);
+  useEffect(() => {
     const interval = window.setInterval(() => {
       show(session.elapsed());
-      if (meter.current) meter.current.value = session.level();
-      if (notes.current && scroll && !paused) notes.current.scrollTop += 2;
+      warn(session.interrupted());
+      if (notes.current && scroll && !paused && !stopped)
+        notes.current.scrollTop += speed / 10;
     }, 100);
     const handler = (e: KeyboardEvent) => {
-      if (e.altKey && e.code === "KeyP") {
+      if (e.repeat || !e.altKey) return;
+      if (e.code === "KeyP") {
         e.preventDefault();
         toggle();
       }
-      if (e.altKey && e.code === "KeyS") {
+      if (e.code === "KeyS") {
         e.preventDefault();
-        session.stop();
-        stop(true);
+        finish();
+      }
+      if (e.code === "KeyM") {
+        const mic = dialog.current?.querySelector<HTMLButtonElement>(
+          'button[aria-label$=" microphone"]',
+        );
+        if (mic) {
+          e.preventDefault();
+          mic.click();
+        }
       }
     };
     const leave = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -312,62 +480,99 @@ function Active({ session, script }: { session: Session; script: string }) {
       window.removeEventListener("keydown", handler);
       window.removeEventListener("beforeunload", leave);
     };
-  }, [paused, scroll]);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = dialog.current!;
-    d.showModal();
-    return () => d.close();
-  }, []);
+  }, [paused, scroll, speed, stopped, session]);
+  const preview = (
+    <video
+      ref={video}
+      muted
+      playsInline
+      autoPlay
+      onLoadedMetadata={(e) => {
+        const v = e.currentTarget;
+        setResolution(v.videoWidth + " × " + v.videoHeight);
+      }}
+    />
+  );
   return (
     <dialog
       ref={dialog}
       aria-label="Recording in progress"
-      className="activeCapture"
+      className="activeCapture recordSession"
       onCancel={(e) => e.preventDefault()}
     >
-      <div className="stack">
-        <div className="between">
-          <h2>
-            <span className="recordDot" />
-            {stopped ? "Saving" : paused ? "Paused" : "Recording"}
-          </h2>
-          <time>{fmt(time, true)}</time>
+      <div className={"recorderDeck" + (script ? " withScript" : "")}>
+        <div className="recordSpace">
+          <div className="between wrap">
+            <div className="row">
+              <h2>
+                <span className="recordDot" />
+                {stopped ? "Saving" : paused ? "Paused" : "Recording"}
+              </h2>
+              <time>{fmt(time, true)}</time>
+            </div>
+            <small>
+              {resolution}
+              {session.separate ? " · Separate tracks" : ""}
+            </small>
+          </div>
+          {(warning || session.warning) && (
+            <p className="hint" role="status">
+              {warning || session.warning}
+            </p>
+          )}
+          {session.board ? (
+            <LiveTools board={session.board}>{preview}</LiveTools>
+          ) : session.preview.getVideoTracks().length ? (
+            preview
+          ) : (
+            <AudioPreview session={session} paused={paused} />
+          )}
+          <div className="captureActions">
+            <div className="row wrap">
+              {session.sounds.map((s) => (
+                <Sound key={s.name} source={s} />
+              ))}
+              {!session.sounds.length && (
+                <small>
+                  <VolumeX /> No audio
+                </small>
+              )}
+            </div>
+            <div className="row">
+              <button disabled={stopped} onClick={toggle}>
+                {paused ? <Play /> : <Pause />}
+                {paused ? "Resume" : "Pause"}
+                <kbd>⌥ P</kbd>
+              </button>
+              <button disabled={stopped} className="primary" onClick={finish}>
+                <Square fill="currentColor" />
+                Stop<kbd>⌥ S</kbd>
+              </button>
+            </div>
+          </div>
         </div>
-        {session.warning && <p className="hint">{session.warning}</p>}
-        {!!session.preview.getVideoTracks().length && (
-          <video ref={video} muted playsInline autoPlay />
-        )}
-        {!!session.preview.getAudioTracks().length && (
-          <meter aria-label="Audio level" ref={meter} max="1" />
-        )}
         {script && (
-          <>
-            <div className="notes" ref={notes}>
+          <aside className="readAlong">
+            <h3>Speaker notes</h3>
+            <div className="notes" tabIndex={0} ref={notes}>
               {script}
             </div>
-            <button onClick={() => auto(!scroll)}>
-              {scroll ? "Stop scrolling" : "Scroll script"}
-            </button>
-          </>
+            <div className="between">
+              <button onClick={() => auto(!scroll)}>
+                {scroll ? "Stop scrolling" : "Scroll script"}
+              </button>
+              <select
+                aria-label="Script speed"
+                value={speed}
+                onChange={(e) => rate(+e.target.value)}
+              >
+                <option value={10}>Slow</option>
+                <option value={20}>Normal</option>
+                <option value={40}>Fast</option>
+              </select>
+            </div>
+          </aside>
         )}
-        <div className="row fields">
-          <button disabled={stopped} onClick={toggle}>
-            {paused ? <Play /> : <Pause />}
-            {paused ? "Resume" : "Pause"} <kbd>⌥ P</kbd>
-          </button>
-          <button
-            disabled={stopped}
-            className="primary"
-            onClick={() => {
-              session.stop();
-              stop(true);
-            }}
-          >
-            <Square fill="currentColor" />
-            Stop <kbd>⌥ S</kbd>
-          </button>
-        </div>
       </div>
     </dialog>
   );
@@ -383,11 +588,19 @@ export function Recorder({
     [settings, open] = useState(false),
     [busy, wait] = useState(""),
     [session, active] = useState<Session>(),
+    [setup, prepare] = useState<Preparation>(),
     [error, warn] = useState("");
   const scope = useRef<AbortController | null>(null);
   const change = (v: Partial<CaptureOptions>) => set({ ...o, ...v });
   const display = o.mode.startsWith("Screen");
+  function cancel() {
+    scope.current?.abort();
+    scope.current = null;
+    wait("");
+    prepare(undefined);
+  }
   async function start() {
+    if (scope.current) return;
     warn("");
     wait("Waiting for permission…");
     const controller = (scope.current = new AbortController());
@@ -396,7 +609,24 @@ export function Recorder({
         o,
         (n) => wait("Starting in " + n + "…"),
         controller.signal,
+        (p) => {
+          if (!controller.signal.aborted) {
+            wait("");
+            prepare(p);
+          }
+        },
+        (message) => {
+          if (!controller.signal.aborted) {
+            prepare(undefined);
+            wait(message);
+          }
+        },
       );
+      if (controller.signal.aborted) {
+        s.stop();
+        void s.done.catch(() => {});
+        return;
+      }
       active(s);
       wait("");
       const p = await s.done;
@@ -406,8 +636,12 @@ export function Recorder({
       if (!controller.signal.aborted) warn(errorText(e));
       refresh();
     } finally {
-      active(undefined);
-      wait("");
+      if (scope.current === controller) {
+        scope.current = null;
+        active(undefined);
+        prepare(undefined);
+        wait("");
+      }
     }
   }
   useEffect(
@@ -461,7 +695,9 @@ export function Recorder({
             </button>
             <small>
               {o.mode !== "Audio" && o.height + "p · " + o.fps + " fps"}
+              {o.mode === "Audio" && "Microphone"}
               {o.countdown > 0 && " · " + o.countdown + "s delay"}
+              {o.mode !== "Audio" && o.markup && " · Markup"}
             </small>
           </div>
         </div>
@@ -469,16 +705,19 @@ export function Recorder({
       <Notice error={error} />
       {settings && <Options o={o} change={change} close={() => open(false)} />}
       {busy && (
-        <Modal
-          title={busy}
-          close={() => {
-            scope.current?.abort();
-            wait("");
-          }}
-        >
-          <p>Choose only content you have permission to record.</p>
+        <Modal title={busy} close={cancel}>
+          <p>
+            Choose only content you have permission to record.{" "}
+            {display &&
+              o.system &&
+              "Select a source that offers audio, then enable sound in the picker."}
+          </p>
+          <button className="cancelSetup" onClick={cancel}>
+            Cancel recording
+          </button>
         </Modal>
       )}
+      {setup && <PrepareFrame setup={setup} cancel={cancel} />}
       {session && <Active session={session} script={o.script} />}
     </>
   );

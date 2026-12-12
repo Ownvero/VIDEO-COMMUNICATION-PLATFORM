@@ -1,0 +1,355 @@
+/* Recording surfaces use the library palette but keep controls outside the
+   picture. A stroke is encoded only when drawn in the preview. */
+dialog:has(.recordPreferences) {
+  width: min(500px, 95vw);
+}
+.recordPreferences .recordFeature {
+  border: 1px solid var(--line);
+  background: var(--rail);
+  padding: 14px 16px;
+  border-radius: 12px;
+  display: grid;
+  gap: 6px;
+}
+.recordPreferences .recordFeature:has(:checked) {
+  background: var(--highlight);
+  border-color: var(--accent);
+}
+.recordPreferences .recordFeature small {
+  margin-left: 26px;
+}
+.recordPreferences textarea {
+  min-height: 76px;
+}
+.recordPreferences input[type="checkbox"] {
+  flex: none;
+}
+.recordPreferences > video {
+  align-self: center;
+}
+.recordPreferences .row.fields {
+  flex-wrap: wrap;
+}
+.recordPreferences .row.fields > label {
+  min-width: 96px;
+}
+.cancelSetup {
+  margin-top: 18px;
+}
+dialog.wide:has(.frameSetup) {
+  width: min(860px, 96vw);
+  max-height: 96dvh;
+}
+.frameSetup {
+  display: grid;
+  gap: 14px;
+}
+.frameSetup p {
+  font-size: 13px;
+}
+.frameSetup strong {
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.frameSetup .tabs button {
+  flex: 0 0 auto;
+  height: 32px;
+  padding-inline: 10px;
+}
+.captureFrame {
+  position: relative;
+  margin-inline: auto;
+  background: #101015;
+  border-radius: 9px;
+  isolation: isolate;
+  overflow: hidden;
+  box-shadow: 0 1px 3px #01010f1a;
+}
+dialog .captureFrame video,
+dialog.recordSession .captureFrame video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  max-height: none;
+  object-fit: fill;
+  border-radius: 0;
+}
+.inkSurface {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.inkSurface:has(.cameraPointer) {
+  cursor: move;
+}
+.inkSurface:focus-visible {
+  outline-offset: -3px;
+}
+.inkCursor {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border: 2px solid white;
+  outline: 1px solid black;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #1119;
+}
+.captureMask,
+.captureCrop {
+  position: absolute;
+  pointer-events: none;
+}
+.captureMask {
+  background: #000;
+  outline: 1px dashed #d8d8db;
+}
+.captureCrop {
+  box-shadow: 0 0 0 1500px #080a1599;
+  outline: 2px solid #ff826a;
+  outline-offset: -2px;
+}
+dialog.activeCapture.recordSession {
+  --frame-line: #ffffff24;
+  background: var(--rail);
+  padding: clamp(10px, 3vw, 36px);
+  display: block;
+  overflow: auto;
+}
+dialog.activeCapture.recordSession[open] {
+  display: flex;
+}
+.recorderDeck {
+  width: min(880px, 100%);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.recorderDeck.withScript {
+  width: min(1210px, 100%);
+  grid-template-columns: minmax(0, 1fr) minmax(245px, 29%);
+}
+.recorderDeck .recordSpace,
+.recorderDeck .readAlong {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  justify-content: center;
+  background: var(--paper);
+  padding: clamp(14px, 2vw, 24px);
+  border-radius: 18px;
+  gap: 16px;
+  border: 1px solid var(--line);
+  box-shadow:
+    0 14px 48px #11051009,
+    0 2px 5px #11051005;
+}
+.recordSpace h2 {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.recordSpace h2 .recordDot {
+  display: inline-block;
+  margin: 0;
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 4px #ff624d21;
+}
+.recordSpace > .between time {
+  font-size: 14px;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-weight: 500;
+}
+dialog.recordSession .recordSpace > video {
+  max-height: 59dvh;
+  object-fit: contain;
+}
+.captureActions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.captureActions button.primary {
+  color: white;
+  background: #bf321f;
+}
+.captureActions button.primary:hover {
+  filter: brightness(0.9);
+}
+.captureActions button.primary kbd {
+  background: #ffffff20;
+  color: inherit;
+  border-color: var(--frame-line);
+}
+.captureActions button:not(.icon) {
+  height: 40px;
+  padding-inline: 14px;
+}
+.captureSound {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.captureSound small {
+  display: block;
+  font-size: 11px;
+}
+.captureSound button.icon {
+  background: var(--rail);
+  color: var(--ink);
+}
+.captureSound button.icon:hover {
+  background: var(--hover);
+}
+.captureSound button[aria-label^="Unmute"] {
+  color: var(--accent);
+  background: var(--highlight);
+}
+.captureSound meter {
+  display: block;
+  min-width: 92px;
+  height: 12px;
+}
+.voiceHistory {
+  width: 100%;
+  background: #17171e;
+  padding: 20px;
+  border-radius: 12px;
+}
+.recorderDeck .readAlong {
+  justify-content: space-between;
+}
+.readAlong .notes {
+  flex: 1 0 140px;
+  max-height: 58dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.52;
+  padding-right: 6px;
+}
+.readAlong select {
+  max-width: 96px;
+}
+.recordSpace .liveToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.recordSpace .liveToolbar > .row {
+  gap: 3px;
+}
+.liveToolbar .icon[aria-pressed="true"] {
+  background: var(--highlight);
+  color: var(--redText);
+}
+.liveToolbar i {
+  display: block;
+  width: 1px;
+  height: 20px;
+  margin-inline: 4px;
+  background: var(--line);
+}
+.liveToolbar .inkColor {
+  height: 28px;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: 50%;
+}
+.liveToolbar .inkColor span {
+  width: 18px;
+  height: 18px;
+  box-shadow: inset 0 0 0 1px #13132326;
+  border-radius: 50%;
+}
+.liveToolbar .inkColor[aria-pressed="true"] {
+  border-color: var(--ink);
+}
+.liveToolbar .slider {
+  margin-inline: 10px;
+  width: 110px;
+}
+.liveToolbar .slider .between {
+  font-size: 11px;
+  color: var(--sub);
+}
+.liveToolbar .slider input[type="range"] {
+  margin: 1px 0;
+  min-height: 16px;
+}
+.liveToolbar .slider input::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+}
+.recordSpace .drawingTip {
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: -6px;
+}
+@media (max-width: 870px) {
+  .recorderDeck.withScript {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 690px;
+  }
+  .readAlong .notes {
+    font-size: 18px;
+    max-height: 14dvh;
+    min-height: 72px;
+  }
+  .recorderDeck .readAlong {
+    gap: 10px;
+  }
+}
+@media (max-width: 610px) {
+  .captureActions > .row:last-child {
+    width: 100%;
+  }
+  .captureActions > .row:last-child button {
+    flex: 1;
+  }
+  .captureActions kbd {
+    display: none;
+  }
+  .recorderDeck .recordSpace {
+    gap: 12px;
+  }
+  .recordSpace .liveToolbar {
+    justify-content: center;
+  }
+  .recordSpace .liveToolbar .row {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .liveToolbar button.icon {
+    width: 29px;
+    height: 30px;
+  }
+  dialog.wide:has(.frameSetup) {
+    padding: 15px;
+  }
+  .frameSetup > .between:first-child {
+    justify-content: center;
+  }
+  .recordSpace > .between small {
+    font-size: 11px;
+  }
+}

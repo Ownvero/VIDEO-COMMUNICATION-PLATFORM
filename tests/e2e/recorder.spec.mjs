@@ -1,0 +1,252 @@
+import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+const click = (page, name) => button(page, name).click();
+const shot = (page, name) =>
+  page.screenshot({ path: "output/playwright/" + name + ".png" });
+
+async function setup(page) {
+  await page.goto("/");
+  await page.evaluate(() => {
+    // The only display input here is this generated, moving test pattern.
+    navigator.mediaDevices.getDisplayMedia = async (options) => {
+      const c = document.createElement("canvas");
+      c.width = 640;
+      c.height = 360;
+      const g = c.getContext("2d");
+      function paint() {
+        g.fillStyle = "#174459";
+        g.fillRect(0, 0, 640, 360);
+        g.fillStyle = "#73e1c2";
+        g.fillRect(84, 70, 470, 220);
+        g.fillStyle = "#ed2020";
+        g.fillRect(280, 145, 80, 70);
+        g.fillStyle = "#fff";
+        g.fillRect(120, 100, 90 + ((performance.now() / 40) % 210), 12);
+      }
+      paint();
+      const timer = setInterval(paint, 33);
+      const stream = c.captureStream(30);
+      if (options.audio) {
+        const audio = new AudioContext();
+        const osc = audio.createOscillator(),
+          dest = audio.createMediaStreamDestination();
+        osc.connect(dest);
+        osc.start();
+        stream.addTrack(dest.stream.getAudioTracks()[0]);
+      }
+      window.generated = stream;
+      stream.getVideoTracks()[0].onended = () => clearInterval(timer);
+      return stream;
+    };
+  });
+}
+async function drag(page, locator, x, y, right, bottom) {
+  const r = await locator.boundingBox();
+  await page.mouse.move(r.x + r.width * x, r.y + r.height * y);
+  await page.mouse.down();
+  await page.mouse.move(r.x + r.width * right, r.y + r.height * bottom, {
+    steps: 12,
+  });
+  await page.mouse.up();
+}
+const colour = async (page, x, y) =>
+  page.locator(".activeCapture video").evaluate(
+    (v, [x, y]) => {
+      if (v.readyState < 2 || !v.videoWidth) return [128, 128, 128, 0];
+      const c = document.createElement("canvas");
+      c.width = v.videoWidth;
+      c.height = v.videoHeight;
+      const g = c.getContext("2d");
+      g.drawImage(v, 0, 0);
+      return Array.from(
+        g.getImageData(Math.floor(x * c.width), Math.floor(y * c.height), 1, 1)
+          .data,
+      );
+    },
+    [x, y],
+  );
+
+test("Frame, mask and annotate a synthetic screen with independent sound and camera", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.getByLabel("Recording mode").selectOption("Screen + camera");
+  await click(page, "Microphone");
+  await click(page, "Recording settings");
+  await page.getByLabel("Frame, mask and draw").check();
+  await page.getByLabel("Request shared audio").check();
+  await page.getByLabel("Record separate tracks").check();
+  await click(page, "Done");
+  await click(page, "Start recording");
+  const surface = page.getByLabel("Frame selection");
+  await expect(surface).toBeVisible();
+  await drag(page, surface, 0.1, 0.1, 0.9, 0.9);
+  await click(page, "Privacy mask");
+  await drag(page, surface, 0.39, 0.35, 0.61, 0.65);
+  await expect(page.getByText(/1 mask$/)).toBeVisible();
+  await shot(page, "frame-preview");
+  await click(page, "Confirm and record");
+  const ink = page.getByLabel("Live recording canvas");
+  await expect(ink).toBeVisible();
+  await expect
+    .poll(async () => Math.max(...(await colour(page, 0.5, 0.5)).slice(0, 3)))
+    .toBeLessThan(15);
+  await click(page, "Mute shared audio");
+  expect(
+    await page.evaluate(() => window.generated.getAudioTracks()[0].enabled),
+  ).toBe(false);
+  await click(page, "Unmute shared audio");
+  await page.keyboard.press("Alt+m");
+  await expect(button(page, "Unmute microphone")).toBeVisible();
+  await click(page, "Unmute microphone");
+  await click(page, "Move camera");
+  await drag(page, ink, 0.9, 0.9, 0.18, 0.15);
+  await click(page, "Highlighter");
+  await click(page, "Sun");
+  await drag(page, ink, 0.25, 0.25, 0.7, 0.25);
+  await click(page, "Arrow");
+  await click(page, "Coral");
+  await drag(page, ink, 0.22, 0.8, 0.4, 0.6);
+  await click(page, "Spotlight");
+  await drag(page, ink, 0.2, 0.24, 0.5, 0.5);
+  await click(page, "Undo drawing");
+  await shot(page, "markup-active");
+  await click(page, "Clear drawings");
+  await expect(button(page, "Undo drawing")).toBeDisabled();
+  await click(page, "Pen");
+  await page.getByLabel("Width", { exact: true }).fill("14");
+  await drag(page, ink, 0.2, 0.75, 0.8, 0.75);
+  await expect
+    .poll(async () => (await colour(page, 0.5, 0.75))[0])
+    .toBeGreaterThan(195);
+  await page.waitForTimeout(900);
+  await page.getByRole("button", { name: /^Stop/ }).click();
+  await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
+  await click(page, "Export");
+  const download = page.waitForEvent("download");
+  await click(page, "Editable project");
+  const bytes = await readFile(await (await download).path());
+  const start = 8 + bytes.readUInt32BE(4);
+  const project = JSON.parse(bytes.subarray(8, start));
+  expect(project.sources).toHaveLength(4);
+  expect(project.edit.layout.mix.x).toBeLessThan(25);
+  const source = project.sources[0];
+  expect(source.width).toBeGreaterThan(500);
+  expect(source.width).toBeLessThan(524);
+  // Inspect the first decoded raw main-track frame, before Studio masks,
+  // preview, or export could obscure an accidental recording of raw pixels.
+  const frame = await page.evaluate(
+    async ({ data, mime }) => {
+      const v = document.createElement("video");
+      const b = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      v.src = URL.createObjectURL(new Blob([b], { type: mime }));
+      await new Promise((done, fail) => {
+        v.onloadeddata = done;
+        v.onerror = fail;
+      });
+      const c = document.createElement("canvas");
+      c.width = v.videoWidth;
+      c.height = v.videoHeight;
+      const g = c.getContext("2d");
+      // loadeddata can precede availability of the decoded picture for
+      // canvas reads. Seek explicitly, including at zero, and check alpha.
+      const samples = [];
+      for (const time of [0, 0.06, 0.4, 1]) {
+        await new Promise((resolve, reject) => {
+          v.onseeked = resolve;
+          v.onerror = reject;
+          v.currentTime = time;
+        });
+        g.drawImage(v, 0, 0);
+        samples.push({
+          centre: Array.from(
+            g.getImageData(c.width / 2, c.height / 2, 1, 1).data,
+          ),
+          outside: Array.from(
+            g.getImageData(c.width / 4, c.height / 2, 1, 1).data,
+          ),
+        });
+      }
+      URL.revokeObjectURL(v.src);
+      return samples;
+    },
+    {
+      data: bytes.subarray(start, start + source.bytes).toString("base64"),
+      mime: source.mime,
+    },
+  );
+  for (const sample of frame) {
+    expect(sample.centre[3]).toBe(255);
+    expect(Math.max(...sample.centre.slice(0, 3))).toBeLessThan(18);
+    expect(sample.outside[1]).toBeGreaterThan(170);
+  }
+});
+test("Preview cancellation and a late permission grant both release the generated stream", async ({
+  page,
+}) => {
+  await setup(page);
+  await click(page, "Recording settings");
+  await page.getByLabel("Frame, mask and draw").check();
+  await click(page, "Done");
+  await click(page, "Start recording");
+  await page.getByLabel("Frame selection").focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Full frame")).toBeEnabled();
+  await click(page, "Cancel");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.generated.getTracks().every((t) => t.readyState === "ended"),
+      ),
+    )
+    .toBe(true);
+  await page.evaluate(() => {
+    const original = navigator.mediaDevices.getDisplayMedia;
+    navigator.mediaDevices.getDisplayMedia = (options) =>
+      new Promise((resolve) => {
+        window.settle = () => resolve(original(options));
+      });
+  });
+  await click(page, "Start recording");
+  await click(page, "Cancel recording");
+  await page.evaluate(() => window.settle());
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.generated.getTracks().every((t) => t.readyState === "ended"),
+      ),
+    )
+    .toBe(true);
+  await expect(page.locator(".activeCapture")).toHaveCount(0);
+});
+test("Audio-only controls mute, pause and save with scrolling notes", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.getByLabel("Recording mode").selectOption("Audio");
+  await click(page, "Recording settings");
+  await page
+    .getByLabel("Speaker notes")
+    .fill("An example script for the speaker.\n".repeat(20));
+  await click(page, "Done");
+  await click(page, "Start recording");
+  await click(page, "Scroll script");
+  await page.getByLabel("Script speed").selectOption("40");
+  await click(page, "Mute microphone");
+  await expect
+    .poll(() => page.locator(".notes").evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
+  await click(page, "Unmute microphone");
+  await page.keyboard.press("Alt+p");
+  await expect(page.getByRole("heading", { name: "Paused" })).toBeVisible();
+  await page.keyboard.press("Alt+p");
+  await page.waitForTimeout(1500);
+  await shot(page, "recording-audio");
+  await page.keyboard.press("Alt+s");
+  await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
+});
