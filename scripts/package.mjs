@@ -92,6 +92,7 @@ const shell = [
   "lesson-1.webm",
   "lesson-2.webp",
   "lesson-2.webm",
+  "walkthrough.webm",
   "manifest.webmanifest",
 ];
 async function copy(source, target, name = source) {
@@ -166,6 +167,7 @@ try {
     "index",
     "media",
     "review",
+    "transcription",
     "store",
   ])
     await copy("server/" + name + ".mjs", web);
@@ -217,6 +219,10 @@ Run "node server/index.mjs" from this directory, then open
 http://127.0.0.1:4173/ in your browser. The runtime is prebuilt.
 On macOS you can also double-click "Start Ownvero.command".
 The default service is local and accessible to other users of this machine.
+
+Choose Try Smart edit for a walkthrough that needs no device permissions.
+Compare both versions, apply the changes you want and open Guide to make
+an illustrated checklist. See docs/studio.md and docs/recording.md.
 
 See docs/operations.md for access controls, HTTPS, storage and upgrades.
 The npm ci, build and Docker steps in that guide apply to a source checkout.

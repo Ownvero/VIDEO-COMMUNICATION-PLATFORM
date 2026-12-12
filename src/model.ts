@@ -1,4 +1,12 @@
-import type { Clip, Edit, Layout, Source, Project, Cue } from "./contracts.ts";
+import type {
+  Clip,
+  Edit,
+  Layout,
+  Source,
+  Project,
+  Cue,
+  Chapter,
+} from "./contracts.ts";
 export const id = () => crypto.randomUUID();
 export const fmt = (seconds: number, precise = false) => {
   const n = Math.floor(Math.max(0, seconds) * 10);
@@ -83,13 +91,31 @@ export function arrange(
   segments: (Clip & { from?: string })[],
 ): Edit {
   const cues: Cue[] = [];
+  const chapters: Chapter[] = [];
+  const offsets = new Map<string, number>();
+  let origin = 0;
+  for (const c of edit.clips) {
+    offsets.set(c.id, origin - c.start);
+    origin += c.end - c.start;
+  }
   let output = 0;
   for (const s of segments) {
-    const i = edit.clips.findIndex((c) => c.id === (s.from ?? s.id));
-    if (i >= 0) {
-      const a =
-        duration(edit.clips.slice(0, i)) + s.start - edit.clips[i].start;
+    const from = offsets.get(s.from ?? s.id);
+    if (from !== undefined) {
+      const a = from + s.start;
       const b = a + s.end - s.start;
+      // A chapter is a point. At a split it belongs to the right piece.
+      for (const marker of edit.chapters ?? []) {
+        if (
+          marker.time >= a - 1e-7 &&
+          marker.time < b - 1e-7 &&
+          chapters.length < 80
+        ) {
+          const time = output + Math.max(0, marker.time - a);
+          if (!chapters.length || time > chapters.at(-1)!.time + 1e-7)
+            chapters.push({ ...marker, time });
+        }
+      }
       for (const c of edit.cues) {
         if (c.start < b && c.end > a)
           cues.push({
@@ -101,7 +127,12 @@ export function arrange(
     }
     output += s.end - s.start;
   }
-  return { ...edit, cues, clips: segments.map(({ from, ...s }) => s) };
+  return {
+    ...edit,
+    cues,
+    ...(edit.chapters ? { chapters } : {}),
+    clips: segments.map(({ from, ...s }) => s),
+  };
 }
 export function split(edit: Edit, time: number): Edit {
   const { index, clip: c, at } = locate(edit.clips, time);
@@ -295,4 +326,36 @@ export function quietSpans(
   }
   finish(limit / rate);
   return result;
+}
+
+export function fadeGain(fade: number | undefined, t: number, total: number) {
+  const edge = Math.min(fade ?? 0, total / 2);
+  return edge > 0 ? Math.max(0, Math.min(1, t / edge, (total - t) / edge)) : 1;
+}
+export function validChapters(rows: unknown, total: number): rows is Chapter[] {
+  return (
+    Array.isArray(rows) &&
+    rows.length <= 80 &&
+    rows.every(
+      (r, i) =>
+        r &&
+        Number.isFinite(r.time) &&
+        r.time >= 0 &&
+        r.time < total &&
+        (!i || rows[i - 1].time < r.time) &&
+        typeof r.title === "string" &&
+        !!r.title.trim() &&
+        r.title.length <= 120 &&
+        (r.still === undefined ||
+          (Number.isFinite(r.still) && r.still >= 0 && r.still <= 86400)) &&
+        (r.omitImage === undefined || typeof r.omitImage === "boolean") &&
+        (r.pin === undefined ||
+          (r.pin &&
+            [r.pin.x, r.pin.y].every(
+              (x) => Number.isFinite(x) && x >= 0 && x <= 1,
+            ))) &&
+        (r.detail === undefined ||
+          (typeof r.detail === "string" && r.detail.length <= 1500)),
+    )
+  );
 }

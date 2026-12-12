@@ -62,7 +62,7 @@ import {
 } from "./store.ts";
 import type { Pending, Folder as Collection } from "./store.ts";
 import { bytes, duration, fmt, project, id } from "./model.ts";
-import { lessons, practice } from "./lessons.ts";
+import { lessons, practice, walkthrough } from "./lessons.ts";
 import "./workspace.css";
 const pages = [
   "Library",
@@ -85,6 +85,7 @@ const day = (t: number) =>
     year: "numeric",
   });
 function App() {
+  const [tour, launch] = useState(false);
   const [projects, set] = useState<Project[]>([]),
     [pending, interrupted] = useState<Pending[]>([]),
     [folders, setFolders] = useState<Collection[]>([]);
@@ -226,7 +227,8 @@ function App() {
     wait("Opening practice project");
     run(async () => {
       try {
-        const p = await practice(n);
+        const p = n === 3 ? await walkthrough() : await practice(n);
+        launch(n === 3);
         navigate("Library");
         open(p);
       } finally {
@@ -293,7 +295,13 @@ function App() {
         (!folder || p.folder === page) &&
         (page !== "Starred" || p.favorite) &&
         (!page.startsWith("#") || p.tags.includes(page.slice(1))) &&
-        [p.title, p.notes, ...p.tags, ...p.edit.cues.map((c) => c.text)]
+        [
+          p.title,
+          p.notes,
+          ...p.tags,
+          ...p.edit.cues.map((c) => c.text),
+          ...(p.edit.chapters ?? []).flatMap((c) => [c.title, c.detail || ""]),
+        ]
           .join(" ")
           .toLowerCase()
           .includes(query.toLowerCase()),
@@ -309,8 +317,10 @@ function App() {
     return (
       <Studio
         initial={current}
+        smart={tour}
         back={() => {
           clear();
+          launch(false);
           open(undefined);
         }}
       />
@@ -319,6 +329,7 @@ function App() {
     ...pages
       .concat("Practice projects")
       .map((n) => ({ name: n, act: () => navigate(n) })),
+    { name: "Try Smart edit", act: () => lesson(3) },
     { name: "Import files", act: () => file.current?.click() },
     { name: "New folder", act: createFolder },
     ...folders.map((f) => ({ name: f.name, act: () => navigate(f.id) })),
@@ -560,7 +571,13 @@ function App() {
               {busy}…
             </p>
           )}
-          {library && <Recorder complete={open} refresh={refresh} />}
+          {library && (
+            <Recorder
+              complete={open}
+              refresh={refresh}
+              tour={() => lesson(3)}
+            />
+          )}
           {library &&
             pending.map(({ source: s }) => (
               <div className="listItem wrap" key={s.id}>
@@ -1028,6 +1045,8 @@ function App() {
               ["Quick actions", "⌘ / Ctrl K"],
               ["Pause or resume recording", "Alt P"],
               ["Stop recording", "Alt S"],
+              ["Mark a chapter while recording", "Alt B"],
+              ["Mark a chapter in Studio", "M"],
               ["Play or pause in Studio", "Space"],
               ["Split at playhead", "S"],
               ["Step through video", "← / →"],

@@ -1,7 +1,14 @@
 import { geometry } from "./framing.ts";
 import { withDuration } from "./webm.ts";
 import { GIFEncoder, quantize, applyPalette } from "./gif.ts";
-import { duration, defaultMix, defaults, locate, focusAt } from "./model.ts";
+import {
+  duration,
+  defaultMix,
+  defaults,
+  locate,
+  focusAt,
+  fadeGain,
+} from "./model.ts";
 import type { Project, Source, Edit } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
 import { mimeFor, release } from "./capture.ts";
@@ -12,6 +19,12 @@ type Player = HTMLVideoElement & {
     mic?: HTMLVideoElement;
     system?: HTMLVideoElement;
   };
+};
+export type Frame = CanvasImageSource & {
+  videoWidth: number;
+  videoHeight: number;
+  readyState: number;
+  layers?: Player["layers"];
 };
 export type Deck = Map<string, Player>;
 const group = (v: Player) => [
@@ -72,7 +85,7 @@ export function dimensions(s: Source, edit: Edit, max = 2160) {
 }
 export function draw(
   ctx: CanvasRenderingContext2D,
-  v: Player,
+  v: Frame,
   edit: Edit,
   t: number,
 ) {
@@ -228,7 +241,9 @@ export async function play(
   signal: AbortSignal,
   tick: (n: number) => void,
   rec?: MediaRecorder,
+  outputGain?: GainNode,
 ) {
+  const total = duration(edit.clips);
   let base = 0;
   const stop = () => deck.forEach((v) => v.pause());
   signal.addEventListener("abort", stop, { once: true });
@@ -241,12 +256,21 @@ export async function play(
       }
       signal.throwIfAborted();
       const v = deck.get(c.source)!;
-      if (!rec) v.volume = Math.min(edit.layout.gain, 1);
+      const setGain = (time: number) => {
+        const n = edit.layout.gain * fadeGain(edit.layout.fade, time, total);
+        if (outputGain)
+          outputGain.gain.setTargetAtTime(
+            n,
+            outputGain.context.currentTime,
+            0.004,
+          );
+        else v.volume = n;
+        if (v.layers?.mic) v.layers.mic.volume = mix.mic * (outputGain ? 1 : n);
+        if (v.layers?.system)
+          v.layers.system.volume = mix.system * (outputGain ? 1 : n);
+      };
       const mix = edit.layout.mix ?? defaultMix;
-      if (v.layers?.mic)
-        v.layers.mic.volume = mix.mic * (rec ? 1 : edit.layout.gain);
-      if (v.layers?.system)
-        v.layers.system.volume = mix.system * (rec ? 1 : edit.layout.gain);
+      setGain(Math.max(base, start));
       await position(v, c.start + Math.max(0, start - base));
       signal.throwIfAborted();
       draw(ctx, v, edit, Math.max(start, base));
@@ -290,6 +314,7 @@ export async function play(
               x.currentTime = at;
           }
           const t = base + at - c.start;
+          if (edit.layout.fade) setGain(t);
           draw(ctx, v, edit, t);
           tick(t);
           raf = requestAnimationFrame(frame);
@@ -378,7 +403,7 @@ export async function render(
     await context.resume();
     const dest = context.createMediaStreamDestination();
     const gain = context.createGain();
-    gain.gain.value = edit.layout.gain;
+    gain.gain.value = edit.layout.fade ? 0 : edit.layout.gain;
     gain.connect(dest);
     for (const v of deck.values())
       context.createMediaElementSource(v).connect(gain);
@@ -401,6 +426,7 @@ export async function render(
       scope.signal,
       (t) => progress(t / total),
       rec,
+      gain,
     );
     const flushed = new Promise<void>((resolve) => {
       rec!.onstop = () => resolve();
@@ -455,6 +481,8 @@ async function wav(
   u(32, 0x100004);
   str(36, "data");
   u(40, n * 4);
+  // Adjacent cuts of the same recording share decoded buffers.
+  const audioCache = new Map<string, Promise<AudioBuffer>>();
   let offset = 0;
   for (const c of p.edit.clips) {
     signal.throwIfAborted();
@@ -473,7 +501,14 @@ async function wav(
       : [{ s: src, gain: 1 }];
     if (!inputs.length) throw Error("No audio track on this source.");
     const decodedInputs = await Promise.all(
-      inputs.map(async ({ s, gain }) => ({ audio: await decoded(s), gain })),
+      inputs.map(async ({ s, gain }) => {
+        if (!audioCache.has(s.id)) {
+          if (audioCache.size >= 2)
+            audioCache.delete(audioCache.keys().next().value!);
+          audioCache.set(s.id, decoded(s));
+        }
+        return { audio: await audioCache.get(s.id)!, gain };
+      }),
     ).catch(() => {
       throw Error(
         "Cannot decode audio. Check for an audio track and a source under 150 MB / 10 minutes.",
@@ -492,7 +527,10 @@ async function wav(
           value += (data[i + skip] || 0) * gain * p.edit.layout.gain;
         view.setInt16(
           44 + i * 4 + ch * 2,
-          Math.max(-1, Math.min(1, value)) * 32767,
+          Math.max(
+            -1,
+            Math.min(1, value * fadeGain(p.edit.layout.fade, i / rate, total)),
+          ) * 32767,
           true,
         );
       }

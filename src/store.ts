@@ -2,7 +2,7 @@ import { nativeStudio } from "./runtime.ts";
 import { webkitSeek } from "./webkit.ts";
 import { withDuration } from "./webm.ts";
 import type { Project, Source } from "./contracts.ts";
-import { id, project, defaults } from "./model.ts";
+import { id, project, defaults, duration, validChapters } from "./model.ts";
 
 const tables = [
   "projects",
@@ -221,6 +221,10 @@ export async function unpack(file: File) {
       (x) => Number.isFinite(x) && x >= 0,
     ) ||
     l.gain > 1 ||
+    (l.fade !== undefined &&
+      (!Number.isFinite(l.fade) || l.fade < 0 || l.fade > 2)) ||
+    (p.edit.chapters !== undefined &&
+      !validChapters(p.edit.chapters, duration(p.edit.clips))) ||
     (l.mix !== undefined &&
       (!l.mix ||
         ![l.mix.x, l.mix.y, l.mix.size].every(
@@ -339,7 +343,12 @@ export async function unpack(file: File) {
       notes: p.notes,
       tags: p.tags,
       sources,
-      edit: { clips, cues: p.edit.cues, layout: { ...defaults, ...l } },
+      edit: {
+        clips,
+        chapters: p.edit.chapters,
+        cues: p.edit.cues,
+        layout: { ...defaults, ...l },
+      },
     };
     await save(copy);
     return copy;

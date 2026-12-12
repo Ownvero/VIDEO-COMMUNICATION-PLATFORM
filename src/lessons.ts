@@ -70,3 +70,38 @@ export async function practice(n: number) {
     throw e;
   }
 }
+// Recorded in an isolated Studio window, see scripts/walkthrough.mjs.
+export async function walkthrough() {
+  const response = await fetch("/walkthrough.webm");
+  if (!response.ok)
+    throw Error("Reload the library to update the walkthrough.");
+  const s = await importSource(
+    new File([await response.blob()], "Create a canvas style.webm", {
+      type: "video/webm",
+    }),
+  );
+  try {
+    const p = project(s);
+    p.notes =
+      "Choose Smart edit to compare this take with a shorter cut. Apply the edits, then open Guide to turn the chapters into a printable walkthrough.";
+    p.edit.cues = [
+      { start: 0, end: 3.4, text: "Choose a colour palette for the canvas." },
+      { start: 5.8, end: 7.8, text: "Set the aspect ratio to square." },
+      {
+        start: 8.15,
+        end: 10.25,
+        text: "Adjust the padding and round the corners.",
+      },
+      {
+        start: 12.3,
+        end: 15.6,
+        text: "Save the style and preview your video.",
+      },
+    ];
+    await save(p);
+    return p;
+  } catch (e) {
+    await discard(s);
+    throw e;
+  }
+}

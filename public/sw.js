@@ -13,6 +13,7 @@ const shell = [
   "/lesson-1.webm",
   "/lesson-2.webp",
   "/lesson-2.webm",
+  "/walkthrough.webm",
 ];
 self.addEventListener("install", (e) =>
   e.waitUntil(

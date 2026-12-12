@@ -28,11 +28,25 @@ export type Layout = {
   radius: number;
   ratio: number;
   gain: number;
+  fade?: number;
   title: string;
   masks: Box[];
   captions: boolean;
 };
-export type Edit = { clips: Clip[]; layout: Layout; cues: Cue[] };
+export type Chapter = {
+  time: number;
+  title: string;
+  detail?: string;
+  still?: number;
+  omitImage?: boolean;
+  pin?: { x: number; y: number };
+};
+export type Edit = {
+  clips: Clip[];
+  layout: Layout;
+  cues: Cue[];
+  chapters?: Chapter[];
+};
 export type Source = {
   tracks?: Tracks;
   id: string;

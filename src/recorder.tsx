@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AudioLines,
+  BookmarkPlus,
+  RotateCcw,
+  Sparkles,
+  ArrowUpRight,
   Camera,
   ChevronDown,
   Mic,
@@ -420,6 +424,8 @@ function AudioPreview({
 }
 
 function Active({ session, script }: { session: Session; script: string }) {
+  const [marks, count] = useState(0),
+    [from, begin] = useState(0);
   const [time, show] = useState(0),
     [paused, pause] = useState(false),
     [scroll, auto] = useState(false),
@@ -454,6 +460,10 @@ function Active({ session, script }: { session: Session; script: string }) {
     }, 100);
     const handler = (e: KeyboardEvent) => {
       if (e.repeat || !e.altKey) return;
+      if (e.code === "KeyB" && !stopped && !paused) {
+        e.preventDefault();
+        count(session.bookmark());
+      }
       if (e.code === "KeyP") {
         e.preventDefault();
         toggle();
@@ -508,7 +518,8 @@ function Active({ session, script }: { session: Session; script: string }) {
                 <span className="recordDot" />
                 {stopped ? "Saving" : paused ? "Paused" : "Recording"}
               </h2>
-              <time>{fmt(time, true)}</time>
+              <time>{fmt(Math.max(0, time - from), true)}</time>
+              {from > 0 && <small>Retake · original retained</small>}
             </div>
             <small>
               {resolution}
@@ -539,6 +550,31 @@ function Active({ session, script }: { session: Session; script: string }) {
               )}
             </div>
             <div className="row">
+              <button
+                disabled={paused || stopped || marks >= 80}
+                aria-label="Mark chapter"
+                title="Mark chapter (Alt B)"
+                onClick={() => count(session.bookmark())}
+              >
+                <BookmarkPlus />{" "}
+                {marks || <span className="markerLabel">Mark</span>}
+              </button>
+              <Icon
+                label="Start over from here"
+                disabled={stopped || time < 0.2}
+                onClick={() => {
+                  if (
+                    confirm(
+                      "Keep recording from here? Studio will trim the earlier take and reset chapter marks. Undo in Studio restores the original recording. The full source stays in your editable archive.",
+                    )
+                  ) {
+                    begin(session.keepFromHere());
+                    count(0);
+                  }
+                }}
+              >
+                <RotateCcw />
+              </Icon>
               <button disabled={stopped} onClick={toggle}>
                 {paused ? <Play /> : <Pause />}
                 {paused ? "Resume" : "Pause"}
@@ -578,9 +614,11 @@ function Active({ session, script }: { session: Session; script: string }) {
   );
 }
 export function Recorder({
+  tour,
   complete,
   refresh,
 }: {
+  tour: () => void;
   complete: (p: Project) => void;
   refresh: () => void;
 }) {
@@ -701,6 +739,20 @@ export function Recorder({
             </small>
           </div>
         </div>
+        <button
+          className="tourLaunch"
+          aria-label="Try Smart edit"
+          onClick={tour}
+        >
+          <span>
+            <Sparkles />
+          </span>
+          <span>
+            <strong>Try Smart edit</strong>
+            <small>16-second walkthrough</small>
+          </span>
+          <ArrowUpRight />
+        </button>
       </section>
       <Notice error={error} />
       {settings && <Options o={o} change={change} close={() => open(false)} />}

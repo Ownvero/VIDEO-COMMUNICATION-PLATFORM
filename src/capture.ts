@@ -1,6 +1,6 @@
-import { append, inspect, media, save } from "./store.ts";
+import { append, inspect, playable, save, saveEdit } from "./store.ts";
 import { compositor, type Selection, type Board } from "./captureMarkup.ts";
-import { id, project } from "./model.ts";
+import { id, project, cut } from "./model.ts";
 import type { Project, Source, Tracks } from "./contracts.ts";
 export type Mode = "Screen" | "Screen + camera" | "Camera" | "Audio";
 export type CaptureOptions = {
@@ -140,6 +140,8 @@ export type Session = {
   resume: () => void;
   stop: () => void;
   elapsed: () => number;
+  bookmark: () => number;
+  keepFromHere: () => number;
   done: Promise<Project>;
   level: () => number;
   warning: string;
@@ -372,11 +374,22 @@ export async function record(
       const format = mimeFor(!stream.getVideoTracks().length);
       if (!format)
         throw Error("Separate audio recording is unavailable in this browser.");
-      const recorder = new MediaRecorder(stream, {
+      // Frequent seek points keep visual analysis and scrubbing responsive.
+      // Older browsers can ignore or reject the interval hint.
+      const options = {
         mimeType: format,
         videoBitsPerSecond:
           o.height >= 2160 ? 18000000 : o.height >= 1440 ? 10000000 : 6000000,
-      });
+      };
+      let recorder: MediaRecorder;
+      if (stream.getVideoTracks().length) {
+        const indexed = { ...options, videoKeyFrameIntervalDuration: 1000 };
+        try {
+          recorder = new MediaRecorder(stream, indexed);
+        } catch {
+          recorder = new MediaRecorder(stream, options);
+        }
+      } else recorder = new MediaRecorder(stream, options);
       const source: Source = {
         id: id(),
         name,
@@ -410,6 +423,8 @@ export async function record(
       attach("mic", devices?.getAudioTracks()[0], "Microphone");
       attach("system", shared, "Shared audio");
     }
+    const markers: number[] = [];
+    let takeStart = 0;
     const rec = main.recorder;
     let failure: unknown,
       started = performance.now(),
@@ -478,15 +493,26 @@ export async function record(
       cleanup();
       const broken = results.find((x) => x.status === "rejected");
       if (broken) throw broken.reason;
+      // Give streaming WebM the active recording duration before inspection.
+      // A seek to the end can otherwise report the last keyframe, losing
+      // up to a second of the timeline and any markers placed in that tail.
       for (const { source } of channels)
-        await inspect(await media(source), source);
+        await inspect(await playable(source), source);
       const p = project(main.source);
       if (separate) {
         main.source.tracks = links;
         p.sources = channels.map((c) => c.source);
         p.edit.layout.mix = { ...mix };
       }
-      await save(p);
+      if (markers.length)
+        p.edit.chapters = markers
+          .filter((t) => t < main.source.duration)
+          .map((time, i) => ({ time, title: "Step " + (i + 1) }));
+      if (takeStart > 0.05 && takeStart < main.source.duration - 0.05) {
+        const original = p.edit;
+        p.edit = cut(original, 0, takeStart);
+        await saveEdit(p, [original]);
+      } else await save(p);
       return p;
     });
     // A paused take may have no new fragments for hours. Browser locks are
@@ -516,6 +542,20 @@ export async function record(
 
       level,
       elapsed,
+      bookmark: () => {
+        const t = elapsed();
+        if (
+          markers.length < 80 &&
+          (!markers.length || t > markers.at(-1)! + 0.15)
+        )
+          markers.push(t);
+        return markers.length;
+      },
+      keepFromHere: () => {
+        takeStart = elapsed();
+        markers.length = 0;
+        return takeStart;
+      },
       stop,
       done,
       pause: () => {

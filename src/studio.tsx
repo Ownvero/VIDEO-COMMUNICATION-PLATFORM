@@ -1,3 +1,7 @@
+import { SmartEdit } from "./smartEdit.tsx";
+import { Guide } from "./guide.tsx";
+import { Transcription } from "./transcription.tsx";
+import { nativeExport } from "./nativeExport.ts";
 import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
 import { Looks, Draw, type Tool } from "./canvasTools.tsx";
@@ -5,6 +9,9 @@ import "./editor.css";
 import { useState, useEffect, useRef } from "react";
 import {
   ArrowLeft,
+  Sparkles,
+  BookOpen,
+  BookmarkPlus,
   Magnet,
   History,
   Replace,
@@ -89,9 +96,7 @@ function Export({ p, close }: { p: Project; close: () => void }) {
   useEffect(() => () => scope.current.abort(), []);
   const formats: Format[] = [];
   if (nativeStudio) {
-    // WebKit MediaRecorder padded edits and lost leading frames in native tests.
-    if (original(p) && p.sources[0].mime.startsWith("video/mp4"))
-      formats.push("MP4");
+    formats.push("MP4");
   } else {
     if (mimeFor().includes("webm")) formats.push("WebM");
     if (mimeFor(false, true)) formats.push("MP4");
@@ -111,6 +116,8 @@ function Export({ p, close }: { p: Project; close: () => void }) {
           });
         else if (original(p) && p.sources[0].mime.includes(f.toLowerCase()))
           blob = await playable(p.sources[0]);
+        else if (nativeStudio && f === "MP4")
+          blob = await nativeExport(p, scope.current.signal, update);
         else blob = await render(p, f as Format, scope.current.signal, update);
         if (!scope.current.signal.aborted) {
           download(blob, p.title + "." + f.toLowerCase());
@@ -137,7 +144,7 @@ function Export({ p, close }: { p: Project; close: () => void }) {
           <>
             <p>
               {nativeStudio
-                ? "For an edited movie, save an editable project and import the .ownvero file in Ownvero Studio in Chrome or Edge. Unedited MP4s can be saved directly."
+                ? "Edited MP4 uses local H.264 up to 1080p and 24 fps for timelines up to 5 minutes. Keep Studio open."
                 : "Save on this device. Edited video renders in real time. Keep Studio visible."}
             </p>
             <div className="row wrap">
@@ -405,6 +412,15 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             suffix="%"
             change={(v) => layout({ gain: v / 100 })}
           />
+          <Slider
+            name="Fade in and out"
+            min={0}
+            max={2}
+            step={0.05}
+            suffix="s"
+            value={l.fade ?? 0}
+            change={(fade) => layout({ fade })}
+          />
           <details>
             <summary>Zoom keyframes</summary>
             <div className="stack tight">
@@ -550,6 +566,13 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
         </>
       ) : tab === "Captions" ? (
         <>
+          <Transcription
+            p={p}
+            setCues={(c) => {
+              search("");
+              setCues(c);
+            }}
+          />
           <input
             hidden
             ref={file}
@@ -789,8 +812,10 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
 export function Studio({
   initial,
   back,
+  smart = false,
 }: {
   initial: Project;
+  smart?: boolean;
   back: () => void;
 }) {
   const [p, set] = useState(initial),
@@ -802,7 +827,7 @@ export function Studio({
     [tool, draw] = useState<Tool>(""),
     [zoom, magnify] = useState(1),
     [deck, ready] = useState<Deck>();
-  const [panel, show] = useState(""),
+  const [panel, show] = useState(smart ? "Smart edit" : ""),
     [status, report] = useState("Saved locally"),
     [busy, loading] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null),
@@ -923,6 +948,24 @@ export function Studio({
     if (future.length)
       change(future[0], time, p.sources, [...history, edit], future.slice(1));
   }
+  function markChapter() {
+    const list = edit.chapters ?? [];
+    if (
+      time >= total ||
+      list.length >= 80 ||
+      list.some((c) => Math.abs(c.time - time) < 0.04)
+    )
+      return;
+    const title =
+      edit.cues
+        .find((c) => c.start <= time && time < c.end)
+        ?.text.trim()
+        .slice(0, 110) || "Step " + (list.length + 1);
+    change({
+      ...edit,
+      chapters: [...list, { title, time }].sort((a, b) => a.time - b.time),
+    });
+  }
   function remove() {
     if (clips.length > 1)
       change(
@@ -954,12 +997,18 @@ export function Studio({
       if (e.key === "Escape") draw("");
       if (
         panel ||
+        document.querySelector("dialog[open]") ||
         busy ||
         (e.target as HTMLElement).matches(
           "input,textarea,select,[contenteditable]",
         )
       )
         return;
+      if (e.key === "m" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        markChapter();
+        return;
+      }
       if (e.code === "Space") {
         if ((e.target as HTMLElement).closest("button")) return;
         e.preventDefault();
@@ -1028,6 +1077,29 @@ export function Studio({
           <History />
         </Icon>
         <Theme />
+        <button
+          aria-label="Smart edit"
+          className="smartLaunch"
+          disabled={busy}
+          onClick={() => {
+            pause();
+            show("Smart edit");
+          }}
+        >
+          <Sparkles />
+          <span>Smart edit</span>
+        </button>
+        <button
+          className="guideLaunch"
+          aria-label="Guide"
+          onClick={() => {
+            pause();
+            show("Guide");
+          }}
+        >
+          <BookOpen />
+          <span>Guide</span>
+        </button>
         <button
           onClick={() => {
             pause();
@@ -1125,6 +1197,38 @@ export function Studio({
               </button>
             </div>
           ))}
+          {!!edit.chapters?.length && (
+            <div className="chapterNav">
+              <div className="between">
+                <strong>Chapters</strong>
+                <button
+                  className="text"
+                  onClick={() => {
+                    pause();
+                    show("Guide");
+                  }}
+                >
+                  Edit guide
+                </button>
+              </div>
+              {edit.chapters.map((c, i) => (
+                <button
+                  key={i}
+                  title={c.title}
+                  aria-current={
+                    time >= c.time &&
+                    time < (edit.chapters![i + 1]?.time ?? total)
+                      ? "step"
+                      : undefined
+                  }
+                  onClick={() => jump(c.time)}
+                >
+                  <time>{fmt(c.time)}</time>
+                  <span>{c.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <small>
             Imports stay on this device. Select a clip on the timeline to edit
             it.
@@ -1253,6 +1357,18 @@ export function Studio({
           >
             <ChevronRight />
           </Icon>
+          <Icon
+            label="Mark chapter"
+            title="Mark chapter at playhead (M)"
+            disabled={
+              time >= total ||
+              (edit.chapters?.length ?? 0) >= 80 ||
+              edit.chapters?.some((c) => Math.abs(c.time - time) < 0.04)
+            }
+            onClick={markChapter}
+          >
+            <BookmarkPlus />
+          </Icon>
           <div className="trim row">
             {(["start", "end"] as const).map((k) => (
               <label key={k}>
@@ -1359,6 +1475,27 @@ export function Studio({
               ))}
           </div>
         </Modal>
+      )}
+      {panel === "Smart edit" && (
+        <SmartEdit
+          p={p}
+          close={() => show("")}
+          apply={(e, t) => {
+            change(e, t);
+            show("");
+          }}
+        />
+      )}
+      {panel === "Guide" && (
+        <Guide
+          p={p}
+          time={time}
+          close={() => show("")}
+          save={(chapters, at) => {
+            change({ ...edit, chapters }, at);
+            show("");
+          }}
+        />
       )}
       {panel === "Export" && <Export p={p} close={() => show("")} />}
       {panel === "Share" && <Publish p={p} close={() => show("")} />}

@@ -1,7 +1,7 @@
 {
   "name": "Ownvero Recorder",
   "description": "Record a screen, tab, camera or microphone and edit locally in Ownvero Studio.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "manifest_version": 3,
   "action": { "default_title": "Open Ownvero Recorder" },
   "background": { "service_worker": "launch.js" },

@@ -224,7 +224,11 @@ export function Timeline({
     const { edge, origin, px } = drag;
     let v = clip[edge] + (e.clientX - origin) / px;
     if (snap && !e.altKey) {
-      const target = [time, ...cues.flatMap((c) => [c.start, c.end])]
+      const target = [
+        time,
+        ...(edit.chapters ?? []).map((c) => c.time),
+        ...cues.flatMap((c) => [c.start, c.end]),
+      ]
         .map((t) => clip.start + t - offset)
         .reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
       if (Math.abs(target - v) * px < 7) v = target;
@@ -400,6 +404,28 @@ export function Timeline({
             </button>
           ))}
         </div>
+        {!!edit.chapters?.length && (
+          <div className="chapterTrack">
+            {edit.chapters.map((c, i) => (
+              <button
+                key={i}
+                onClick={() => jump(c.time)}
+                title={c.title}
+                aria-label={"Jump to step " + (i + 1)}
+                style={{
+                  left: (100 * c.time) / total + "%",
+                  width:
+                    (100 * ((edit.chapters![i + 1]?.time ?? total) - c.time)) /
+                      total +
+                    "%",
+                }}
+              >
+                <b>{i + 1}</b>
+                {c.title}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="cursor" style={{ left: (100 * time) / total + "%" }} />
       </div>
     </div>
