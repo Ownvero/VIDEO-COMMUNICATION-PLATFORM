@@ -85,6 +85,7 @@ func verifyFrame(_ asset: AVAsset, at second: Double, red: Bool) async throws {
     try expect(rgba[red ? 0 : 2] > 200 && rgba[red ? 2 : 0] < 50, "frame at \(second)s has expected color")
 }
 
+#if !VISUAL
 @main
 struct MediaTests {
     @MainActor static func main() async {
@@ -144,3 +145,4 @@ struct MediaTests {
         print("PASS  disk reserve, sizing and timer")
     }
 }
+#endif
