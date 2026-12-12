@@ -22,6 +22,12 @@ test("GIF writer preserves flat colour, validates dimensions and finalizes once"
   assert.deepEqual(gif.bytes(), data);
 });
 
+test("128-colour frames keep dark and mid-blue controls distinct", () => {
+  const data = Uint8ClampedArray.from([0, 0, 14, 255, 0, 0, 115, 255]);
+  const indices = applyPalette(data, quantize(data, 128));
+  assert.notEqual(indices[0], indices[1]);
+});
+
 // High entropy traverses each LZW code width and forces repeated clear codes.
 if (process.env.TEST_GIF_BROWSER)
   test("Chromium decodes every quantized pixel and timing across GIF dictionary resets", async (t) => {

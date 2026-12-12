@@ -2,10 +2,11 @@
 // https://www.w3.org/Graphics/GIF/spec-gif89a.txt
 type Palette = { bits: 7 | 8; colors: Uint8Array };
 function bucket(data: Uint8ClampedArray, i: number, bits: number) {
-  // 3 red bits, 3 green bits and either 1 or 2 blue bits.
+  // Reserve three bits for green and at least two for each other channel.
   return (
-    ((data[i] & 224) | ((data[i + 1] & 224) >>> 3) | (data[i + 2] >>> 6)) >>>
-    (8 - bits)
+    ((data[i] >>> (13 - bits)) << 5) |
+    ((data[i + 1] & 224) >>> 3) |
+    (data[i + 2] >>> 6)
   );
 }
 
