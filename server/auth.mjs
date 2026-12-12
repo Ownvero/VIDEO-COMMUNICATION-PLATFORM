@@ -71,8 +71,25 @@ export function config(env = process.env) {
   const file = env.WORKSPACES_FILE;
   if (file && env.PUBLISH_KEY)
     throw Error("Choose WORKSPACES_FILE or PUBLISH_KEY.");
+  let entries;
+  if (file) {
+    try {
+      entries = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      throw Error("Cannot read workspace credentials JSON.");
+    }
+    if (!Array.isArray(entries))
+      throw Error("Expected a workspace credentials array.");
+  }
+  if (env.POSTGRES_URL_FILE && env.POSTGRES_URL)
+    throw Error("Choose one PostgreSQL credential source.");
+  const postgres = env.POSTGRES_URL_FILE
+    ? readFileSync(env.POSTGRES_URL_FILE, "utf8").trim()
+    : env.POSTGRES_URL;
+  if (postgres !== undefined && !postgres.trim())
+    throw Error("Empty PostgreSQL credential.");
   const credentials = file
-    ? JSON.parse(readFileSync(file, "utf8"))
+    ? entries
     : env.PUBLISH_KEY
       ? [
           {
@@ -122,6 +139,7 @@ export function config(env = process.env) {
     quota,
     reserve,
     retention,
+    postgres,
     data: env.DATA_DIR || "data",
     views: env.COUNT_VIEWS !== "0",
   };

@@ -145,7 +145,7 @@ async function request(req, res, auth, store) {
   check(/^\/(?!\/)/.test(req.url));
   const [path, search] = req.url.split("?");
   if (read && path === "/healthz") {
-    store.query("SELECT 1 FROM uploads LIMIT 1").get();
+    await store.query("SELECT 1 FROM uploads LIMIT 1").get();
     return json(res, { ok: true });
   }
   if (read && !path.startsWith("/api/")) return asset(req, res, path);
@@ -156,7 +156,7 @@ async function request(req, res, auth, store) {
     if (method === "POST") {
       auth.rateLimit(req, "login", 12);
       const logged = auth.login(req, res, (await input(req)).key);
-      store.audit(logged, "session.created");
+      await store.audit(logged, "session.created");
       return json(res, { authorized: true, ...logged });
     }
     if (method === "DELETE") {
@@ -166,7 +166,7 @@ async function request(req, res, auth, store) {
   }
   if (method === "GET" && path === "/api/audit") {
     requireUser();
-    return json(res, store.history(user));
+    return json(res, await store.history(user));
   }
   if (method === "POST" && path === "/api/uploads") {
     requireUser();
@@ -184,7 +184,7 @@ async function request(req, res, auth, store) {
     if (finish && method === "POST")
       return json(res, await store.complete(user, id));
     check(!finish, ...absent);
-    if (method === "GET") return json(res, store.status(user, id));
+    if (method === "GET") return json(res, await store.status(user, id));
     if (method === "PATCH") {
       const offset = req.headers["upload-offset"];
       check(
@@ -196,14 +196,14 @@ async function request(req, res, auth, store) {
       return json(res, await store.write(user, id, Number(offset), chunk));
     }
     if (method === "DELETE") {
-      const row = store.owned(user, id);
+      const row = await store.owned(user, id);
       check(!row.token, 409, "Revoke the published link instead.");
       return json(res, await store.remove(user, row, "upload.cancelled"));
     }
   }
   if (method === "GET" && path === "/api/shares") {
     requireUser();
-    return json(res, store.list(user));
+    return json(res, await store.list(user));
   }
   const share =
     /^\/api\/shares\/([\w-]{32})(?:\/(media|unlock|comments)(?:\/([\w-]{32}))?)?$/.exec(
@@ -213,17 +213,17 @@ async function request(req, res, auth, store) {
   const [, token, target, comment] = share;
   if (method === "DELETE" && !target) {
     requireUser();
-    const row = store.find(token);
-    store.owned(user, row.id);
+    const row = await store.find(token);
+    await store.owned(user, row.id);
     return json(res, await store.remove(user, row, "share.revoked"));
   }
   if (method === "POST" && target === "unlock" && !comment) {
     auth.rateLimit(req, "unlock", 15);
     const { password } = await input(req);
-    const row = store.find(token);
+    const row = await store.find(token);
     if (row.password) {
       await verify(password, row.password);
-      store.find(token);
+      await store.find(token);
       auth.unlock(res, token);
     }
     return json(res, { unlocked: true });
@@ -235,13 +235,13 @@ async function request(req, res, auth, store) {
     auth.rateLimit(req, "discuss", 60);
     body = await input(req);
   }
-  const row = store.find(token);
+  const row = await store.find(token);
   check(
     !row.password || auth.unlocked(req, token),
     401,
     "This link requires a password.",
   );
-  if (!target && method === "GET") return json(res, store.view(row));
+  if (!target && method === "GET") return json(res, await store.view(row));
   if (target === "media" && !comment && read) {
     return media(
       req,
@@ -252,11 +252,13 @@ async function request(req, res, auth, store) {
     );
   }
   if (target === "comments") {
-    if (method === "GET" && !comment) return json(res, store.comments(row));
-    if (method === "POST" && !comment) return json(res, store.add(row, body));
+    if (method === "GET" && !comment)
+      return json(res, await store.comments(row));
+    if (method === "POST" && !comment)
+      return json(res, await store.add(row, body));
     if (method === "PATCH" && comment) {
       requireUser();
-      return json(res, store.resolve(user, row, comment, body));
+      return json(res, await store.resolve(user, row, comment, body));
     }
   }
   throw new RequestError(...absent);
@@ -264,7 +266,13 @@ async function request(req, res, auth, store) {
 
 export async function start(options = config()) {
   const store = new Store(options);
-  await store.sweep();
+  await store.open();
+  try {
+    await store.sweep();
+  } catch (error) {
+    await store.db.close();
+    throw error;
+  }
   const auth = accessControl(options);
   let maintaining = false;
   const cleanup = setInterval(async () => {
@@ -306,12 +314,21 @@ export async function start(options = config()) {
   );
   server.on("close", () => {
     clearInterval(cleanup);
-    store.db.close();
+    server.closedDatabase = store.db.close();
   });
-  await new Promise((ok, fail) => {
-    server.once("error", fail);
-    server.listen(options.port, options.host, ok);
-  });
+  try {
+    await new Promise((ok, fail) => {
+      server.once("error", fail);
+      server.listen(options.port, options.host, () => {
+        server.off("error", fail);
+        ok();
+      });
+    });
+  } catch (error) {
+    clearInterval(cleanup);
+    await store.db.close();
+    throw error;
+  }
   return server;
 }
 

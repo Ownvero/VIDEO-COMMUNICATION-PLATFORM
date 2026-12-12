@@ -1,4 +1,5 @@
 import test from "node:test";
+import { pgOptions } from "../server/database.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { request } from "node:http";
@@ -38,12 +39,37 @@ async function setup(t, env = {}, accounts) {
     env.WORKSPACES_FILE = join(data, "keys");
     writeFileSync(env.WORKSPACES_FILE, JSON.stringify(accounts));
   }
+  // The optional test instance must allow disposable database creation.
+  // Only remove the randomly named database created by this invocation.
+  let cleanup;
+  if (process.env.OWNVERO_TEST_POSTGRES) {
+    const { default: pg } = await import("postgres");
+    const pgUrl = new URL(process.env.OWNVERO_TEST_POSTGRES);
+    const admin = pg(pgOptions(pgUrl));
+    const database = "ownvero_test_" + randomId().toLowerCase();
+    try {
+      await admin`CREATE DATABASE ${admin(database)}`;
+    } catch (error) {
+      await admin.end();
+      throw error;
+    }
+    cleanup = async () => {
+      try {
+        await admin`DROP DATABASE ${admin(database)}`;
+      } finally {
+        await admin.end();
+      }
+    };
+    pgUrl.pathname = "/" + database;
+    env.POSTGRES_URL = pgUrl.href;
+  }
   const options = config({ ...env, PORT: "0", DATA_DIR: data });
   let server;
   const stop = async () => {
     const closed = once(server, "close");
     server.close();
     await closed;
+    await server.closedDatabase;
   };
   const restart = async () => {
     if (server) await stop();
@@ -51,6 +77,7 @@ async function setup(t, env = {}, accounts) {
   };
   t.after(async () => {
     if (server?.listening) await stop();
+    await cleanup?.();
     rmSync(data, { recursive: true, force: true });
   });
   await restart();
@@ -396,4 +423,18 @@ test("oversize, malformed container, storage reserve and quota", async (t) => {
     RESERVE_BYTES: String(Number.MAX_SAFE_INTEGER),
   });
   await full.call("POST", upload, publication, {}, 507);
+});
+
+test("Postgres config does not silently choose SQLite or insecure remote connections", () => {
+  assert.throws(() => config({ POSTGRES_URL: "  " }));
+  assert.throws(() =>
+    pgOptions("postgres://example.org/example?sslmode=disable"),
+  );
+  assert.throws(() =>
+    pgOptions("postgres://example.org/example?sslmode=require"),
+  );
+  assert.equal(
+    pgOptions("postgres://example.org/example").ssl.rejectUnauthorized,
+    true,
+  );
 });
