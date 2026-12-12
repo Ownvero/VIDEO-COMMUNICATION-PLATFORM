@@ -21,7 +21,7 @@ private struct ActionStyle: ButtonStyle {
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
     @Environment(\.colorScheme) var scheme
-    @State private var options = false
+    private var options: Bool { recorder.optionsVisible }
     private var accent: Color { scheme == .dark ? coral : Color(red: 0.74, green: 0.19, blue: 0.12) }
     private var detail: Color { scheme == .dark ? Color(white: 0.72) : Color(white: 0.36) }
     private var phase: Phase { recorder.phase }
@@ -111,7 +111,7 @@ struct RecorderView: View {
                 }.frame(height: 46)
                 Divider()
                 Button {
-                    options.toggle()
+                    recorder.optionsVisible.toggle()
                 } label: {
                     HStack {
                         rowLabel("Capture options", "cursorarrow.rays")

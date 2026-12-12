@@ -97,6 +97,11 @@ struct MediaTests {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let library = try Catalogue(at: directory)
+        let owner = try LibraryLock(in: directory)
+        defer { withExtendedLifetime(owner) {} }
+        var blocked = false
+        do { _ = try LibraryLock(in: directory) } catch { blocked = true }
+        try expect(blocked, "concurrent app process rejected")
         let abandoned = try library.begin()
         try library.discardEmpty(abandoned)
         try expect(try library.list().isEmpty, "cancelled start")
@@ -106,7 +111,7 @@ struct MediaTests {
         let reopened = try Catalogue(at: directory)
         try expect(try reopened.list().first?.id == take.id, "persisted UUID")
         try expect(try reopened.list().first?.duration == nil, "interrupted take discovered")
-        try await reopened.finish(take)
+        try expect(try await reopened.recoverInterrupted() == 0, "automatic recovery")
         let duration = try await Movie.inspect(take.movie)
         try expect(abs(duration - 2) < 0.05, "joined duration")
         try expect(try library.list().first?.duration == duration, "committed duration")
@@ -120,6 +125,9 @@ struct MediaTests {
         try expect(abs(audioDuration - duration) < 0.05, "joined audio duration")
         print("PASS  SQLite recovery, idempotent commit, MP4 join, decoded frame order, video \(duration)s, audio \(audioDuration)s")
 
+        if let path = ProcessInfo.processInfo.environment["OWNVERO_TEST_FIXTURE"] {
+            try FileManager.default.copyItem(at: take.movie, to: URL(fileURLWithPath: path))
+        }
         let single = try reopened.begin()
         try FileManager.default.copyItem(at: take.movie, to: single.part(0))
         try await reopened.finish(single)
@@ -132,7 +140,10 @@ struct MediaTests {
         do { try await reopened.finish(broken) } catch { rejected = true }
         try expect(rejected && FileManager.default.fileExists(atPath: broken.part(0).path), "retain parts on invalid input")
         try expect(!FileManager.default.fileExists(atPath: broken.movie.path), "no partial export")
-        print("PASS  lossless single part and interrupted part preservation")
+        _ = try reopened.begin()
+        try expect(try await reopened.recoverInterrupted() == 1, "failed recovery reported")
+        try expect(try reopened.list().count == 3, "empty incomplete entry cleaned up")
+        print("PASS  exclusive library lock, lossless single part and interrupted part preservation")
 
         rejected = false
         do { try DiskReserve.ensure(free: DiskReserve.minimum + 999, additional: 1000) } catch { rejected = true }

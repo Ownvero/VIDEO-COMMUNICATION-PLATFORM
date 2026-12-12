@@ -38,6 +38,22 @@ struct DiskReserve {
     }
 }
 
+// Do not repair a take that is still being written by a second app process.
+final class LibraryLock {
+    private let descriptor: Int32
+    init(in directory: URL) throws {
+        let file = directory.appending(path: ".active")
+        let fd = open(file.path, O_CREAT | O_CLOEXEC | O_RDWR | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw RecorderIssue("Unable to lock the recording library.") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            throw RecorderIssue("Your recording library is open in another instance of Ownvero.")
+        }
+        descriptor = fd
+    }
+    deinit { close(descriptor) }
+}
+
 // The catalogue contains local identifiers only. Paths are reconstructed under the app folder.
 @MainActor
 final class Catalogue {
@@ -118,6 +134,20 @@ final class Catalogue {
         try execute("DELETE FROM takes WHERE id = ? AND duration IS NULL", id: take.id)
     }
 
+    func recoverInterrupted() async throws -> Int {
+        var failed = 0
+        for take in try list() where take.duration == nil {
+            do {
+                if try FileManager.default.contentsOfDirectory(atPath: take.directory.path).isEmpty {
+                    try discardEmpty(take)
+                } else {
+                    try await finish(take)
+                }
+            } catch { failed += 1 }
+        }
+        return failed
+    }
+
     func finish(_ take: Take) async throws {
         let seconds = try await Movie.join(take)
         try execute("UPDATE takes SET duration = ?2 WHERE id = ?1", id: take.id, value: seconds)
@@ -132,6 +162,9 @@ enum Movie {
               try await !asset.loadTracks(withMediaType: .video).isEmpty else {
             throw RecorderIssue("The video is incomplete. Show it in Finder to inspect any saved parts.")
         }
+        let decoder = AVAssetImageGenerator(asset: asset)
+        decoder.maximumSize = CGSize(width: 96, height: 96)
+        _ = try await decoder.image(at: .zero)
         return duration
     }
 
@@ -156,10 +189,13 @@ enum Movie {
         try DiskReserve.check(take.directory, additional: totalBytes)
         let timeline = AVMutableComposition()
         var position = CMTime.zero
+        var expectedAudioTracks = 0
         for url in parts {
             _ = try await inspect(url)
             let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let duration = try await asset.load(.duration)
+            let audio = try await asset.loadTracks(withMediaType: .audio)
+            expectedAudioTracks = max(expectedAudioTracks, audio.count)
             try await timeline.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: asset, at: position)
             position = position + duration
         }
@@ -172,6 +208,10 @@ enum Movie {
         let actual = try await inspect(staging)
         guard abs(actual - position.seconds) < 0.15 else {
             throw RecorderIssue("The export duration check failed. Original parts were kept.")
+        }
+        let result = AVURLAsset(url: staging)
+        guard try await result.loadTracks(withMediaType: .audio).count >= expectedAudioTracks else {
+            throw RecorderIssue("Some audio tracks were missing after export. Original parts were kept.")
         }
         try files.moveItem(at: staging, to: take.movie)
         for part in parts { try? files.removeItem(at: part) }

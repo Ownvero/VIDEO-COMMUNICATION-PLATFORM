@@ -18,8 +18,10 @@ struct VisualTests {
         let recorder = try Recorder(catalogue: library)
         for (style, name, showLibrary) in [(NSAppearance.Name.darkAqua, "recorder-dark", false),
                                            (.aqua, "recorder-light", false),
+                                           (.darkAqua, "options-dark", false),
                                            (.darkAqua, "library-dark", true)] {
             recorder.libraryVisible = showLibrary
+            recorder.optionsVisible = name == "options-dark"
             let host = NSHostingView(rootView: RecorderView(recorder: recorder))
             host.appearance = NSAppearance(named: style)
             let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),

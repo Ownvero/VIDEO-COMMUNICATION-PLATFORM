@@ -9,12 +9,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var status: NSStatusItem!
     private var subscription: AnyCancellable?
     private var quitPending = false
+    private var lock: LibraryLock?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: true)
-            recorder = try Recorder(catalogue: Catalogue(at: base.appending(path: "Ownvero/Recordings")))
+            let catalogue = try Catalogue(at: base.appending(path: "Ownvero/Recordings"))
+            lock = try LibraryLock(in: catalogue.root)
+            recorder = try Recorder(catalogue: catalogue)
         } catch {
             NSAlert(error: error).runModal()
             NSApp.terminate(nil)
@@ -54,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         refresh()
         showWindow()
+        recorder.recoverInterrupted()
     }
 
     private func refresh() {

@@ -90,6 +90,7 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
     @Published private(set) var resolution = ""
     @Published var issue: String?
     @Published var libraryVisible = false
+    @Published var optionsVisible = false
 
     let catalogue: Catalogue
     var showWindow: () -> Void = {}
@@ -100,6 +101,7 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
     private var part = 0
     private var completed: Double = 0
     private var stopped = false
+    private var partBytes: Int64 = 0
     private var timer: Task<Void, Never>?
     private var attempt = UUID()
 
@@ -172,6 +174,7 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
 
             phase = .starting
             stopped = false
+            partBytes = 0
             completed = 0
             clock = clockString(0)
             part = 0
@@ -189,7 +192,7 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
 
     private func attach() throws {
         guard let stream, let current else { throw RecorderIssue("The recording session has ended.") }
-        try DiskReserve.check(catalogue.root)
+        try DiskReserve.check(catalogue.root, additional: partBytes)
         let config = SCRecordingOutputConfiguration()
         guard config.availableVideoCodecTypes.contains(.h264), config.availableOutputFileTypes.contains(.mp4) else {
             throw RecorderIssue("H.264 recording is unavailable on this Mac.")
@@ -215,7 +218,9 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
                 self.clock = clockString(self.completed + (duration.isFinite ? duration : 0))
                 if self.phase == .recording {
                     idleTicks = 0
-                    do { try DiskReserve.check(self.catalogue.root) }
+                    // Reserve space for the final passthrough export after a pause.
+                    let extra = self.part > 1 ? self.partBytes + max(0, Int64(active.recordedFileSize)) : 0
+                    do { try DiskReserve.check(self.catalogue.root, additional: extra) }
                     catch { self.issue = error.localizedDescription; self.stop() }
                 } else {
                     idleTicks += 1
@@ -271,6 +276,19 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
         reset()
         showWindow()
         await complete(take)
+    }
+
+    func recoverInterrupted() {
+        guard phase == .idle, takes.contains(where: { $0.duration == nil }) else { return }
+        phase = .saving
+        Task {
+            do {
+                if try await catalogue.recoverInterrupted() > 0 {
+                    issue = "Some recordings need attention. Free up disk space and choose Recover to retry, or open the original parts in Finder."
+                }
+            } catch { issue = error.localizedDescription }
+            refreshLibrary()
+        }
     }
 
     func recover(_ take: Take) {
@@ -342,6 +360,7 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
             output = nil
             let duration = recordingOutput.recordedDuration.seconds
             if duration.isFinite { completed += duration }
+            partBytes += max(0, Int64(recordingOutput.recordedFileSize))
             clock = clockString(completed)
             if phase == .pausing {
                 phase = .paused
