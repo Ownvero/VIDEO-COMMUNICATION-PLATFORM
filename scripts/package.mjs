@@ -1,0 +1,237 @@
+// Package only reviewed distribution inputs. Never archive a user's working tree.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+
+const output = resolve("artifacts");
+const webZip = "Ownvero-self-hosted.zip",
+  extensionZip = "Ownvero-Chromium.zip";
+const sbomName = "Ownvero-runtime.cdx.json",
+  mac = "Ownvero-macOS-universal.dmg";
+const json = async (path) => JSON.parse(await readFile(path, "utf8"));
+const format = (obj) => JSON.stringify(obj, null, 2) + "\n";
+const pkg = await json("package.json");
+const manifest = await json("extension/manifest.json");
+if (manifest.version !== pkg.version || manifest.manifest_version !== 3)
+  throw Error("Check extension release version.");
+const app = await readFile("dist/app.js", "utf8");
+const match = app.match(
+  /\/\*! Ownvero third-party notices\n([\s\S]*?)\n\*\/\s*$/,
+);
+if (!match) throw Error("Build the application with runtime notices first.");
+const browserLicenses = match[1];
+const pg = await json("node_modules/postgres/package.json");
+if (
+  pg.license !== "Unlicense" ||
+  pg.version !== pkg.optionalDependencies.postgres
+)
+  throw Error("Review the PostgreSQL dependency.");
+const serverLicenses =
+  browserLicenses +
+  "\n\npostgres " +
+  pg.version +
+  "\n" +
+  (await readFile("node_modules/postgres/UNLICENSE", "utf8"));
+
+const npm = process.env.npm_execpath;
+const sbom = JSON.parse(
+  execFileSync(
+    npm ? process.execPath : "npm",
+    [...(npm ? [npm] : []), "sbom", "--sbom-format=cyclonedx", "--omit=dev"],
+    { encoding: "utf8" },
+  ),
+);
+// Stable inventory of the shipped npm components, excluding the build host.
+delete sbom.serialNumber;
+delete sbom.metadata.timestamp;
+sbom.metadata.component.type = "application";
+sbom.metadata.component.name = pkg.name;
+const expected = new Set([
+  "react",
+  "react-dom",
+  "scheduler",
+  "lucide-react",
+  "postgres",
+]);
+for (const item of sbom.components) {
+  if (
+    !expected.delete(item.name) ||
+    (item.name !== "postgres" &&
+      !browserLicenses.includes(item.name + " " + item.version + "\n"))
+  )
+    throw Error("Unexpected runtime component " + item.name);
+}
+if (expected.size)
+  throw Error("Missing runtime dependencies: " + [...expected].join(", "));
+
+await mkdir(output, { recursive: true });
+const temp = await mkdtemp(join(output, ".package-"));
+const extension = join(temp, "extension"),
+  web = join(temp, "web");
+const shell = [
+  "index.html",
+  "app.css",
+  "app.js",
+  "icon.svg",
+  "ribbon.svg",
+  "manifest.webmanifest",
+];
+async function copy(source, target, name = source) {
+  const file = join(target, name);
+  await mkdir(dirname(file), { recursive: true });
+  await copyFile(source, file);
+}
+async function copyModules(folder, extension) {
+  for (const file of await readdir(folder, { withFileTypes: true })) {
+    if (
+      file.isFile() &&
+      /^[a-zA-Z0-9_-]+$/.test(file.name.slice(0, -extension.length)) &&
+      file.name.endsWith(extension)
+    )
+      await copy(folder + "/" + file.name, web);
+  }
+}
+
+async function zip(root, name) {
+  const files = [];
+  for (const entry of await readdir(root, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    // Stable timestamps avoid rewriting an unchanged archive on every build.
+    await utimes(path, 946684800, 946684800);
+    files.push(path.slice(root.length + 1));
+  }
+  const target = join(temp, name);
+  const windows = process.platform === "win32";
+  execFileSync(
+    windows ? "tar.exe" : "zip",
+    [
+      ...(windows ? ["-a", "-cf"] : ["-q", "-X", "-9"]),
+      target,
+      ...files.sort(),
+    ],
+    { cwd: root, env: { ...process.env, TZ: "UTC" } },
+  );
+  await rename(target, join(output, name));
+}
+
+try {
+  for (const file of shell) {
+    await copy("dist/" + file, extension, file);
+    await copy("dist/" + file, web);
+  }
+  await copy("dist/sw.js", web);
+  await copy("extension/manifest.json", extension, "manifest.json");
+  await copy("extension/launch.js", extension, "launch.js");
+  await writeFile(
+    join(extension, "THIRD-PARTY-NOTICES.txt"),
+    browserLicenses + "\n",
+  );
+
+  for (const item of [
+    "src/contracts.ts",
+    "src/model.ts",
+    "scripts/transcribe.mjs",
+    "node_modules/postgres/package.json",
+    "node_modules/postgres/UNLICENSE",
+  ])
+    await copy(item, web);
+  await copyModules("node_modules/postgres/src", ".js");
+  for (const name of ["auth", "database", "index", "media", "store"])
+    await copy("server/" + name + ".mjs", web);
+  for (const name of [
+    "license",
+    "mcp",
+    "ownvero",
+    "project",
+    "s3",
+    "sdk",
+    "snapshot",
+  ])
+    await copy("tools/" + name + ".mjs", web);
+  for (const name of [
+    "api",
+    "developer",
+    "licensing",
+    "object-storage",
+    "operations",
+    "protocol",
+    "transcription",
+  ])
+    await copy("docs/" + name + ".md", web);
+  await writeFile(
+    join(web, "package.json"),
+    format({
+      name: pkg.name,
+      version: pkg.version,
+      private: true,
+      type: "module",
+      engines: pkg.engines,
+      scripts: { start: pkg.scripts.start },
+      optionalDependencies: pkg.optionalDependencies,
+    }),
+  );
+  await writeFile(
+    join(web, "README.txt"),
+    `Ownvero ${pkg.version} · Self-hosted Studio
+
+Extract to a new private directory. Use Node.js 22.22 or later.
+Run "node server/index.mjs" from this directory, then open
+http://127.0.0.1:4173/ in your browser. The runtime is prebuilt.
+The default service is local and accessible to other users of this machine.
+
+See docs/operations.md for access controls, HTTPS, storage and upgrades.
+The npm ci, build and Docker steps in that guide apply to a source checkout.
+Keep the original server data and browser profile when changing versions.
+Published media lives in data/ by default. Local projects live in the browser.
+Back up both before changing your installation. See docs/developer.md for
+command line tools and docs/transcription.md for optional local speech tools.
+`,
+  );
+  await writeFile(join(web, "THIRD-PARTY-NOTICES.txt"), serverLicenses);
+  await writeFile(join(web, sbomName), format(sbom));
+  await writeFile(join(output, sbomName), format(sbom));
+  await zip(web, webZip);
+  await zip(extension, extensionZip);
+  await rm(join(output, "extension"), { recursive: true, force: true });
+  await rename(extension, join(output, "extension"));
+  const assets = [extensionZip, webZip, sbomName];
+  if (
+    await stat(join(output, mac)).then(
+      (s) => s.isFile(),
+      (e) => {
+        if (e.code !== "ENOENT") throw e;
+        return false;
+      },
+    )
+  )
+    assets.push(mac);
+  const sums = [];
+  for (const file of assets.sort())
+    sums.push(
+      createHash("sha256")
+        .update(await readFile(join(output, file)))
+        .digest("hex") +
+        "  " +
+        file,
+    );
+  await writeFile(join(output, "SHA256SUMS"), sums.join("\n") + "\n");
+  console.log(sums.join("\n"));
+} finally {
+  await rm(temp, { recursive: true, force: true });
+}
