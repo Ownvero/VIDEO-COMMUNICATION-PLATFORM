@@ -3,6 +3,46 @@ import Foundation
 import AVFoundation
 import WebKit
 
+// WebKit can create its destination before it writes a complete file.
+// Forward the real delegate callbacks, then inspect media only after finish.
+@MainActor
+private final class DownloadObserver: NSObject, WKNavigationDelegate, WKDownloadDelegate {
+    let studio: StudioWindow
+    var result: Result<Void, Error>?
+
+    init(_ studio: StudioWindow) {
+        self.studio = studio
+        super.init()
+        studio.web.navigationDelegate = self
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        studio.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        studio.webView(webView, navigationAction: navigationAction, didBecome: download)
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        studio.download(download, decideDestinationUsing: response,
+                        suggestedFilename: suggestedFilename, completionHandler: completionHandler)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        studio.downloadDidFinish(download)
+        result = .success(())
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        studio.download(download, didFailWithError: error, resumeData: resumeData)
+        result = .failure(error)
+    }
+}
+
 @main
 struct StudioTests {
     @MainActor static func wait(_ view: WKWebView, _ condition: String) async throws {
@@ -14,6 +54,20 @@ struct StudioTests {
         print("Timeout.", condition, message as Any)
         throw RecorderIssue("Unexpected native Studio state.")
     }
+    @MainActor static func export(_ studio: StudioWindow, format: String = "MP4") async throws {
+        let web = studio.web
+        let observer = DownloadObserver(studio)
+        defer { web.navigationDelegate = studio }
+        _ = try await web.evaluateJavaScript("choose('\(format)')")
+        for _ in 0..<600 {
+            if let result = observer.result { return try result.get() }
+            if try await web.evaluateJavaScript("!!document.querySelector('dialog [role=alert]')") as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        print(try await web.evaluateJavaScript("document.querySelector('dialog')?.innerText") as Any)
+        throw RecorderIssue("Download did not finish: \(format)")
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -63,11 +117,7 @@ struct StudioTests {
         studio.testDestination = unedited
         _ = try await web.evaluateJavaScript(choose + "choose('Export')")
         try await wait(web,"document.querySelector('dialog[open]')")
-        _ = try await web.evaluateJavaScript("choose('MP4')")
-        for _ in 0..<100 {
-            try await Task.sleep(for: .milliseconds(100))
-            if FileManager.default.fileExists(atPath: unedited.path) { break }
-        }
+        try await export(studio)
         guard try Data(contentsOf: unedited) == Data(contentsOf: original) else {
             throw RecorderIssue("MP4 export changed the media.")
         }
@@ -106,16 +156,7 @@ struct StudioTests {
         try await wait(web,"document.querySelector('dialog[open]')")
         let edited = root.appending(path:"edited.mp4")
         studio.testDestination = edited
-        _ = try await web.evaluateJavaScript("choose('MP4')")
-        for _ in 0..<200 {
-            try await Task.sleep(for:.milliseconds(100))
-            if FileManager.default.fileExists(atPath: edited.path) { break }
-            if try await web.evaluateJavaScript("!!document.querySelector('dialog [role=alert]')") as? Bool == true { break }
-        }
-        guard FileManager.default.fileExists(atPath: edited.path) else {
-            print(try await web.evaluateJavaScript("document.querySelector('dialog')?.innerText") as Any)
-            throw RecorderIssue("MP4 export did not finish.")
-        }
+        try await export(studio)
         try await RenderedMovie.verify(edited)
         _ = try await web.evaluateJavaScript("""
         const trimEnd = document.querySelector('[aria-label="Trim end"]')
@@ -127,32 +168,17 @@ struct StudioTests {
         studio.testDestination = trimmed
         _ = try await web.evaluateJavaScript("choose('Export')")
         try await wait(web,"document.querySelector('dialog[open]')")
-        _ = try await web.evaluateJavaScript("choose('MP4')")
-        for _ in 0..<200 {
-            try await Task.sleep(for:.milliseconds(100))
-            if FileManager.default.fileExists(atPath:trimmed.path) { break }
-            if try await web.evaluateJavaScript("!!document.querySelector('dialog [role=alert]')") as? Bool == true { break }
-        }
-        guard FileManager.default.fileExists(atPath:trimmed.path) else {
-            print(try await web.evaluateJavaScript("document.querySelector('dialog')?.innerText") as Any)
-            throw RecorderIssue("Trimmed movie did not finish.")
-        }
+        try await export(studio)
         let duration = try await Movie.inspect(trimmed)
         try expect(abs(duration - 1.88) < 0.01, "trim duration")
         print("PASS  fractional trim to",duration,"seconds")
         studio.testDestination = root.appending(path:"export.ownvero")
         _ = try await web.evaluateJavaScript(choose + "choose('Export')")
         try await wait(web,"document.querySelector('dialog[open]')")
-        _ = try await web.evaluateJavaScript("choose('Editable project')")
-        for _ in 0..<100 {
-            try await Task.sleep(for: .milliseconds(100))
-            if let data = try? Data(contentsOf:studio.testDestination!), data.starts(with:Data("OVR1".utf8)) {
-                print("PASS  native download of editable project")
-                try await highDefinition(catalogue, folder: folder, root: root, store: store, choose: choose)
-                return
-            }
-        }
-        throw RecorderIssue("Download did not finish.")
+        try await export(studio, format: "Editable project")
+        try expect(try Data(contentsOf: studio.testDestination!).starts(with: Data("OVR1".utf8)), "project header")
+        print("PASS  native download of editable project")
+        try await highDefinition(catalogue, folder: folder, root: root, store: store, choose: choose)
     }
 
     @MainActor static func highDefinition(_ catalogue: Catalogue, folder: URL, root: URL,
@@ -184,16 +210,7 @@ struct StudioTests {
         _ = try await web.evaluateJavaScript("choose('Export')")
         try await wait(web,"document.querySelector('dialog[open]')")
         let started = Date()
-        _ = try await web.evaluateJavaScript("choose('MP4')")
-        for _ in 0..<600 {
-            try await Task.sleep(for:.milliseconds(100))
-            if FileManager.default.fileExists(atPath: destination.path) { break }
-            if try await web.evaluateJavaScript("!!document.querySelector('dialog [role=alert]')") as? Bool == true { break }
-        }
-        guard FileManager.default.fileExists(atPath: destination.path) else {
-            print(try await web.evaluateJavaScript("document.querySelector('dialog')?.innerText") as Any)
-            throw RecorderIssue("HD export did not finish.")
-        }
+        try await export(studio)
         let output = AVURLAsset(url:destination)
         try expect(try await output.loadTracks(withMediaType:.audio).isEmpty, "no spurious audio track")
         let video = try await output.loadTracks(withMediaType:.video).first!
