@@ -256,6 +256,8 @@ export async function render(
     const mime = mimeFor(false, format === "MP4");
     if (!mime || !mime.includes(format.toLowerCase()))
       throw Error("This encoder is unavailable.");
+    // Initialise the capture surface before the browser snapshots its first frame.
+    await paint(deck, ctx, edit, 0, scope.signal);
     stream = canvas.captureStream(30);
     context = new AudioContext();
     await context.resume();
