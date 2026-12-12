@@ -1,0 +1,40 @@
+services:
+  ownvero:
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:4173:4173"
+    environment:
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:?Set the public HTTPS origin, without trailing slash}"
+      WORKSPACES_FILE: /run/secrets/workspaces
+      RETENTION_DAYS: "${RETENTION_DAYS:-0}"
+      COUNT_VIEWS: "${COUNT_VIEWS:-1}"
+      QUOTA_BYTES: "${QUOTA_BYTES:-53687091200}"
+      RESERVE_BYTES: "${RESERVE_BYTES:-134217728}"
+    volumes:
+      - recordings:/data
+    secrets:
+      - workspaces
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          require('node:http').get({hostname:'127.0.0.1',port:4173,path:'/healthz',
+          headers:{Host:new URL(process.env.PUBLIC_ORIGIN).host}},
+          res=>process.exit(res.statusCode===200?0:1)).on('error',()=>process.exit(1))
+      interval: 30s
+      timeout: 5s
+      retries: 3
+secrets:
+  workspaces:
+    file: "${WORKSPACES_FILE:?Set the full path to the workspace credentials file}"
+volumes:
+  recordings:

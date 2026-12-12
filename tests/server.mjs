@@ -153,7 +153,7 @@ async function setup(t, env = {}, accounts) {
     );
     return { id, share: value, link: shares + "/" + value.token };
   };
-  return { call, patch, post, restart, data };
+  return { call, patch, post, restart, data, server };
 }
 
 test("loopback safeguards reject foreign hosts, origins, missing write headers and paths", async (t) => {
@@ -436,5 +436,42 @@ test("Postgres config does not silently choose SQLite or insecure remote connect
   assert.equal(
     pgOptions("postgres://example.org/example").ssl.rejectUnauthorized,
     true,
+  );
+});
+
+test("connection lost midway through a chunk never advances the cursor", async (t) => {
+  const { call, server, patch } = await setup(t);
+  const {
+    value: { id },
+  } = await call("POST", upload, publication);
+  const path = upload + "/" + id;
+  await patch(id, 0, webm.subarray(0, 100));
+  const received = once(server, "request");
+  const client = request({
+    host: "127.0.0.1",
+    port: server.address().port,
+    method: "PATCH",
+    path,
+    headers: {
+      "x-ownvero": "1",
+      "upload-offset": "100",
+      "content-type": "application/octet-stream",
+      "content-length": webm.length - 100,
+    },
+  });
+  client.on("error", (err) => assert.equal(err.code, "ECONNRESET"));
+  client.write(webm.subarray(100, 180));
+  const [incoming] = await received;
+  const aborted = once(incoming, "aborted");
+  client.destroy();
+  await aborted;
+  assert.equal((await call("GET", path)).value.offset, 100);
+  await patch(id, 100, webm.subarray(100));
+  const {
+    value: { token },
+  } = await call("POST", path + "/complete", {});
+  assert.deepEqual(
+    (await call("GET", shares + "/" + token + "/media")).value,
+    webm,
   );
 });
