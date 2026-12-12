@@ -1,6 +1,6 @@
 # Packaging and verification
 
-Use a clean source checkout and a dedicated build account. The tested host used Node 22.23.4, npm 10.9.9, Info-ZIP zip and unzip. Review changes to the lockfile, runtime notices and generated assets before sharing binaries. Configure trusted release signing separately.
+Ownvero 0.3.0 packages the same browser bundle for web and Chromium. The Mac app has its own build. Use a clean source checkout and a dedicated build account. The tested host used Node 22.23.4, npm 10.9.9, Info-ZIP zip and unzip. Review changes to the lockfile, runtime notices and generated assets before sharing binaries. Configure trusted release signing separately.
 
 ```sh
 npm ci
@@ -9,11 +9,11 @@ npm run package
 node scripts/verify-package.mjs
 ```
 
-Build and verify the [native Mac disk image](macos.md) first if required. The packaging command refreshes the web build and Chromium staging directory but does not rebuild a native image. If an existing image is present under the expected name its digest is included. Check that it came from the intended source revision. Use an empty artifacts directory for web-only builds.
+Build and verify the [native Mac disk image](macos.md) first if required. The offline MP4 encoder and its WebKit bridge ship in the app bundle. The packaging command refreshes the web build and Chromium staging directory but does not rebuild a native image. If an existing image is present under the expected name its digest is included. Check that it came from the intended source revision. Use an empty artifacts directory for web-only builds.
 
 | Generated under artifacts | Contents |
 |---|---|
-| Ownvero-self-hosted.zip | Node service, prebuilt web assets, optional PostgreSQL driver, operator tools, CLI, SDK, MCP and runtime notices. Extract into a new private directory and run `node server/index.mjs`. No package installation is needed. |
+| Ownvero-self-hosted.zip | Node service with publishing, reviews and the local speech adapter, prebuilt Studio, PostgreSQL driver, operator tools, CLI, SDK, MCP and runtime notices. Extract into a new private directory and use Node 22.22 or later to run `node server/index.mjs`. No npm install is needed. |
 | Ownvero-Chromium.zip | Unpacked Manifest V3 distribution. Extract locally and use Load unpacked in Chromium developer mode. It registers a toolbar launcher and keeps local media in the extension profile. Back up projects before removing the extension. |
 | extension/ | Unzipped Chromium test input, regenerated on each packaging run |
 | Ownvero-runtime.cdx.json | [CycloneDX inventory from npm](https://docs.npmjs.com/cli/v10/commands/npm-sbom/) of production JavaScript dependencies, including the optional database driver. The browser bundle is a subset. |
@@ -21,11 +21,21 @@ Build and verify the [native Mac disk image](macos.md) first if required. The pa
 
 Run `shasum -a 256 -c SHA256SUMS` inside the artifacts directory to check an unchanged distribution against a trusted checksum file. A hash alone cannot establish who published a file. Sign releases and distribute checksums over an authenticated channel. Do not publish an ad hoc signed build as a notarized application.
 
-The verification script is intended for artifacts built from trusted source. It extracts the two archives outside the project, checks the extension manifest and static assets, imports the bundled PostgreSQL driver and starts the packaged server with disposable loopback storage. It runs the packaged CLI with synthetic media, compares the downloaded bytes and checks that revocation prevents another request. Run the browser and native suites separately. The Windows archive-tool path and cross-platform byte reproducibility remain unverified.
+The verification script is intended for artifacts built from trusted source. It extracts the two archives outside the project, checks the extension manifest and static assets, imports the bundled PostgreSQL driver and starts the packaged server with disposable loopback storage. It runs the packaged CLI with synthetic media, compares the downloaded bytes and checks that revocation prevents another request. Run browser, native MP4, database and [speech inference](transcription.md#verification) checks separately. The Windows archive-tool path and cross-platform byte reproducibility remain unverified.
+
+## Upgrading an installation
+
+Preserve the web origin and browser profile to retain the local library. Back up important editable projects separately. Stop the service and back up the catalogue and matching media before replacing the application. Extract the new self-hosted ZIP into a fresh directory. Set `DATA_DIR` to the absolute path of the existing data directory. Retain the database connection and operator configuration. Otherwise the default relative `data/` can create an empty catalogue in the extracted directory.
+
+The service creates additional review tables on first startup. Existing version 1 projects, links and settings remain usable. Refresh open tabs to load the matching client. Check an existing protected link and the review dashboard before restoring traffic. Keep the previous distribution with its matching backup for rollback. Follow [operations](operations.md) for the full procedure.
+
+The self-hosted ZIP contains the speech adapter and standalone transcription script. Supply a compatible CLI and model separately when enabling [local speech](transcription.md). The optional standalone conversion path can also use a separately installed FFmpeg. The portable archives contain no speech model, whisper.cpp binary or FFmpeg binary.
 
 ## Practice media
 
-The self-hosted and extension builds ship three short generated WebM movies, WebP covers and the library artwork. Builds copy the reviewed files from `public/`. To change the artwork in a development checkout with Playwright Chromium installed, run `node --experimental-strip-types scripts/lessons.mjs`. This replaces those assets. Recording timing and encoded bytes vary between runs. No camera, screen, microphone or remote media is required.
+The self-hosted and extension builds ship three short generated WebM movies, WebP covers, library artwork and a 16-second Smart edit walkthrough. Builds copy the reviewed files from `public/`. To change the artwork in a development checkout with Playwright Chromium installed, run `node --experimental-strip-types scripts/lessons.mjs`. This replaces the three lesson movies, covers and `lens.webp` artwork.
+
+To regenerate the walkthrough, build Studio first and run `node --experimental-strip-types scripts/walkthrough.mjs`. It opens a temporary loopback instance, captures the practice project in a fresh Chromium context and adds an illustrative pointer and generated audio. It replaces `public/walkthrough.webm`. Review the result and rebuild the packages to include it. Recording timing and encoded bytes vary between runs. No camera, screen, microphone or remote media is required.
 
 ## Dependency boundaries
 
