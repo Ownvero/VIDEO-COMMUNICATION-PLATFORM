@@ -85,7 +85,13 @@ const shell = [
   "app.css",
   "app.js",
   "icon.svg",
-  "ribbon.svg",
+  "lens.webp",
+  "lesson-0.webp",
+  "lesson-0.webm",
+  "lesson-1.webp",
+  "lesson-1.webm",
+  "lesson-2.webp",
+  "lesson-2.webm",
   "manifest.webmanifest",
 ];
 async function copy(source, target, name = source) {
@@ -153,7 +159,15 @@ try {
   ])
     await copy(item, web);
   await copyModules("node_modules/postgres/src", ".js");
-  for (const name of ["auth", "database", "downloads", "index", "media", "store"])
+  for (const name of [
+    "auth",
+    "database",
+    "downloads",
+    "index",
+    "media",
+    "review",
+    "store",
+  ])
     await copy("server/" + name + ".mjs", web);
   for (const name of [
     "license",
@@ -177,6 +191,8 @@ try {
     "object-storage",
     "operations",
     "protocol",
+    "recording",
+    "studio",
     "transcription",
   ])
     await copy("docs/" + name + ".md", web);

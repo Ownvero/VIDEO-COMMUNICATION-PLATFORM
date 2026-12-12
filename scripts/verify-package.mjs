@@ -56,7 +56,13 @@ try {
     "app.js",
     "app.css",
     "icon.svg",
-    "ribbon.svg",
+    "lens.webp",
+    "lesson-0.webp",
+    "lesson-0.webm",
+    "lesson-1.webp",
+    "lesson-1.webm",
+    "lesson-2.webp",
+    "lesson-2.webm",
     "manifest.webmanifest",
   ]) {
     assert.deepEqual(
