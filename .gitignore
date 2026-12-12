@@ -1,0 +1,13 @@
+node_modules
+dist
+.DS_Store
+.env*
+data/
+*.sqlite*
+output/
+test-results/
+playwright-report/
+.build/
+*.dmg
+*.app
+artifacts/
