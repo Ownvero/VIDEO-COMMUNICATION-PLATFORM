@@ -1,6 +1,6 @@
 // WebKit can signal seeked before drawImage can read the decoded frame.
 // Request the matching frame and bound the wait on occluded windows.
-function webkitSeek(
+export function webkitSeek(
   seekToPosition: (v: HTMLVideoElement, t: number) => Promise<void>,
 ) {
   const primed = new WeakSet<HTMLVideoElement>();

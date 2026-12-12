@@ -1,4 +1,4 @@
-// Reuse the same Studio and its offline-only feature boundary as the MV3 build.
+// Bundle the shared editor with offline-only macOS capabilities.
 import { build } from "esbuild";
 import { readFile, writeFile, copyFile, mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -19,63 +19,7 @@ const { metafile } = await build({
   legalComments: "inline",
   metafile: true,
   external: ["/lens.webp"],
-  plugins: [
-    {
-      name: "native-local-mode",
-      setup(builder) {
-        // WebKit MediaRecorder padded and dropped leading frames in split
-        // timeline tests. Allow direct, unmodified MP4 exports only.
-        builder.onLoad({ filter: /\/src\/studio\.tsx$/ }, async ({ path }) => {
-          const source = await readFile(path, "utf8");
-          const formats =
-            /if \(mimeFor\(\)\.includes\("webm"\)\) formats\.push\("WebM"\);\s*if \(mimeFor\(false, true\)\) formats\.push\("MP4"\);/;
-          const message =
-            /Save on this device\. Edited video renders in real time\. Keep\s+Studio visible\./;
-          if (!formats.test(source) || !message.test(source))
-            throw Error("Review macOS Studio export capabilities.");
-          const contents = source
-            .replace(
-              formats,
-              'if(original(p) && p.sources[0].mime.startsWith("video/mp4")) formats.push("MP4");',
-            )
-            .replace(
-              message,
-              "For an edited movie, save an editable project and import the .ownvero file in Ownvero Studio in Chrome or Edge. Unedited MP4s can be saved directly.",
-            );
-          return { contents, loader: "tsx" };
-        });
-
-        builder.onLoad({ filter: /\/src\/store\.ts$/ }, async ({ path }) => {
-          const source = await readFile(path, "utf8");
-          const contents = source.replace(
-            "export async function seek(",
-            "async function seekToPosition(",
-          );
-          if (contents === source) throw Error("Review WebKit frame priming.");
-          return {
-            contents:
-              contents +
-              "\n" +
-              (await readFile(join(folder, "seek.ts"), "utf8")) +
-              "\nexport const seek = webkitSeek(seekToPosition);",
-            loader: "ts",
-          };
-        });
-        builder.onLoad({ filter: /\/src\/ui\.tsx$/ }, async ({ path }) => {
-          const source = await readFile(path, "utf8");
-          const contents = source.replace(
-            /export const extension\s*=\s*location\.protocol\s*===\s*["']chrome-extension:["'];?/,
-            "export const extension = true;",
-          );
-          if (contents === source)
-            throw Error(
-              "Check offline-only UI configuration before packaging.",
-            );
-          return { contents, loader: "tsx" };
-        });
-      },
-    },
-  ],
+  define: { __OWNVERO_MAC__: "true" },
 });
 const allowed = new Set(["react", "react-dom", "scheduler", "lucide-react"]);
 const packages = new Set(
