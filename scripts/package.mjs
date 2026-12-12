@@ -164,6 +164,11 @@ try {
     "snapshot",
   ])
     await copy("tools/" + name + ".mjs", web);
+  if ((await readdir("tools")).includes("handoff.mjs")) {
+    await copy("tools/handoff.mjs", web);
+    if ((await readdir("docs")).includes("handoff.md"))
+      await copy("docs/handoff.md", web);
+  }
   for (const name of [
     "api",
     "developer",
