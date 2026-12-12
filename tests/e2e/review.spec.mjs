@@ -44,11 +44,27 @@ test("viewer controls, timed threads, chapters and anonymous feedback survive re
   ).json();
   const path = "/s/" + token;
   try {
+    await page.route(
+      "**/api/shares/" + token + "/comments",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Temporary interruption" },
+        }),
+      { times: 1 },
+    );
     await page.goto(path + "?t=1");
     const player = page.locator("video");
     await expect
       .poll(() => player.evaluate((v) => v.currentTime))
       .toBeCloseTo(1);
+    await expect(
+      page.getByText("Comments may be out of date.", { exact: false }),
+    ).toBeVisible();
+    await click(page, "Refresh comments");
+    await expect(
+      page.getByText("Comments may be out of date.", { exact: false }),
+    ).toBeHidden();
     await page.getByLabel("Playback speed").selectOption("1.5");
     expect(await player.evaluate((v) => v.playbackRate)).toBe(1.5);
     await click(page, "Mute");

@@ -469,7 +469,7 @@ const date = (ms: number) =>
     year: "numeric",
   });
 const timestamp = (v: number) =>
-  fmt(v) +
+  fmt(Math.round(v * 1000) / 1000) +
   "." +
   String(Math.round(v * 1000) % 1000)
     .padStart(3, "0")
@@ -1309,35 +1309,43 @@ function Watch({
     () => comments.filter((c) => !c.parent && !c.resolved),
     [comments],
   );
-  const refresh = async () =>
-    update(await api<Discussion[]>(base + "/comments"));
+  const [delayed, delay] = useState(false);
+  const lastRequest = useRef(0);
+  async function refresh() {
+    // A poll that started before a new comment must not overwrite the reply.
+    const request = ++lastRequest.current;
+    try {
+      const notes = await api<Discussion[]>(base + "/comments");
+      if (request !== lastRequest.current) return;
+      update(notes);
+      delay(false);
+    } catch (e) {
+      if (request !== lastRequest.current) return;
+      if (e instanceof HttpError && [401, 404].includes(e.status)) {
+        video.current?.pause();
+        video.current?.removeAttribute("src");
+        video.current?.load();
+        fail(
+          "Access is no longer available. Reload the page to check this link.",
+        );
+      } else {
+        delay(true);
+      }
+    }
+  }
   useEffect(() => {
     document.title = link.title + " · Ownvero";
   }, [link.title]);
   useEffect(() => {
-    let live = true;
-    const poll = async () => {
-      if (document.hidden) return;
-      try {
-        const notes = await api<Discussion[]>(base + "/comments");
-        if (live) update(notes);
-      } catch (e) {
-        if (!live) return;
-        if (e instanceof HttpError && [401, 404].includes(e.status)) {
-          video.current?.pause();
-          video.current?.removeAttribute("src");
-          video.current?.load();
-          fail(
-            "Access is no longer available. Reload the page to check this link.",
-          );
-        } else if (e instanceof HttpError)
-          fail("Could not refresh comments. Reload to retry.");
-      }
+    const poll = () => {
+      if (!document.hidden) void refresh();
     };
-    void poll();
+    poll();
+    document.addEventListener("visibilitychange", poll);
     const timer = window.setInterval(poll, 20000);
     return () => {
-      live = false;
+      ++lastRequest.current;
+      document.removeEventListener("visibilitychange", poll);
       clearInterval(timer);
     };
   }, [base]);
@@ -1792,6 +1800,11 @@ function Watch({
           </div>
           <div className="reviewPane">
             <div hidden={selected !== "Comments"}>
+              {delayed && (
+                <p className="muted" role="status">
+                  Comments may be out of date. Reconnecting…
+                </p>
+              )}
               <DiscussionPanel
                 comments={comments}
                 refresh={refresh}
