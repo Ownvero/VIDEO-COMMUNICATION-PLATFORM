@@ -1,6 +1,23 @@
 # A first edit in Ownvero Studio
 
-## Try a project without using a camera
+## Shorten a take
+
+Start with **Try Smart edit** in the web or extension recorder. This opens a local copy of a 16-second recording of Studio with four timed captions. No screen or microphone permission is needed. On your own project, review any captions first. The optional [local speech engine](transcription.md) can draft them from your edited audio.
+
+1. Choose **Smart edit**. The picture analysis looks for concentrated changes in up to 180 sampled frames, skipping masked areas and clips with existing zoom keys when suggesting targets. It does not collect clicks, keystrokes or browser history. A cursor, blinking control or animated background can draw its attention to the wrong place.
+2. Use **Original** and **Edited** to compare the same moment. Select the time for a short playback around an edit. Clear any individual zoom or pause you want to keep unchanged. A silent demonstration may still carry information. Quiet sections crossing existing captions or markers are protected. Sound analysis skips source inputs over ten minutes or 150 MiB and requires decodable audio.
+3. Keep **Frame the video** for a styled border when available. **Draft a guide** suggests up to 12 starting points from captions, cuts and changes of scene when there are no existing chapters. Without a transcript these can be simple numbered positions. Review the labels before use.
+4. Choose **Apply edits**. A single Undo restores the previous timeline. Under Canvas, use **Fade in and out** to ease the volume at both ends of the finished movie. Check the beginning and end at normal listening volume.
+
+## Make a guide someone can follow
+
+Press **M** in Studio to add a chapter at the playhead. Open **Guide** to work through the steps. **Start** controls where someone jumps in the video. **Still** controls which result they see in a picture. For a settings change, start just before the click and pick a frame after the result appears. Choose **Add pin** and click the detail. Write a short action and the expected result. Save to retain the steps as chapters in the editable project.
+
+**Export guide** opens a review of the current draft. Check every picture, title and instruction. The image uses Studio framing and masks, including overlays and any visible camera picture. Exclude sensitive images individually. Recheck the pictures and pins after any changes to framing or timing. Download HTML for an offline, printable checklist with embedded pictures or Markdown for text and timestamps. Save the guide separately to keep your edits in Studio. Neither export includes raw media or private project notes.
+
+Sharing video is a separate action. **Include chapter titles and times** starts off. Review and edit those public titles in Share. Step instructions and guide pins stay in the project. Captions can be distributed separately or burned into the picture, so check both choices.
+
+## Explore the editing tools
 
 In the web or extension library, open **Practice projects**. On a phone, use **Quick actions** to find this page. The empty library also shows three starting points. Each opens a new editable copy of a locally bundled movie with captions and instructions under Notes. It stays in your library until you delete it. The sample clips contain sound.
 
@@ -17,10 +34,18 @@ Use **Import** or drop one or more files into the library. A single file opens i
 
 Choose **Draw privacy mask** and drag over the video. A mask follows the unzoomed source coordinates across every clip. Adjust the sliders under Canvas. Review every scene and listen for private details. A mask added in Studio is reversible. Raw filmstrip thumbnails, project copies and individual source files can still show the original. To cover a fixed area before the main track is stored, use the [recording controls](recording.md).
 
-In Chrome or Edge export the final movie with Studio in the foreground. Format availability depends on the browser. For a movie edited in the native Mac app, export **Editable project** and import the private `.ownvero` file in browser Studio to render. Unchanged MP4s can be saved directly from the Mac app. Check the rendered file before publishing.
+### Choose an export
+
+**Precise MP4** is a local, frame-by-frame H.264 export for short edits. Choose it for timed cuts, demonstrations or a video to accompany a guide. It draws the timeline at 30 frames per second and fits the last frame to the duration. It can take longer than playback. The option requires WebCodecs AVC and AAC support, a timeline of up to 60 seconds, an output up to 1920 × 1080 or 1080 × 1920 and used picture and audio inputs up to ten minutes and 150 MiB each. If any sound input cannot be decoded, Studio asks before omitting **all** audio. Cancel to check the source or try a standard export. Always check the result.
+
+**WebM** and standard **MP4** render edits in real time. Playback and encoder delays can alter timing across cuts. In Chrome or Edge export the final movie with Studio in the foreground. Format availability depends on the browser. In native Mac Studio, **Export → MP4** uses the local encoder for edits up to five minutes, 1080p and 24 fps, 24 inputs, 500 clips and 1 GiB of used source files. Unchanged MP4s can be saved directly. To continue elsewhere, export **Editable project** and import that private file in browser Studio. Check the rendered file before publishing.
 
 ## Organize and review
 
 Use **Select recordings** to move a group into a folder, archive them or move them to the bin. Remove a folder to return its contents to the library root. Archive and Bin keep the local files. Permanent deletion removes local project media. Revoke shared copies separately.
 
-Press ⌘K or Ctrl+K to find a page, folder or project. Use the arrows and Enter to open a result. Search recordings also matches notes, tags and transcript words. For an existing publication open **Shared links**. Edit the title, message, chapters, downloads or comment access while keeping the same link. Reactions use one choice per browser cookie. Viewer names are self-reported. Only publish a reviewed video and a transcript you intend to distribute.
+Press ⌘K or Ctrl+K to find a page, folder or project. Use the arrows and Enter to open a result. Search recordings also matches notes, tags, guide steps and transcript words. For an existing publication open **Shared links**. Edit the title, message, chapters, downloads or comment access while keeping the same link. Reactions use one choice per browser cookie. Viewer names are self-reported. Only publish a reviewed video and a transcript you intend to distribute.
+
+## Ask for a decision
+
+In **Share**, add one specific question such as “Can we publish this version?” A viewer can approve or request changes. A pinned comment can point to the relevant place in a frame. The first accepted decision ends that round. Everyone with the link and access can see the current response. Open **Shared links** to filter by status, read the history or start another round. The guest name is self-reported, so use this for informal review.

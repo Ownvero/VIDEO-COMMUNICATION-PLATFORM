@@ -1,13 +1,16 @@
-# Ownvero 0.2.0 release report
+# Ownvero 0.3.0 release report
 
 **Evaluation only · 12 December 2026.** The browser capture, edit, export, publish and review flow is available for local evaluation. The full V1 release remains open. See the [feature register](../BUILD_STATUS.md) for the status of individual requirements and the [platform matrix](platforms.md) for target-specific evidence.
 
 ## What changed
 
-- [Record](recording.md) with a fixed crop and privacy masks, then draw, spotlight a detail or reposition the camera while presenting.
-- [Edit](studio.md) with decoded thumbnails, waveforms, snapping, trim handles, clip replacement, saved designs, click-to-zoom and selectable history. Three offline projects let you try the editor without opening a device.
-- Open the editor from the [Mac library](macos.md). The native build can save an unchanged MP4 or an editable project. Render edits in Chrome or Edge by importing the private project there. In native WebKit a two-second split timeline produced 2.92–3.07 seconds of media with incorrect early frames. That encoding path is disabled.
-- Organize projects into folders and move or archive a selection. Add chapters and a description to an existing publication. Reviewers can navigate the transcript, reply to a timestamp and leave a reaction.
+Choose **Try Smart edit** in the browser library. Compare an original walkthrough to a proposed cut. Keep any combination of zooms, shorter pauses, framing and chapter suggestions. Apply once and undo once. The analysis works offline and collects no click history.
+
+- [Record](recording.md) with chapter marks and restart from a chosen point without throwing away the earlier take.
+- [Edit](studio.md) the video and an illustrated guide together. Pick a still independently of each chapter start, point out a detail and review the pictures before saving an offline HTML checklist or text-only Markdown.
+- [Generate captions](transcription.md) from edited audio through a separately configured local Whisper engine. Correct the draft before applying or exporting it.
+- Save with [Precise MP4](studio.md#choose-an-export) in a compatible browser for edits up to 60 seconds and 1080p30. The [Mac app](macos.md) also imports MP4s and can now render edits offline with AVFoundation for timelines up to five minutes and 1080p24.
+- Ask for a decision on a [review link](api.md#review-rounds). Viewers can pin frame comments, approve or ask for changes. The first accepted response closes that round. Names are self-reported. Only chapter titles and times are copied from a guide, and only if selected. Guide instructions and guide pins stay private.
 
 ## Evidence
 
@@ -16,18 +19,23 @@ Tests ran on a Mac with an Apple M2, 8 GiB RAM, macOS 27.2.1 and Swift 6.2.3. Th
 | Verification | Observed result |
 | --- | --- |
 | Clean install and build | npm ci with lifecycle scripts disabled, TypeScript checks, production bundle and package generation succeeded. The clean build produced identical browser JS and CSS. The npm production dependency audit reported zero known vulnerabilities at the time of the run. |
-| Node test suite | 55 passed, zero skipped with TEST_GIF_BROWSER=1. Includes real browser decoding of GIF frames, timeline and draft logic, API controls, upload recovery, isolated storage, licence verification, offline integration drafts, SDK, CLI and scoped MCP. |
-| Chromium journeys | Sixteen passed. Covered MV3 loading and synthetic capture, macOS fixture import, split/delete/undo/redo, captions, archive re-import, masked WebM, link password, playback, comments, transcript, revocation, pause/resume, WAV, library restoration, offline shell, refusal, interrupted tab, linked audio and camera, GIF, MP4, zoom, names of controls and low-storage handling. See [browser checks](../tests/e2e/studio.spec.mjs), [extension check](../tests/e2e/extension.spec.mjs), [live tools](../tests/e2e/recorder.spec.mjs), [workspace](../tests/e2e/workspace.spec.mjs) and [review](../tests/e2e/review.spec.mjs). |
+| Node test suite | 67 passed, zero skipped with TEST_GIF_BROWSER=1. Includes real browser decoding of GIF frames, timeline and draft logic, API controls, upload recovery, isolated storage, licence verification, offline integration drafts, SDK, CLI and scoped MCP. |
+| Chromium journeys | 26 passed including real local CPU transcription, the extracted MV3 recorder, synthetic capture, permission refusal and release, low storage, offline restart, fragment recovery and edited four-track exports. [Smart edit](../tests/e2e/smart.spec.mjs), [MP4](../tests/e2e/precise.spec.mjs), [speech](../tests/e2e/transcription.spec.mjs), [review](../tests/e2e/review.spec.mjs), [Studio](../tests/e2e/studio.spec.mjs), [recording](../tests/e2e/recorder.spec.mjs), [extension](../tests/e2e/extension.spec.mjs) and [workspace](../tests/e2e/workspace.spec.mjs). |
+| Walkthrough | 48 local frame samples, three proposed zooms, two shorter pauses and four draft chapters. Edited duration fell from 15.9564 s to 12.1164 s. Deselection, audition, comparison, applying and undo were exercised offline. After fixing the recording duration used to inspect a streaming WebM, five consecutive retake runs retained the marker near the end. |
+| Guide privacy | A downloaded HTML guide contained one selected masked picture with a pin. The excluded image and a private test note were absent. No network requests on open. Restored a four-step editable archive with all four picture positions and pins. |
+| Precise MP4 | Reordered a trimmed two-colour fixture and re-opened the 1.88 s file after cancellation and retry. Pixel samples and 440 Hz then 220 Hz tones confirmed the cut and masks. Explicit silent export produced video without an audio track. The 1360 × 820 walkthrough decoded in Chromium and AVFoundation. The latter read 364 frames and 534,333 audio samples at 44.1 kHz. Both tracks measured 12.116395 s. |
 | Render and privacy | The framed four-track take was decoded at 0, 60, 400 and 1,000 ms. The opaque region was present before editing. Separate camera and audio inputs are outside this mask. Sampled rendered WebM frames retained the opaque black mask and visible source pixels. A separate preview check verified mask coordinates under 2× zoom. Muted linked audio produced zero-valued WAV samples. The restored project rendered the enabled channel. Check every intended output manually before distribution. |
-| Native Mac | Generated H.264/AAC media, two-part recovery, playback, incorrect segment and low-space handling tested. Embedded Studio passed preview colour checks, split, autosave, reload, byte-identical unedited MP4 and editable project export. Universal image mounted read-only, both architecture slices identified, plist and ad hoc signature checked. [Native test and packaging details](macos.md). |
-| Upgrade | An isolated 0.1.0 service and Chromium profile created a split project and published a generated clip. After restarting 0.2.0 at the same origin and activating its worker, the saved title, split, undo history, link and comment persisted. Chapter updates and revocation succeeded. |
+| Native Mac | Generated media, two-part recovery, playback, incorrect segment and low-space handling tested. Ten editor checks passed serially including reordered H.264/AAC, fractional trimming, masks, gain, fades, 1080p silent video and cancellation. An early run tried to read a 1080p download before completion. The harness now waits for WebKit’s download callback and passed all ten checks again. Mounted read-only, verified both architecture slices and strict ad hoc signature, compared editor bytes with tested assets. [Details](macos.md). |
+| Upgrade | An isolated 0.2.0 service and Chromium profile created a split project and published a generated clip. After restarting 0.3.0 at the same origin and activating its worker, the saved title, split, undo history, link and comment persisted. Chapter updates and revocation succeeded. |
 | Publishing and backup | SQLite and a private PostgreSQL 18.7 installation exercised real review API paths. In the 0.1.0 backup and recovery checks, recovery after server termination at 8 MiB in a 16 MiB upload preserved the file hash. Stopped-database restore was exercised. A local authenticated S3-compatible service handled encrypted snapshot round trips. [Operations](operations.md) and [snapshot storage](object-storage.md). |
-| Local speech | The 0.1.0 baseline used real CPU inference with a separately built whisper.cpp CLI and verified tiny.en model to generate timed text from synthetic speech. A separate minimal local converter exercised the compressed-audio path. No model or converter is shipped. [Speech instructions](transcription.md). |
+| Local speech | With a separately installed whisper.cpp CLI and tiny.en model, one local request contained 4.5 seconds of the edited synthetic speech mix. The corrected words reached the downloaded SRT. Muted audio, cancellation, replacement, discard and undo were exercised. No model, CLI or converter is shipped. [Setup](transcription.md). |
 | Package integrity | Both ZIPs extracted outside the source tree. Verified health, assets, optional driver import, CLI upload, exact downloaded bytes and revocation. The packaged Mac launcher started the web service with a minimal Finder-like PATH. All four HTTP asset digests matched the checksum manifest. |
 
 ## Performance
 
-The final browser run took 227 ms from the start of the test through local navigation and import of the two-second native MP4. The synthetic camera dialog appeared in 180 ms. A one-second masked WebM took 1,166 ms including the download event. These measurements do not include a real human permission decision.
+In the last Chromium run, navigation through import of the native MP4 fixture took 213 ms. The synthetic camera start took 167 ms. A one-second masked WebM took 1,414 ms including download. Creating the bundled practice project and preparing the first Smart edit comparison offline took 2,937 ms. These figures exclude real human permission decisions and are single observations on this Mac.
+
+The same walkthrough rendered in 17.7 seconds on the first precise export trial and 25.9 seconds with additional concurrent build and test work during the final trial. Standard real-time browser MP4 produced a 12.3767 s file in one run, about 260 ms longer than the timeline. The precise writer schedules every image and the audio mix explicitly. It also signals AAC decoder recovery for consistent sample counts in AVFoundation. Prefer the precise option when timing matters. These measurements do not establish long-session A/V sync.
 
 In the 0.1.0 baseline the two 15-second synthetic 720p30 trials stored 433 of 452 and 455 of 455 requested video frames. The respective preview drop rates were 12.42% and 3.08%. The interrupted recording recovered 14.149 seconds. Variability and test duration preclude a sustained frame-loss claim. Audio and video timestamp spans cannot establish perceptual sync. See [performance measurements and reproduction](performance.md) for CPU, memory, timestamps and test limitations.
 
@@ -44,14 +52,14 @@ The [packaging guide](packaging.md) lists archive contents and commands. Identif
 
 | File | SHA-256 |
 | --- | --- |
-| Ownvero-Chromium.zip | `8634e14266f14e48e36a4c38f4c41f12ff47657dc2071785f59e45c117bcf299` |
-| Ownvero-macOS-universal.dmg | `b5fecc8b22f56631ae8891c8aee79802930feece34b2b0e49095cdad285ee168` |
-| Ownvero-runtime.cdx.json | `8cbcedc52dfa4baf7d91b107170e72756e376e3bffa33a82d4c66c21cb9a5901` |
-| Ownvero-self-hosted.zip | `ef904308744da3d28d7c3581357342ccb56cd4fc2c8e1dcb3a42d84080ce51d7` |
+| Ownvero-Chromium.zip | `9af49f9e10bdf5ddaab354ec06c52ecf58f65a25e7f8d773eec1d8a6c1bead8e` |
+| Ownvero-macOS-universal.dmg | `10755fb510618067532958272331c55cafbbe6851ed92b8e7b6ca3f203c91065` |
+| Ownvero-runtime.cdx.json | `c77af14b7348020ac27e41f829f3de161ff561b2641d79876c28aecf5f020320` |
+| Ownvero-self-hosted.zip | `d425872e0163044da7eb28187797b54e9378f06cf4eb556bf5150d8e42b4bcfe` |
 
 ## Visual checks
 
-[Library](images/library.png) and [Studio](images/studio.png) show the bundled practice projects in the running application. [Recording](images/recording.png) shows the generated test pattern, mask and live tools. [Desktop review](images/review.png) and [mobile review](images/viewer.png) use an upgraded local link. Mac captures use an isolated catalogue with generated media.
+[Library](images/library.png), [Smart edit](images/smart.png), [Studio](images/studio.png) and [Guide](images/guide.png) show the same workflow in the running application. [Recording](images/recording.png) shows the generated test pattern, mask and live tools. [Desktop review](images/review.png) and [mobile review](images/viewer.png) show a generated local link with a review decision. Mac captures use an isolated catalogue with generated media.
 
 <img src="images/mac.png" width="320" alt="Native macOS recorder">
 <img src="images/mac-library.png" width="320" alt="Mac library with local Studio action">

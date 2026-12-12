@@ -23,8 +23,11 @@ For **Screen + camera**, choose **Move camera**, drag on the preview and adjust 
 
 Use the microphone and shared audio controls independently. Muting silences subsequent audio on the selected input. **Pause** suspends recording and automatic note scrolling while devices remain active. **Stop** ends the take and opens Studio after local media has been saved. A browser can throttle canvas drawing in background tabs. For a plain screen recording without overlays, leave framing off to record the supplied video track directly.
 
+Press **Alt+B** with the recorder focused, or click **Mark chapter** when a new step begins. You can keep up to 80 markers. Rename them later in **Guide**. If you stumble, choose **Start over from here** and confirm. The recorder continues with the same inputs, clears the previous chapter marks and trims the earlier take when you stop. **Undo** in Studio restores the full footage. The raw recording, recoverable fragments and editable project can still contain the earlier take. Export a reviewed video to distribute the shorter version.
+
 | Shortcut with the recorder focused | Action                                        |
 | ---------------------------------- | --------------------------------------------- |
+| Alt + B                            | Mark a chapter                                |
 | Alt + M                            | Toggle microphone when present                |
 | Alt + P                            | Pause or resume                               |
 | Alt + S                            | Stop and save                                 |

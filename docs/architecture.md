@@ -49,3 +49,9 @@ Version 0.3.0 keeps catalogue version 1. On startup, SQLite and PostgreSQL add r
 Studio uses no remote model provider. Caption import, transcript search, silence analysis, draft generation and simple pattern masking work locally. Drafts select text and may misclassify a sentence. They remain editable in private notes.
 
 [Generate captions](transcription.md) sends the edited audio mix to the explicitly configured loopback server. It runs a user-supplied whisper.cpp executable and model, returns timed text for review and removes temporary audio on normal completion. The browser applies the draft only on confirmation. A separate command handles local files. Check the provenance and licence of any executable or model you supply. Integration handoffs are drafts. See [developer permissions](developer.md) for agent boundaries.
+
+## Frame-by-frame browser export
+
+For compatible short edits, [the precise exporter](../src/precise.ts) paints each timeline position on the same canvas path as the preview. The [WebCodecs API](https://www.w3.org/TR/webcodecs/) supplies H.264 and AAC encoders. An isolated encoded and decoded impulse measures the local AAC delay. Only the edited sound mix enters the movie. If mixing fails, omitting audio requires explicit confirmation. The encoder rejects out-of-order frames or a changing video configuration. A cancelled job closes the codecs and releases the loaded sources.
+
+The [MP4 writer](../src/movie.ts) puts the sample index ahead of interleaved data, with 44,100 ticks per second and 1,470 ticks per video frame. It writes the final partial frame and an audio edit list for encoder delay and padding. This path uses a bounded in-memory export and supports baseline AVC without frame reordering. See [the export limits](studio.md#choose-an-export), [sample table checks](../tests/movie.mjs) and [browser decoding test](../tests/e2e/precise.spec.mjs).

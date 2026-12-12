@@ -12,6 +12,12 @@ Reviewed on 12 December 2026. These are documented capabilities from vendor page
 | [Zight](https://zight.com/) | Video, screenshot or GIF and recipient recording requests | Screenshot markup and blur, generated steps | Upload during capture, then share a link | Measure when a recipient can play the first frame. Check access after revocation |
 | [Descript](https://www.descript.com/screen-recording) · [Editor](https://www.descript.com/) | Screen, webcam and microphone | Transcript-driven video editing, multitrack audio and AI editing tools | Export or send a link | Remove one sentence, undo it and check subtitle timing against the original |
 
+## Design choices in 0.3
+
+- [Screen Studio’s auto zoom](https://screen.studio/guide/auto-zoom) uses click locations. Ownvero samples image changes locally, so imported MP4s can also get suggestions. The trade-off is that animation can look like an important interaction. Play or reject each target.
+- [Descript’s gap controls](https://help.descript.com/hc/en-us/articles/10164807277453-Adjusting-word-gaps-in-bulk) let an editor review gaps. In Ownvero, listen to each suggested pause cut in context and undo the entire set together. The detector uses quiet audio and timing boundaries. It cannot infer the speaker’s intent.
+- [Loom workflows](https://support.atlassian.com/loom/docs/use-ai-workflows) turn recordings into written steps with screenshots. Ownvero uses existing captions and timeline landmarks to draft a guide. The editor controls the exact picture independently of chapter timing, can point out a detail and can exclude any picture. Use the offline checklist when the recipient needs instructions without access to the source video.
+
 ## Repeatable comparison for a release candidate
 
 1. Use the same machine, browser version and stable network. Record their versions, display scale, power state, product build and plan. Use a test account and synthetic material for every vendor.

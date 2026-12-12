@@ -1,8 +1,8 @@
 # Ownvero
 
-Record a walkthrough, edit it on your device and publish a review link on your own server. The browser app works without an account on loopback. The macOS recorder and the Chromium extension work independently. No paid API or subscription is needed.
+Turn one recording into a short video, an illustrated guide and a review link. Compare suggested cuts on your device, keep the changes you want and publish only the material you choose. The browser app works without an account on loopback. The macOS recorder and the Chromium extension work independently. No paid API or subscription is needed.
 
-**Evaluation build 0.2.0.** [Release evidence](docs/release.md) and [remaining V1 work](BUILD_STATUS.md) cover what has been tested. Keep backups of irreplaceable recordings.
+**Evaluation build 0.3.0.** [Release evidence](docs/release.md) and [remaining V1 work](BUILD_STATUS.md) cover what has been tested. Keep backups of irreplaceable recordings.
 
 ![The Ownvero library with recording controls and three editable sample movies](docs/images/library.png)
 
@@ -18,20 +18,28 @@ npm start
 
 Open [Studio on this computer](http://127.0.0.1:4173/). Use a current desktop Chromium browser for the tested path. If using the prebuilt self-hosted ZIP, extract it and run `node server/index.mjs` in its directory, or double-click **Start Ownvero.command** on macOS with a suitable Node installation. Keep the terminal open while using links. Control-C stops the service.
 
-**Try it without a camera.** Open **Trim and split clips** under Explore Studio or Practice projects. Drag an edge to the next caption, undo the trim, then click a detail with **Zoom to a point**. See [the first edit guide](docs/studio.md).
+### Try it without opening a device
+
+Choose **Try Smart edit**. The bundled walkthrough includes a few long pauses. Switch between **Original** and **Edited**, play a proposed change and turn that suggestion off to hear the difference. **Apply edits** creates one undoable change. Open **Guide** to choose a better picture for each step, add instructions or mark a detail. Export a self-contained HTML checklist or copy the steps into a document with Markdown. See [the editing guide](docs/studio.md).
+
+![Ownvero comparing the original and edited walkthrough with three proposed zooms and two shorter pauses](docs/images/smart.png)
+
+### Make your own walkthrough
 
 1. Choose Screen, Screen + camera, Camera or Audio. The microphone starts off except in Audio mode. Ask everyone involved before recording. Check notifications and what you intend to show.
 2. Open recording settings for the countdown, speaker notes, device test, requested resolution and frame rate. **Record separate tracks** preserves available inputs for later adjustment. One combined file uses fewer resources. Enable [Frame, mask and draw](docs/recording.md) to crop or cover a fixed area before recording, then draw while you present.
-3. Press **Start recording**. Choose the source in the system picker. Stop to open Studio. For a test without opening a device, import the [two-second test movie](tests/native-fixture.mp4).
-4. Click the timeline or use arrow keys. Drag the edges to trim, split clips, reorder them or replace a take. Insert another source from Media. Camera controls appear for separately captured tracks. Try the canvas backgrounds, zoom keyframes, privacy masks and timed captions. Check every cut and listen to the audio before distributing.
-5. Choose **Export** to keep a video on your device. The editable project archive includes every original, even cut and masked content. Keep it private. **Share** tells you exactly where the video will go. Choose the password, expiry, download and transcript options before publishing. Manage chapters, comments and revocation from Shared links.
+3. Press **Start recording**. Choose the source in the system picker. Use Alt+B in the recorder to mark chapters as you go. If a take goes wrong, **Start over from here** keeps the original and trims the earlier part on stop. Stop to open Studio. For a test without opening a device, import the [two-second test movie](tests/native-fixture.mp4).
+4. Click the timeline or use arrow keys. Drag the edges to trim, split clips, reorder them or replace a take. Insert another source from Media. Camera controls appear for separately captured tracks. Try the canvas backgrounds, zoom keyframes, privacy masks and [local captions](docs/transcription.md). Press M to mark a chapter. Use **Smart edit** to find pauses and changes of focus. Check every cut and listen to the audio before distributing.
+5. Choose **Export** to keep a video on your device. For short edits up to 60 seconds, choose **Precise MP4** when available to render every frame at 30 fps. The editable project archive includes every original, even cut and masked content. Keep it private. **Share** tells you exactly where the video will go. Choose the password, expiry, download and transcript options before publishing. Opt in to chapters or request a decision. Viewers can pin comments to frames. Manage responses, chapters and revocation from Shared links. Reviewers use self-reported names.
 
-![Studio showing a sample movie, filmstrip, waveform and editable captions](docs/images/studio.png)
+![Guide editor with independently selectable frames and instructions](docs/images/guide.png)
+
+![Review link showing feedback anchored to the flower in the picture](docs/images/review.png)
 
 ## Where the files live
 
 - **Browser** stores projects under the current origin and profile in IndexedDB. The app shell works offline after installation. Clearing site storage, losing the profile or browser eviction can remove recordings. Export private project archives regularly. Keep a tab visible when compositing or rendering.
-- **Mac** uses a local SQLite catalogue and MP4 files in Application Support. Choose **Edit in Studio** in the native library to work offline. To render an edited movie, export the private `.ownvero` project and import it in Chrome or Edge. See [installation and recovery](docs/macos.md).
+- **Mac** uses a local SQLite catalogue and MP4 files in Application Support. Choose **Edit in Studio** in the native library to work offline. The app can import MP4s and export edited H.264 movies up to five minutes at up to 1080p and 24 fps. For larger edits, move the private `.ownvero` project to browser Studio. See [installation and recovery](docs/macos.md).
 - **Extension** opens a dedicated recorder tab with a separate local library. Extract the Chromium ZIP, open `chrome://extensions`, enable Developer mode and load the unpacked directory. Move an editable archive or rendered video into the web app to publish. Back up before uninstalling.
 - **Server** stores explicitly published copies and discussions separately from local projects. The default loopback service allows local clients to manage shares. Its links work on that machine only. For other viewers set up a dedicated HTTPS origin and credentials using [the operator guide](docs/operations.md). Do not expose the default listener directly.
 
