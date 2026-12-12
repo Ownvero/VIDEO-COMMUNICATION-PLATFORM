@@ -1,6 +1,6 @@
 # Operating the publishing service
 
-The browser keeps source projects in its own storage. This service stores files that a publisher explicitly sends, plus the associated access settings, captions, reviews and audit events. It performs no server-side encoding or speech recognition. See [the publishing API](api.md) for request examples and limits.
+The browser keeps source projects in its own storage. This service stores files that a publisher explicitly sends, plus the associated access settings, captions, reviews and audit events. The browser handles encoding. The optional [local speech service](transcription.md) accepts edited audio only on a direct loopback connection when the operator configures a CLI and model. Public instances refuse speech requests. See [the publishing API](api.md) for request examples and limits.
 
 ## Local installation
 
