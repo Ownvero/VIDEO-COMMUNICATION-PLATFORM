@@ -2,15 +2,15 @@
 
 Integration branch `codex/ownvero-rc` · baseline tag `recovery-05d134a` · 14 December 2026
 
-| Area | State and verification in progress |
+| Area | Implementation and evidence |
 | --- | --- |
-| W1 Recovery and media | Full history and checkpoint recovered. Benchmark instrumentation failed at startup on Chromium and needs new measurements. |
-| W2 Audio | Reconstructing deterministic loudness, gate and compressor processing across preview, transcription and exports. |
-| W3 Recording | Checking linked-source recovery, stale tabs, shortcuts and sustained capture. |
-| W4 Studio | Reconstructing named versions, relinking and independent track timing. |
-| W5 Intelligence | Testing local whisper.cpp against real English and multilingual weights and generated speech. |
-| W6 Communication | Extending share access, embedded player, branding, actions and analytics. |
-| W7 Design and access | Reviewing responsive layouts, accessibility and multi-browser journeys. |
-| W8 Operations | Verifying persistent live S3 media, packaging, Docker, access boundaries and recovery. |
+| W1 Recovery and media | All refs retrieved. Streaming packet windows and batched disk output, per-job retry snapshots, cross-tab protection. [Sixteen exported sync fixtures](docs/evidence/sync.txt), [10-minute, 1080p, 4K, over 4 GiB and failure checks](docs/evidence/export.json). |
+| W2 Audio | Linked stereo dynamics, gate, integrated loudness, peak-aware offline normalisation and worklet preview. [Studio](docs/studio.md) and FFmpeg comparisons in tests/audio.mjs and the browser suite. |
+| W3 Recording | Atomic multi-track recovery, stale-tab guards, device release, bounded writes and VP9 choice. Loaded VP8 tail check failed. See D-018. |
+| W4 Studio | [Version snapshots, relinking, clock offsets](docs/versions.md), linked retry resolution and undo tested with decoded pulses. |
+| W5 Intelligence | [Local model discovery, checksums, timing, confidence](docs/transcription.md), extractive highlights and timestamped actions. Real whisper.cpp and tiny English/multilingual runs on English speech. |
+| W6 Communication | [Team, public and secret links](docs/api.md), reviewer permissions, brand and action controls, iframe playback and engagement. Cross-workspace API and browser journeys tested. |
+| W7 Design and access | [Automated accessibility results](docs/evidence/accessibility.json), responsive timeline and multi-engine checks. WebKit private storage failure being addressed. |
+| W8 Operations | [S3, TLS, Compose, SQLite, PostgreSQL, upgrade and restore evidence](docs/infrastructure-verification.md). Credentials and physical hardware must be tested at deployment. |
 
 See [RESUME.md](RESUME.md) for commands. Older entries in BUILD_PROGRESS.md use the previous six-stream numbering.

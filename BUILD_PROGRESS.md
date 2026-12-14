@@ -41,3 +41,9 @@ npm run test:e2e
 ## Codex integration, 14 December 2026
 
 The original entries above are historical. Use [RESUME.md](RESUME.md) for the current branch and recovery instructions. Retrieved both original branch heads and the existing recovery tag, verified ancestry, tagged 05d134a and opened the separate integration branch. The recovered runtime install, type check, package and 75 Node tests passed. The benchmark failed at CDP process enumeration. The recovered sync check only reported measurements and did not assert them. See [defects](DEFECT_REGISTER.md) for reproduction and follow-up.
+
+### Integration checkpoint
+
+- Reconstructed the media, Studio, sharing and speech work on the original application. See [export measurements](docs/evidence/export.json) and [FFmpeg comparisons](docs/evidence/sync.txt). All 16 decoded MP4 and WebM fixtures passed. Maximum timing error was 1.1042 ms, including preservation of the intentional offset in the comparison. The recovered ten-minute 720p30 path delivered 18,000 frames and took 806.9 s under load.
+- The earlier benchmark had a quota-failure object that was never used. The revised one exercises the exporter with a write failure, cancellation, an actual closed tab, a concurrent tab, a later project edit and journal cleanup. All nine conditions passed. Validated a padded 4.27 GiB MP4 independently with FFmpeg.
+- Node integration on the 0.4.0-rc.1 worktree passed 98/98 with real local Whisper and rclone. Package smoke test passed. Chromium extension and WebKit failures and the VP8 capture tail miss are recorded in the [defect register](DEFECT_REGISTER.md).

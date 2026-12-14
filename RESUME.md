@@ -25,3 +25,7 @@ node scripts/bench-export.mjs --only 20s-mp4,20s-webm,20s-wav,1080p,4k,10m-mp4
 - Remote annotated tag `recovery-05d134a` pins the last recovered commit. Verify its peeled ID above before using it. GitHub denied the tag update/deletion ruleset (403). An independent read-only Git bundle was verified and supplied separately. Neither original branch was modified.
 - The sync corrections, streaming engine, jobs and benchmark script were present. The DSP module, audio tests, Studio version tests and corresponding features were absent. The baseline packaged and passed 75/75 Node tests on Node 24.22.3, Debian Chromium 156 and FFmpeg 7.1.5.
 - Follow [workstream status](WORKSTREAM_STATUS.md), [defects](DEFECT_REGISTER.md) and [progress](BUILD_PROGRESS.md). The historical 0.3 report describes an older build.
+
+## Integration checkpoint
+
+The browser and self-hosted candidate is 0.4.0-rc.1. The original Mac binary remains 0.3.0. See [raw sync](docs/evidence/sync.txt), [export data](docs/evidence/export.json), [recording limitations](DEFECT_REGISTER.md), [operational verification](docs/infrastructure-verification.md), [named versions](docs/versions.md) and [local models](docs/transcription.md). Test browser packages separately from managed desktop installations with extension restrictions.
