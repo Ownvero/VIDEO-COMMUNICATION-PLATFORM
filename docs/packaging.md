@@ -1,6 +1,6 @@
 # Packaging and verification
 
-Ownvero 0.4.0-rc.1 packages the same browser bundle for web and Chromium. The Mac app has its own build. Use a clean source checkout and a dedicated build account. The Linux RC check used Node 24.22.3, npm 11.19.1, Info-ZIP zip and unzip. Review changes to the lockfile, runtime notices and generated assets before sharing binaries. Configure trusted release signing separately.
+Ownvero 0.4.0-rc.2 packages the same browser bundle for web and Chromium. The Mac app has its own build. Use a clean source checkout and a dedicated build account. The Linux RC check used Node 24.22.3, npm 11.19.1, Info-ZIP zip and unzip. Review changes to the lockfile, runtime notices and generated assets before sharing binaries. Configure trusted release signing separately.
 
 ```sh
 npm ci
@@ -8,6 +8,8 @@ npm test
 npm run package
 node scripts/verify-package.mjs
 ```
+
+For a Linux build with the unsigned [Windows installer](windows.md), follow its native build and extraction checks, then run `OWNVERO_INCLUDE_WINDOWS=1 npm run package`. The Windows binary must have the same version and matching adjacent `.exe.sha256`. Verify a trusted external digest before executing any downloaded build. For the browser Studio package, see the [per-user offline installer and upgrade guide](install.md).
 
 Build and verify the [native Mac disk image](macos.md) first if required. The offline MP4 encoder and its WebKit bridge ship in the app bundle. The packaging command refreshes the web build and Chromium staging directory but does not rebuild a native image. If an existing image is present under the expected name its digest is included. Check that it came from the intended source revision. Use an empty artifacts directory for web-only builds.
 
@@ -17,11 +19,12 @@ Build and verify the [native Mac disk image](macos.md) first if required. The of
 | Ownvero-Chromium.zip | Unpacked Manifest V3 distribution. Extract locally and use Load unpacked in Chromium developer mode. It registers a toolbar launcher and keeps local media in the extension profile. Back up projects before removing the extension. |
 | extension/ | Unzipped Chromium test input, regenerated on each packaging run |
 | Ownvero-runtime.cdx.json | [CycloneDX inventory from npm](https://docs.npmjs.com/cli/v10/commands/npm-sbom/) of production JavaScript dependencies, including the optional database driver. The browser bundle is a subset. |
-| SHA256SUMS | SHA-256 digests for the two archives, runtime inventory and optional Ownvero-macOS-universal.dmg |
+| Ownvero-0.4.0-rc.2-windows-x64-setup.exe | Optional unsigned Windows 11 x64 evaluation recorder. Cross-built and inspected on Linux only. |
+| SHA256SUMS | SHA-256 digests for both archives, runtime inventory and included native packages |
 
 Run `shasum -a 256 -c SHA256SUMS` inside the artifacts directory to check an unchanged distribution against a trusted checksum file. A hash alone cannot establish who published a file. Sign releases and distribute checksums over an authenticated channel. Do not publish an ad hoc signed build as a notarized application.
 
-The verification script is intended for artifacts built from trusted source. It extracts the two archives outside the project, checks the extension manifest and static assets, imports the bundled PostgreSQL driver and starts the packaged server with disposable loopback storage. It runs the packaged CLI with synthetic media, compares the downloaded bytes and checks that revocation prevents another request. Run browser, native MP4, database and [speech inference](transcription.md#verification) checks separately. The Windows archive-tool path and cross-platform byte reproducibility remain unverified.
+The verification script is intended for artifacts built from trusted source. It extracts the two archives outside the project, verifies the extracted file inventory, installs twice into an isolated home, checks the extension manifest and static assets, imports the bundled PostgreSQL driver and starts the packaged server with disposable loopback storage. It runs the packaged CLI with synthetic media, compares the downloaded bytes and checks that revocation prevents another request. Run browser, native MP4, database and [speech inference](transcription.md#verification) checks separately. The Windows archive-tool path and cross-platform byte reproducibility remain unverified.
 
 ## Running without network access
 

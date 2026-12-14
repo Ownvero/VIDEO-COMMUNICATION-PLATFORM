@@ -41,6 +41,41 @@ async function extract(file, name) {
 try {
   const web = await extract(expected[0], "web");
   const extension = await extract(expected[1], "extension");
+  const verify = () =>
+    execFileSync(process.execPath, ["tools/install.mjs", "--verify"], {
+      cwd: web,
+      encoding: "utf8",
+    });
+  console.log(verify().trim());
+  // Check idempotent installation from a real extracted package into an
+  // isolated profile, never the operator's home.
+  const home = join(temp, "home");
+  await mkdir(home);
+  for (let i = 0; i < 2; i++)
+    execFileSync(process.execPath, ["tools/install.mjs", "--install-only"], {
+      cwd: web,
+      env: {
+        HOME: home,
+        USERPROFILE: home,
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+      },
+      encoding: "utf8",
+    });
+  assert.deepEqual(
+    await readFile(
+      join(
+        home,
+        ".ownvero",
+        "studio",
+        "releases",
+        JSON.parse(await readFile(join(web, "package.json"), "utf8")).version,
+        "dist",
+        "app.js",
+      ),
+    ),
+    await readFile(join(web, "dist", "app.js")),
+  );
   assert.deepEqual(
     await readFile(join(assets, expected[2])),
     await readFile(join(web, expected[2])),

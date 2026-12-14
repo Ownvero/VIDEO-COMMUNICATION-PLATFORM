@@ -13,7 +13,7 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, relative, sep } from "node:path";
 
 const output = resolve("artifacts");
 const webZip = "Ownvero-self-hosted.zip",
@@ -150,6 +150,10 @@ try {
   }
   await copy("dist/sw.js", web);
   await copy("scripts/Start Ownvero.command", web, "Start Ownvero.command");
+  for (const ext of ["cmd", "command", "sh"]) {
+    const name = "Install Ownvero." + ext;
+    await copy("scripts/" + name, web, name);
+  }
   await copy("extension/manifest.json", extension, "manifest.json");
   await copy("extension/launch.js", extension, "launch.js");
   await writeFile(
@@ -185,6 +189,7 @@ try {
     await copy("server/" + name + ".mjs", web);
   for (const name of [
     "handoff",
+    "install",
     "license",
     "mcp",
     "ownvero",
@@ -195,6 +200,23 @@ try {
   ])
     await copy("tools/" + name + ".mjs", web);
   for (const report of [
+    ...[
+      "1080p30",
+      "1080p60",
+      "2160p30",
+      "2160p60",
+      "720p30",
+      "720p30-600s",
+      "720p30--recover",
+      "720p30--software",
+      "720p60",
+    ].map((name) => "rc2/capture/" + name + ".json"),
+    "rc2/service.txt",
+    "rc2/capture/status.txt",
+    "rc2/capture/quality-test-active.png",
+    "rc2/capture/quality-test.png",
+    "rc2/capture/quality-test-mobile.png",
+    "rc2/capture-checks.jsonl",
     "export.json",
     "infrastructure.txt",
     "recording-comparisons.json",
@@ -206,6 +228,8 @@ try {
     "developer",
     "handoff",
     "infrastructure-verification",
+    "install",
+    "library",
     "licensing",
     "object-storage",
     "operations",
@@ -247,7 +271,10 @@ try {
     `Ownvero ${pkg.version} · Self-hosted Studio
 
 Extract to a new private directory. Use Node.js 22.22 or later.
-Run "node server/index.mjs" from this directory, then open
+For a per-user installation on this machine, double-click Install Ownvero.cmd
+(Windows), Install Ownvero.command (Mac), or run sh "Install Ownvero.sh"
+(Linux). See docs/install.md before upgrading or moving an existing library.
+For portable mode, run "node server/index.mjs" from this directory and open
 http://127.0.0.1:4173/ in your browser. No npm installation, network
 connection or build is needed once Node is installed.
 On macOS you can also double-click "Start Ownvero.command".
@@ -271,6 +298,23 @@ command line tools and docs/transcription.md for optional local speech tools.
   await writeFile(join(web, "THIRD-PARTY-NOTICES.txt"), serverLicenses);
   await writeFile(join(web, sbomName), format(sbom));
   await writeFile(join(output, sbomName), format(sbom));
+  // Only the explicitly staged release tree belongs in this inventory.
+  const inventory = { version: pkg.version, files: {} };
+  const paths = [];
+  for (const entry of await readdir(web, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (entry.isFile())
+      paths.push(
+        relative(web, join(entry.parentPath, entry.name)).split(sep).join("/"),
+      );
+  }
+  for (const path of paths.sort())
+    inventory.files[path] = createHash("sha256")
+      .update(await readFile(join(web, path)))
+      .digest("hex");
+  await writeFile(join(web, "inventory.json"), format(inventory));
   await zip(web, webZip);
   await zip(extension, extensionZip);
   await rm(join(output, "extension"), { recursive: true, force: true });
@@ -286,6 +330,18 @@ command line tools and docs/transcription.md for optional local speech tools.
     )
   )
     assets.push(mac);
+  if (process.env.OWNVERO_INCLUDE_WINDOWS === "1") {
+    const installer = "Ownvero-" + pkg.version + "-windows-x64-setup.exe";
+    const bytes = await readFile(join(output, installer));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    if (
+      bytes.readUInt16LE(0) !== 0x5a4d ||
+      (await readFile(join(output, installer + ".sha256"), "utf8")).trim() !==
+        sha + "  " + installer
+    )
+      throw Error("Rebuild and verify the Windows installer before packaging.");
+    assets.push(installer);
+  }
   const sums = [];
   for (const file of assets.sort())
     sums.push(
