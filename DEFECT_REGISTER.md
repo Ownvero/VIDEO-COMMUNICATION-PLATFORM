@@ -1,0 +1,10 @@
+# Defect register
+
+Open and resolved defects found while completing V1. Each entry names the observed behaviour, the evidence and the state. "Environment" marks an issue of the test host rather than the product. Severity: **S1** data loss or false success, **S2** broken workflow, **S3** degraded behaviour, **S4** cosmetic or tooling.
+
+| ID | Severity | Area | Observed | Evidence | State |
+| --- | --- | --- | --- | --- | --- |
+| D-001 | S4 · Environment | Tests | Playwright 1.66.0 expects Chromium build 1259. Hosts with another preinstalled build fail every browser test before running. | `tests/gif.mjs` failed with a missing executable on Linux. | Resolved: `OWNVERO_CHROMIUM` selects a local browser for the config, GIF test, extension test and capture scripts. |
+| D-002 | S4 · Environment | Tests | On a host without a locale, Chromium on Linux saves any non-ASCII download name as an extensionless file called `download`. The extension journey failed because a recording title contains "·". | Isolated MV3 page: `Café 東京.webm` became `download` with `LANG` unset and kept its name with `LANG=C.UTF-8`. | Resolved for tests: the browser receives `C.UTF-8` when the host has no `LANG`. A desktop session normally has a UTF-8 locale. |
+| D-003 | S3 | Downloads | Titles reach the download attribute without removing bidirectional overrides or invisible format characters, which can disguise an extension. | Chromium replaced U+202E with `_` in an isolated check. | Resolved: `safeFileName` strips controls and format characters and folds Unicode spaces. Unit test `tests/filename.mjs`. |
+| D-004 | S2 · Capability | Export | The precise MP4 journeys only check the fallback on Linux Chromium builds without an AAC encoder. `AudioEncoder.isConfigSupported` is false for `mp4a.40.2` at 44.1 and 48 kHz on Chrome for Testing 158 (Linux). | Capability probe in this session. Both precise journeys annotated "H.264/AAC unavailable". | Open: addressed by the streaming export engine (Opus and WebM paths). |

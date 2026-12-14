@@ -1,0 +1,39 @@
+# V1 completion progress
+
+Working log for the V1 functional candidate on branch `claude/festive-cori-fqhjz4`. Started from checkpoint `f1101cc` (0.3.0). [BUILD_STATUS.md](BUILD_STATUS.md) remains the feature register; this file records what each session did, what it verified and how to continue.
+
+## Session 2026-12-14 (Linux container)
+
+### Host
+
+Linux 6.18 x86_64, 4 vCPU, 15 GiB RAM, no GPU, no display. Node 22.23.5, npm 10.9.9, Chrome for Testing 158.0.8127.88 (headless), FFmpeg/ffprobe, Rust, Go, Docker client. No Swift, Xcode, Windows, Android SDK or physical capture devices. No hardware video encoder is exposed to Chromium here.
+
+### Recovery
+
+- Remote `main` and the development branch both pointed at `f1101cc`. No advanced work existed beyond the checkpoint.
+- `npm ci --ignore-scripts`, `npm run build` and `npm run package` succeeded. The Chromium ZIP, self-hosted ZIP and CycloneDX file reproduced the 0.3.0 SHA-256 values in [docs/release.md](docs/release.md) byte for byte before any change.
+- Node suite: 67 of 67 passed once Playwright could find a browser ([D-001](DEFECT_REGISTER.md)).
+- Chromium journeys: 25 are defined without speech configuration. 25 passed after [D-002](DEFECT_REGISTER.md). The 26th (real local Whisper) needs a whisper.cpp CLI and model.
+- Native Mac checks (ten editor checks) need macOS and Swift: **blocked on this host**.
+- Both precise MP4 journeys only checked the fallback here ([D-004](DEFECT_REGISTER.md)).
+
+### Workstreams
+
+| Workstream | Scope | State |
+| --- | --- | --- |
+| W1 Export engine | Streaming muxers, chunked audio mixing, disk-backed output, resolution/frame-rate presets, background jobs, output verification | In progress |
+| W2 Audio | Loudness measurement and normalisation, compressor, noise reduction | Planned |
+| W3 Transcription | Local whisper.cpp build, model manager, confidence, multilingual | Planned |
+| W4 Sharing | Compose execution, S3-compatible live media, upload during recording | Planned |
+| W5 Linux capture | XDG portal and PipeWire recorder | Planned |
+| W6 Studio | Named versions, relinking, track offsets | Planned |
+
+## Continuation
+
+```sh
+git fetch origin claude/festive-cori-fqhjz4 && git checkout claude/festive-cori-fqhjz4
+npm ci --ignore-scripts && npm run package
+export OWNVERO_CHROMIUM=/path/to/chrome   # only if Playwright's own build is absent
+TEST_GIF_BROWSER=1 npm test
+npm run test:e2e
+```
