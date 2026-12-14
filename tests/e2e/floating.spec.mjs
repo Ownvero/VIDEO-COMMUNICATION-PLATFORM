@@ -39,3 +39,45 @@ test("detached controls share the recorder and close safely without losing a tak
   await expect(button(page, "Play")).toBeEnabled();
   await expect.poll(() => second.isClosed()).toBe(true);
 });
+
+if (process.env.TEST_DOCUMENT_PIP === "1") {
+  test("Document Picture-in-Picture operates the live take and releases the child on stop", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    expect(await page.evaluate(() => !!window.documentPictureInPicture)).toBe(
+      true,
+    );
+    await page.getByLabel("Recording mode").selectOption("Audio");
+    await button("Start recording").click();
+    await button("Float controls").click();
+    await expect(button("Close floating controls")).toBeVisible();
+    const controls = await page.evaluateHandle(() =>
+      window.documentPictureInPicture.window.document.querySelector("main"),
+    );
+    const act = (label) =>
+      controls.evaluate((main, label) => {
+        const button = Array.from(main.querySelectorAll("button")).find(
+          (b) =>
+            (b.getAttribute("aria-label") || b.textContent.trim()) === label,
+        );
+        if (!button || button.disabled) throw Error("Missing " + label);
+        button.click();
+      }, label);
+    await act("Mark chapter");
+    await expect(button("Mark chapter")).toHaveText("1");
+    await act("Pause");
+    await expect(page.getByRole("heading", { name: "Paused" })).toBeVisible();
+    await act("Resume");
+    await expect(
+      page.getByRole("heading", { name: "Recording", exact: true }),
+    ).toBeVisible();
+    await page.waitForTimeout(1500);
+    await act("Stop");
+    await expect(button("Play")).toBeEnabled();
+    await expect
+      .poll(() => page.evaluate(() => !!window.documentPictureInPicture.window))
+      .toBe(false);
+  });
+}
