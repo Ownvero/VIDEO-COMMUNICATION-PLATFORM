@@ -188,3 +188,48 @@ an apparent gap over 40 ms. The source data cannot independently distinguish
 all actual missing samples from delayed delivery. Preserve the originals
 during testing. Hardware and long-run validation remain open. The 50 ms live
 capture spread criterion is independent of Ownvero's 2.5 ms export gate.
+
+
+Pulse clock comparison on a separate quiet rig, 12:35:01 to 12:38:04 UTC
+
+The released internal archive was left intact. Variant A was the installed
+binary verified against its checksum above. Variant B was compiled in a
+temporary directory from the same source, changing only the capture pipeline
+from slave-method=re-timestamp to slave-method=none. The B build identified
+itself as sample-position-experiment. Its binary SHA-256 was
+95165477b983a9b704b952b40eb10faee87279d57af3b541218c26490f56d2da.
+
+One private, continuously running backend used both test-only xdpw patches.
+The standard flash/beep generation command was extended to 300 seconds for
+the full set of trials. Source MP4 SHA-256 was
+a57aa1b2435a13bd923c7e77132790de10f6c67361c8a823d25893a9d5a47dc5.
+After a 20-second settle, each variant captured one 14-second desktop audio
+control (Ac, Bc). Three four-session microphone and desktop audio trials per
+variant followed in the order below using the same 4.3 s initial capture,
+three 1.7 s pauses and 3.4 s resumed intervals as native/linux/test.sh.
+All eight journals reached complete with full decoding and no skipped segments.
+
+The unmodified rig/sync.py measured offsets. Gates stayed at >=10 matched
+events, <=50 ms spread, and for paused runs <=100 ms absolute offset with
+four sessions lasting 12.5 to 15.5 s after joining. Drops and repeats are
+videorate counters. Desktop timing steps are differences exceeding 40 ms
+from 96 ms between adjacent FLAC blocks in retained source fragments.
+
+Order    Matched    Spread_ms    Abs_ms    Seconds    Drops    Repeats    Desktop_PTS_steps_over_40ms
+Ac            13          5.4      10.4     14.067       1         3    n/a
+Bc            13         33.4      29.4     14.067       0         2    n/a
+A1            13         38.0      67.0     14.033       1         8    [48]
+B1            13         68.0      34.6     14.000       6        11    []
+B2            13         34.6      24.0     13.933       5        10    []
+A2            12         24.0      47.4     13.933       4        10    []
+A3            13         83.3      98.0     14.067       4        13    [64]
+B3            12         62.7      33.3     13.900       3         8    []
+
+Both controls passed. A1 and A2 passed while A3 failed. B2 passed while
+B1 and B3 failed. The experimental clock eliminated measured FLAC timestamp
+steps in these takes, yet its video-to-audio spread passed less often.
+A1 passed despite a 48 ms timestamp step. No source events were smoothed
+or removed. These results do not justify switching clocks or ignoring gaps.
+The test Pulse server recorded seven out-of-buffer warnings. A second
+reference clock on a physical system is needed to localize delivery jitter.
+The installed build stays unchanged and the pause gate remains open.
