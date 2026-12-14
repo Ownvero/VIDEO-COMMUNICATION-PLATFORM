@@ -773,16 +773,18 @@ test("Six simultaneous team uploads enforce workspace quotas and return each act
   );
 });
 
-test("Valid users behind one proxy remain independent of failed sign-ins and stale sessions", async (t) => {
+test("Successful logins preserve the shared failed-attempt budget and rotate stale sessions", async (t) => {
   const key = randomId();
   const { call } = await setup(t, { PUBLISH_KEY: key });
-  for (let i = 0; i < 12; i++)
-    await call("POST", session, { key: randomId() }, {}, 401);
-  await call("POST", session, { key: randomId() }, {}, 429);
+  for (let i = 0; i < 12; i++) await call("POST", session, { key });
   const first = { cookie: (await call("POST", session, { key })).cookie };
   const second = {
     cookie: (await call("POST", session, { key }, first)).cookie,
   };
   await call("GET", shares, undefined, first, 401);
   await call("GET", shares, undefined, second);
+  for (let i = 0; i < 12; i++)
+    await call("POST", session, { key: randomId() }, {}, 401);
+  await call("POST", session, { key: randomId() }, {}, 429);
+  await call("POST", session, { key }, {}, 429);
 });

@@ -46,7 +46,7 @@ export class PublicationJobs {
   async status(user, id) {
     // Read job and token together, so a commit during polling can never
     // falsely return an unpublished job with no row in the queue.
-    const row = await this.store.owned(user, id, true);
+    const row = await this.store.owned(user, id, "job");
     if (row.token) {
       check(!row.expiresAt || row.expiresAt > Date.now(), 404, "Not found.");
       return {
@@ -78,7 +78,7 @@ export class PublicationJobs {
   }
 
   async enqueue(user, id) {
-    const row = await this.store.owned(user, id, true);
+    const row = await this.store.owned(user, id, "job");
     if (row.token || (row.attempts != null && !row.failure))
       return this.status(user, id);
     const approval = this.store.options.keys.size
@@ -86,7 +86,7 @@ export class PublicationJobs {
       : "loopback";
     check(approval, 403, "Sign in again to publish.");
     return this.store.exclusive(id, async () => {
-      const current = await this.store.owned(user, id, true);
+      const current = await this.store.owned(user, id, "job");
       if (current.token || (current.attempts != null && !current.failure))
         return this.status(user, id);
       check(current.size === current.offset, 409, "Missing upload parts.");
@@ -110,19 +110,29 @@ export class PublicationJobs {
   }
 
   wake(ms = 0) {
-    if (!this.store.options.publicationWorker || this.stopping || this.active)
+    if (!this.store.options.publicationWorker || this.stopping) return;
+    // Only startup and enqueue wake an idle worker. If a new job arrives
+    // during the final query, rescan before going to sleep.
+    if (this.active) {
+      this.rescan = true;
       return;
+    }
+    if (this.soon && ms === 0) return;
     clearTimeout(this.timer);
+    this.soon = ms === 0;
     this.timer = setTimeout(() => {
+      this.soon = false;
       this.active = this.work()
         .catch(() => {
           console.warn(
             "Publication queue unavailable. Check database and media storage.",
           );
+          return 2000;
         })
-        .finally(() => {
+        .then((wait) => {
           this.active = undefined;
-          this.wake(2000);
+          if (this.rescan) this.wake();
+          else if (wait !== undefined) this.wake(wait);
         });
     }, ms).unref();
   }
@@ -135,17 +145,24 @@ export class PublicationJobs {
 
   async work() {
     while (!this.stopping) {
+      this.rescan = false;
       const jobs = await this.store
         .query(
-          `SELECT upload FROM publication_jobs
-        WHERE failure IS NULL AND available<=? ORDER BY available, upload LIMIT 16`,
+          `SELECT upload,available FROM publication_jobs
+        WHERE failure IS NULL ORDER BY available,upload LIMIT 16`,
         )
-        .all(Date.now());
-      const id = jobs.find(
-        ({ upload }) => !this.store.busy.has(upload),
-      )?.upload;
-      if (!id || this.stopping) return;
-      await this.store.exclusive(id, () => this.run(id));
+        .all();
+      if (!jobs.length || this.stopping) return;
+      const now = Date.now();
+      const job = jobs.find(
+        ({ upload, available }) =>
+          available <= now && !this.store.busy.has(upload),
+      );
+      if (!job)
+        return jobs[0].available > now
+          ? Math.min(300000, jobs[0].available - now)
+          : 2000;
+      await this.store.exclusive(job.upload, () => this.run(job.upload));
     }
   }
 

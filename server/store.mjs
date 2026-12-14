@@ -195,12 +195,14 @@ export class Store {
       return { id, offset: 0 };
     });
   }
-  async owned(user, id, withJob = false) {
+  async owned(user, id, detail) {
+    // Keep large captions out of offset checks and repeated job polling.
+    const fields = 'id,workspace,actor,token,size,"offset","expiresAt",touched';
     const row = await this.query(
-      withJob
-        ? `SELECT uploads.*, j.attempts, j.available, j.failure FROM uploads
+      detail === "job"
+        ? `SELECT ${fields}, j.attempts, j.available, j.failure FROM uploads
           LEFT JOIN publication_jobs j ON j.upload=uploads.id WHERE workspace=? AND id=?`
-        : "SELECT * FROM uploads WHERE workspace=? AND id=?",
+        : `SELECT ${detail === "full" ? "*" : fields} FROM uploads WHERE workspace=? AND id=?`,
     ).get(user.workspace, id);
     check(
       row &&
@@ -292,7 +294,7 @@ export class Store {
     return this.exclusive(id, () => this.finalize(user, id));
   }
   async finalize(user, id) {
-    const row = await this.owned(user, id);
+    const row = await this.owned(user, id, "full");
     if (row.token) return present(await this.find(row.token));
     check(row.size === row.offset, 409, "Missing upload parts.");
     await validateFile(this.path(id), row);

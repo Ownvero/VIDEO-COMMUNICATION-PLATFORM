@@ -181,14 +181,16 @@ export function accessControl(options) {
     const bucket = attempts.get(key);
     if (!bucket || bucket.until <= now) {
       if (attempts.size >= 10000) attempts.delete(attempts.keys().next().value);
-      attempts.set(key, { until: now + 60000, count: 1 });
-      return;
+      const next = { until: now + 60000, count: 1 };
+      attempts.set(key, next);
+      return next;
     }
     check(
       ++bucket.count <= max,
       429,
       "Too many attempts. Please wait a minute.",
     );
+    return bucket;
   }
   function get(req, name) {
     const key = cookieValue(req, name);
@@ -268,11 +270,12 @@ export function accessControl(options) {
       return get(req, publisher)?.user;
     },
     login(req, res, key) {
+      // Check before looking up credentials, even when a key would match.
+      // Successful logins return their slot to the shared proxy's budget.
+      const budget = rateLimit(req, "login", 12);
       const user = typeof key === "string" && options.keys.get(digest(key));
-      // A shared reverse proxy must not lock out every account after
-      // twelve valid logins. Keep the failed-attempt limit per peer.
-      if (!user) rateLimit(req, "login", 12);
       check(user, 401, "Invalid publishing key.");
+      budget.count--;
       sessions.delete(digest(cookieValue(req, publisher) || ""));
       issue(res, { user });
       return user;
