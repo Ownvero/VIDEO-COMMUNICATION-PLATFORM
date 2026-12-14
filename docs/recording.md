@@ -6,6 +6,12 @@ Choose **Screen**, **Screen + camera**, **Camera** or **Audio** in the library. 
 
 For a screen demo, close private windows, silence notifications and choose the smallest suitable source in the browser picker. Share a different tab or window from the recorder to keep your notes, controls and preview out of the recording. Shared audio is optional and some browsers or picker choices supply none. Watch for the warning and check the individual meters. Use headphones to reduce feedback.
 
+## Upload while recording
+
+**Upload to this server while recording** is off by default and appears in Recording settings of the web Studio. When on, the recorder sends each one-second fragment of a combined take to this Ownvero server after storing it on the device. The server keeps a private staging copy that nobody can view. The recording window shows how much was sent, or that fragments are queued while offline. Sending resumes when the connection returns, after a reload or in a later session.
+
+When recording stops, the server compares its copy with the local journal. **Share** then publishes the final file from the staged copy, sending only a changed header, when the take is unedited. Edited projects are rendered and uploaded as usual. Moving a take to the bin and deleting it permanently, discarding recovered fragments or publishing deletes the staged copy. Unused staging is deleted after seven days. Separate tracks are not staged. You need publishing access on the server.
+
 ## Crop and cover sensitive details
 
 1. Turn on **Frame, mask and draw** for a video mode and press **Start recording**. Grant access to the intended inputs. The browser receives the full selected source during preview. Ownvero waits for confirmation before starting the recorder.

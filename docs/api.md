@@ -2,7 +2,7 @@
 
 [TypeScript payloads](../src/contracts.ts) and the [wire contract](protocol.md) define the current format. Serve the browser and API from the same origin. Local HTTP is limited to the loopback interface. Network installations use an HTTPS reverse proxy. Browser mutations require `X-Ownvero: 1`. JSON requests use `Content-Type: application/json`. Send cookies with requests. Keep keys, tokens and cookies out of logs. No CORS endpoints exist.
 
-Successful JSON operations return HTTP 200. Errors return `{"error":"…"}`. Handle 400 for invalid data, 401 for missing access, 403 for denied actions or origin failures, 404 for missing, expired or inaccessible records, 409 for conflicts, 413 for size limits, 415 for unsupported media or content types, 416 for ranges, 429 for rate limits, 503 for saturated password workers and 507 for storage limits. Retry only transient failures. The per-minute limits per socket peer are 12 logins, 15 password attempts, 60 upload starts and 60 discussion writes. Behind a reverse proxy these limits are shared by its users.
+Successful JSON operations return HTTP 200. Errors return `{"error":"…"}`. Handle 400 for invalid data, 401 for missing access, 403 for denied actions or origin failures, 404 for missing, expired or inaccessible records, 409 for conflicts, 413 for size limits, 415 for unsupported media or content types, 416 for ranges, 429 for rate limits, 503 for saturated password workers or unavailable [media object storage](object-storage.md#live-media-in-s3-compatible-storage) and 507 for storage limits. Retry only transient failures. The per-minute limits per socket peer are 12 logins, 15 password attempts, 60 upload starts and 60 discussion writes. Behind a reverse proxy these limits are shared by its users.
 
 ## Publisher sessions
 
@@ -23,6 +23,8 @@ Roles are configured by the operator. Owners manage their entire workspace. Publ
 4. When offset equals size, POST `{}` to `/api/uploads/{id}/complete`. Repeating finalization returns the same Share and token. Only a complete, validated upload gets a viewer URL at `/s/{token}`. Use `?t=12.5` for a start time in seconds.
 5. GET `/api/shares` to list managed, active Share records. DELETE `/api/shares/{token}` to revoke access, remove comments and queue file deletion. This does not remove the local project or any copies already obtained by viewers.
 
+With [object storage](object-storage.md#live-media-in-s3-compatible-storage) configured, a PATCH can return 503 while the store is unreachable. The cursor does not move. Read the offset and retry later. Media reads behave the same with either backend.
+
 An example Publication for the WebM fixture in tests follows.
 
 ```json
@@ -38,6 +40,25 @@ An example Publication for the WebM fixture in tests follows.
 ```
 
 Supply an optional `password` of 8–256 characters over HTTPS. Omitted or empty passwords create unlisted links. Omit expiry or send 0 to use server retention. Positive `expiresIn` values count seconds from finalization and respect the server cap. Responses use Unix milliseconds for timestamps. Titles allow 256 characters, cues allow 8,192 characters each, and the complete publication metadata must fit 2 MiB. Accepts up to 20,000 cues, 24 hours and 20 GiB per upload. Use audio or video MP4 or WebM. Verify playback in target browsers before sending a link. Duration and cue content come from the publisher.
+
+## Staging while recording
+
+Studio can send fragments while a recording continues when the publisher turns on **Upload to this server while recording**. The server keeps them as private staging. **No route serves staged bytes**, including to their owner. A staging ID is not a share token. Staging requires publisher access. It belongs to the creating actor, and workspace owners can manage it. Staged bytes count toward the workspace quota and stay on the local media volume with either backend.
+
+| Method and path | Input and result |
+| --- | --- |
+| POST /api/staging | Send `{mime}` with a WebM or MP4 type. Returns `{id,offset,sealed}`. Shares the upload start limit. |
+| GET /api/staging/{id} | Returns the current `{id,offset,sealed}`. |
+| PATCH /api/staging/{id} | Raw bytes with `Upload-Offset`, 1 byte to 4 MiB, as for uploads. Returns the new cursor. 409 after sealing or for a different offset. |
+| POST /api/staging/{id}/seal | Send `{size,digest}` once the recording stops. Returns `sealed:true` when the stored bytes match. 409 otherwise. |
+| POST /api/staging/{id}/publish | Send a Publication plus `source:{skip,head,digest}`. Returns `{id,offset}` for an ordinary upload. |
+| DELETE /api/staging/{id} | Deletes the staged bytes. Use when a take is discarded. |
+
+`digest` is the lowercase hexadecimal SHA-256 of the concatenated binary SHA-256 digests of consecutive 4 MiB blocks. A browser can compute it from Blob slices. Publish builds the final container from `head`, a base64 prefix of up to 256 KiB, followed by the sealed bytes from offset `skip`. The Publication `size` must match. The server checks the digest of the whole result before copying it into an upload. This allows a WebM header to gain its duration without sending the recording again. A mismatch returns 409 and the client sends the file as a normal upload. The publish request uses the idempotency key `staging_{id}`. Repeating it after a lost response returns the same upload. Successful publication deletes the staging.
+
+The returned upload still needs POST `/api/uploads/{id}/complete` before a viewer link exists, with the usual container checks. The Studio performs both steps only after **Publish link** in the Share dialog. Staging idle for seven days is deleted during maintenance. Audit events are `staging.created`, `staging.sealed`, `staging.published` and `staging.deleted`.
+
+Playback before completion is not available. A staged prefix is never served, even when it would decode, because the server does not parse WebM clusters to establish a decodable boundary.
 
 ## Viewer access and review
 
