@@ -21,7 +21,17 @@ When two tabs edit the same local project, the first committed change wins. The 
 
 For a recording with separate tracks, expand **Canvas → Linked tracks → Track timing**. Enter a whole number from −5000 to +5000 milliseconds and press Enter. A positive number delays a track. For example, if speech arrives 120 ms before the matching picture, enter **120** for the microphone. If the camera lags by 80 ms, enter **−80** for the camera.
 
-Timing is applied to each linked source before the timeline cuts. The setting applies to that role throughout the cut. Outside the available track duration, sound is silent and the camera overlay disappears. Moving a track can expose material from just before or after a trim. Check each boundary and regenerate captions as necessary. Preview and standard real-time export follow browser playback clocks. Use WAV or frame-by-frame export for deterministic mixdown. A fixed offset cannot correct accumulating clock drift.
+These defaults apply to all files of the same role in the current cut. To adjust one microphone, camera or shared audio file separately, open **Individual files** and enter a whole number from −10000 to +10000 ms. This value replaces its role default. Entering zero keeps the original source clock even when the default changes. Clear the field and press Enter to follow the default again. A replacement file inherits the timing of the source it replaces in the affected cuts.
+
+Timing is applied to each linked source before the timeline cuts. Outside the available track duration, sound is silent and the camera overlay disappears. Moving a track can expose material from just before or after a trim. Check each boundary and regenerate captions as necessary. Preview and standard real-time export follow browser playback clocks. Use WAV or frame-by-frame export for deterministic mixdown. A fixed offset cannot correct accumulating clock drift.
+
+## Opening alternate v1 projects
+
+RC3 reads both formats of v1 editable archives and local projects. Earlier per-file offsets in seconds become millisecond adjustments under **Individual files**. Studio carries these values through version restore, undo, relinking and archive import, including changes to the internal file IDs. The existing role defaults retain their ±5 second range. Imported file adjustments retain the full ±10 second range. Mixing both formats of per-file timing in the same edit, referring to unknown tracks or exceeding the limits causes archive import to fail.
+
+Some previous builds allowed same-named versions with different IDs. Studio preserves both edits and adds a numeric suffix to later duplicates, skipping names already in use. Duplicate IDs and duplicate names without legacy IDs are rejected. Local conversion leaves the on-disk record intact until an ordinary save. Keep a private backup before using the converted project in another editor. Older builds may ignore the new timing fields.
+
+Use [Sound in browser exports](rc3-audio.md) for optional delivery processing. Profiles leave the project mix, file timing and named versions unchanged.
 
 ## Verification on Linux
 
@@ -32,9 +42,11 @@ On 14 December 2026, Chromium 156 and the independent FFmpeg decoder reproduced 
 | MP4 with H.264 and Opus, speech delayed 300 ms and shared audio advanced 250 ms | 0.550 s, 1.250 s | 0.550 s, 1.250 s |
 | WebM with VP9 and Opus, legacy job retried after replacing the microphone | 0.750 s, 1.500 s | 0.750 s, 1.500 s |
 
+RC3 imported a separate alternate v1 archive with a delayed microphone and camera, advanced shared audio and two versions named Draft. The browser preview showed the expected camera frame. FFmpeg measured the precise MP4 impulses at 0.550 s and 1.250 s. Restoring Draft (2) moved both audio tracks outside the cut by ±10 seconds and the exported WAV carried no impulses. Undo restored the earlier timing.
+
 The WAV samples matched the requested positions at 44.1 kHz. With a 500 ms camera delay, Chromium decoded the expected red camera over the blue screen at 1.2 s in the preview and exported MP4. The retry test also checks the old microphone impulse at 0.250 s is absent. To repeat after building the app, install FFmpeg on PATH and run the following commands.
 
 ```sh
-node --experimental-strip-types --test tests/versions.mjs tests/track-time.mjs
+node --experimental-strip-types --test tests/versions.mjs tests/track-time.mjs tests/legacy-project.mjs
 npm run test:e2e -- studio-versions
 ```

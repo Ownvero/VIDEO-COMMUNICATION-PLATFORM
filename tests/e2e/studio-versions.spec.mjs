@@ -649,3 +649,65 @@ test("alternate v1 offsets and same-named versions survive archive remapping, pr
   await expect(button(page, "Play")).toBeEnabled();
   await expectPeaks([0.25, 1.25]);
 });
+
+test("existing alternate v1 library and undo rows upgrade without changing source media or blocking edits", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await upload(page, await linkedArchive());
+  await expect(button(page, "Play")).toBeEnabled();
+  await click(page, "Back to library");
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open("ownvero");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction(
+            ["projects", "history"],
+            "readwrite",
+          );
+          const projects = tx.objectStore("projects");
+          const request = projects.getAll();
+          request.onsuccess = () => {
+            const [p] = request.result;
+            const mic = p.sources[0].tracks.mic;
+            const before = { ...p.edit, offsets: { [mic]: -0.1 } };
+            p.edit.offsets = { [mic]: 0.5 };
+            p.versions = [
+              { id: "one", name: "Rough", created: 1, edit: before },
+              { id: "two", name: "Rough", created: 2, edit: p.edit },
+            ];
+            projects.put(p, p.id);
+            tx.objectStore("history").put([before], p.id);
+          };
+          tx.onabort = () => reject(tx.error);
+          tx.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await page.reload();
+  await page.locator("article .open").click();
+  await expect(button(page, "Play")).toBeEnabled();
+  await page.getByText("Track timing", { exact: true }).click();
+  await page.getByText(/Individual files/).click();
+  const microphone = page.getByLabel(/Microphone \d+ · Microphone/);
+  await expect(microphone).toHaveValue("500");
+  await click(page, "Undo");
+  await expect(microphone).toHaveValue("-100");
+  await microphone.fill("");
+  await microphone.press("Enter");
+  await page.getByLabel("Microphone offset (ms)").fill("250");
+  await page.getByLabel("Microphone offset (ms)").press("Enter");
+  await saved(page);
+  const wav = await download(page, "WAV");
+  expect(wav.readInt16LE(44 + 4 * 22050)).toBeGreaterThan(10000);
+  await page.reload();
+  await page.locator("article .open").click();
+  await click(page, "Edit history");
+  await expect(button(page, "Restore Rough (2)")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
