@@ -7,10 +7,10 @@ Integration branch `codex/ownvero-rc` · baseline tag `recovery-05d134a` · 14 D
 | W1 Recovery and media | All refs retrieved. Streaming packet windows and batched disk output, per-job retry snapshots, cross-tab protection. [Sixteen exported sync fixtures](docs/evidence/sync.txt), [10-minute, 1080p, 4K, over 4 GiB and failure checks](docs/evidence/export.json). |
 | W2 Audio | Linked stereo dynamics, gate, integrated loudness, peak-aware offline normalisation and worklet preview. [Studio](docs/studio.md) and FFmpeg comparisons in tests/audio.mjs and the browser suite. |
 | W3 Recording | Atomic multi-track recovery, stale-tab guards, device release, bounded writes and VP9 choice. Loaded VP8 tail check failed. See D-018. |
-| W4 Studio | [Version snapshots, relinking, clock offsets](docs/versions.md), linked retry resolution and undo tested with decoded pulses. |
+| W4 Studio | [Version snapshots, relinking, clock offsets](docs/versions.md), conflict protection, linked retry resolution and undo tested with decoded pulses. |
 | W5 Intelligence | [Local model discovery, checksums, timing, confidence](docs/transcription.md), extractive highlights and timestamped actions. Real whisper.cpp and tiny English/multilingual runs on English speech. |
 | W6 Communication | [Team, public and secret links](docs/api.md), reviewer permissions, brand and action controls, iframe playback and engagement. Cross-workspace API and browser journeys tested. |
-| W7 Design and access | [Automated accessibility results](docs/evidence/accessibility.json), responsive timeline and multi-engine checks. WebKit private storage failure being addressed. |
+| W7 Design and access | [Automated accessibility results](docs/evidence/accessibility.json), responsive timeline and multi-engine checks. WebKit ephemeral storage repaired. All three engines completed import, reload, edit and archive download. |
 | W8 Operations | [S3, TLS, Compose, SQLite, PostgreSQL, upgrade and restore evidence](docs/infrastructure-verification.md). Credentials and physical hardware must be tested at deployment. |
 
 See [RESUME.md](RESUME.md) for commands. Older entries in BUILD_PROGRESS.md use the previous six-stream numbering.

@@ -11,6 +11,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { promisify, parseArgs } from "node:util";
 import {
   mkdtempSync,
+  openAsBlob,
   readFileSync,
   createReadStream,
   rmSync,
@@ -62,7 +63,18 @@ function cpuPercent(a, b) {
 
 // Generate a 1-segment reference WebM (VP9+Opus) of `segSec` seconds with a
 // simultaneous white flash + 1 kHz audio burst at `pulses`.
-function makeSegment(outFile, width, height, fps, segSec, pulses) {
+function makeSegment(
+  outFile,
+  width,
+  height,
+  fps,
+  segSec,
+  pulses,
+  motion = false,
+) {
+  const base = motion
+    ? `testsrc2=size=${width}x${height}:r=${fps}:d=${segSec},lutyuv=y=val*0.55`
+    : `color=c=0x101010:s=${width}x${height}:r=${fps}:d=${segSec}`;
   const vExpr = pulses
     .map(
       (t) =>
@@ -79,7 +91,7 @@ function makeSegment(outFile, width, height, fps, segSec, pulses) {
     "-f",
     "lavfi",
     "-i",
-    `color=c=0x101010:s=${width}x${height}:r=${fps}:d=${segSec},drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='${vExpr}',format=yuv420p`,
+    `${base},drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='${vExpr}',format=yuv420p`,
     "-f",
     "lavfi",
     "-i",
@@ -103,7 +115,7 @@ function makeSegment(outFile, width, height, fps, segSec, pulses) {
 // Repeat the video stream on its exact frame grid. Re-encode audio once
 // across all repetitions. Concatenating WebM files would repeat Opus pre-skip
 // and end padding, introducing a discontinuity every minute.
-function repeatFixture(segFile, count, outFile, dir) {
+function repeatFixture(segFile, count, outFile, dir, fps) {
   const video = join(dir, "video-" + count + ".webm");
   ff("-i", segFile, "-an", "-c:v", "copy", video);
   ff(
@@ -119,6 +131,10 @@ function repeatFixture(segFile, count, outFile, dir) {
     "1:a",
     "-c:v",
     "copy",
+    // FFmpeg 7 loops a 24 fps WebM after 59,999 ms. Rebuild only
+    // this synthetic CFR fixture's timestamps before testing the app.
+    "-bsf:v",
+    `setts=ts=round(N*1000/${fps})`,
     "-af",
     `aloop=loop=${count - 1}:size=2880000,asetpts=N/SR/TB`,
     "-c:a",
@@ -129,6 +145,30 @@ function repeatFixture(segFile, count, outFile, dir) {
     String(60 * count),
     outFile,
   );
+  const pts = execFileSync(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "v",
+      "-show_entries",
+      "packet=pts",
+      "-of",
+      "csv=p=0",
+      outFile,
+    ],
+    { encoding: "utf8", maxBuffer: 4 * MiB },
+  )
+    .trim()
+    .split("\n");
+  assert.equal(pts.length, 60 * count * fps, "Incomplete source video");
+  for (const [i, stamp] of pts.entries())
+    assert.equal(
+      Number(stamp),
+      Math.round((i * 1000) / fps),
+      "Source PTS at frame " + i,
+    );
   return outFile;
 }
 
@@ -232,6 +272,7 @@ function probeSummary(file) {
     execFileSync("ffprobe", [
       "-v",
       "error",
+      ...(file.endsWith(".webm") ? ["-count_packets"] : []),
       "-show_format",
       "-show_streams",
       "-of",
@@ -247,7 +288,7 @@ function probeSummary(file) {
     videoCodec: v?.codec_name ?? null,
     width: v?.width ?? 0,
     height: v?.height ?? 0,
-    vFrames: v?.nb_frames ? Number(v.nb_frames) : null,
+    vFrames: v ? Number(v.nb_frames ?? v.nb_read_packets) : null,
     audioCodec: a?.codec_name ?? null,
   };
 }
@@ -356,9 +397,22 @@ async function verifyOver4GiB(dir) {
   rmSync(payloadPath, { force: true });
   const size = statSync(outPath).size;
   assert.ok(size > 2 ** 32, `Expected > 4 GiB, got ${size}`);
-  // Independently verify with ffprobe AND decode frames at start (0s), middle (4.5s), and end (8.5s) via FFmpeg!
+  // Re-open the disk file using the application demuxer and read the last
+  // keyframe at a byte offset above 2^32, then decode it independently.
+  const disk = await openAsBlob(outPath);
+  const track = await mp4Audio(disk, "vide");
+  assert.equal(track.count, totalFrames);
+  const last = track.offsets[track.count - 1];
+  assert.ok(last > 2 ** 32);
+  assert.deepEqual(
+    new Uint8Array(await disk.slice(last, last + key0.length).arrayBuffer()),
+    key0,
+  );
   const summary = probeSummary(outPath);
-  for (const ss of ["0", "4.5", "8.5"]) {
+  assert.equal(summary.vFrames, totalFrames);
+  assert.equal(summary.duration, 9);
+  const ffmpegDecodedAt = [0, 4.5, 8.5, 8.9];
+  for (const ss of ffmpegDecodedAt.map(String)) {
     const chk = spawnSync("ffmpeg", [
       "-v",
       "error",
@@ -368,14 +422,22 @@ async function verifyOver4GiB(dir) {
       outPath,
       "-frames:v",
       "2",
+      "-an",
+      "-vf",
+      "scale=16:9,format=gray",
       "-f",
-      "null",
+      "rawvideo",
       "-",
     ]);
     assert.equal(
       chk.status,
       0,
       `FFmpeg decode failed at ${ss}s: ${chk.stderr}`,
+    );
+    assert.equal(
+      chk.stdout.byteLength,
+      2 * 16 * 9,
+      "Expected two decoded frames at " + ss,
     );
     assert.equal(chk.stderr.toString().trim(), "", `FFmpeg errors at ${ss}s`);
   }
@@ -388,7 +450,8 @@ async function verifyOver4GiB(dir) {
     duration: summary.duration,
     elapsedSec: round((performance.now() - t0) / 1000, 2),
     co64: true,
-    ffmpegDecodedAt: [0, 4.5, 8.5],
+    ffmpegDecodedAt,
+    lastOffset: last,
   };
 }
 
@@ -652,8 +715,7 @@ try {
     if (!wav) {
       assert.equal(summary.width, report.width);
       assert.equal(summary.height, height || report.height);
-      if (summary.vFrames !== null)
-        assert.equal(summary.vFrames, report.frames);
+      assert.equal(summary.vFrames, report.frames);
       assert.equal(summary.audioCodec !== null, !allowSilent);
     } else assert.equal(summary.audioCodec, "pcm_s16le");
     const sync = [];
@@ -662,7 +724,7 @@ try {
         sync.push(probeSyncAt(lastSavedPath, pt));
       }
     }
-    // Verify FFmpeg decodes start & end cleanly
+    // Verify FFmpeg decodes start and end cleanly
     for (const start of [0, Math.max(0, summary.duration - 2)]) {
       const decoded = spawnSync("ffmpeg", [
         "-v",
@@ -766,12 +828,13 @@ try {
     });
 
   for (const [name, width, height] of [
+    ["motion", 1280, 720],
     ["1080p", 1920, 1080],
     ["4k", 3840, 2160],
   ]) {
     if (!want(name)) continue;
     const path = join(dir, name + ".webm");
-    makeSegment(path, width, height, 30, 10, [1, 5, 9]);
+    makeSegment(path, width, height, 30, 10, [1, 5, 9], name === "motion");
     await runScenario({
       id: "10s-" + name + "-mp4",
       fixturePath: path,
@@ -1064,7 +1127,13 @@ try {
 
   // --- 8. 10-minute (600s) 720p30 MP4 ---
   if (!values.quick && want("10m-mp4")) {
-    const f10m = repeatFixture(ref60, 10, join(dir, "ref10m-720p30.webm"), dir);
+    const f10m = repeatFixture(
+      ref60,
+      10,
+      join(dir, "ref10m-720p30.webm"),
+      dir,
+      30,
+    );
     await runScenario({
       id: "10m-720p30-mp4",
       fixturePath: f10m,
@@ -1086,6 +1155,7 @@ try {
         30,
         join(dir, "ref30m-360p24.webm"),
         dir,
+        24,
       );
       await runScenario({
         id: "30m-360p24-mp4",
@@ -1103,6 +1173,7 @@ try {
         60,
         join(dir, "ref60m-360p24.webm"),
         dir,
+        24,
       );
       await runScenario({
         id: "60m-360p24-mp4",

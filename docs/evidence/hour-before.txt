@@ -1,0 +1,47 @@
+60m-360p24-mp4 10%
+60m-360p24-mp4 20%
+60m-360p24-mp4 30%
+60m-360p24-mp4 40%
+60m-360p24-mp4 50%
+60m-360p24-mp4 60%
+60m-360p24-mp4 70%
+60m-360p24-mp4 80%
+60m-360p24-mp4 90%
+60m-360p24-mp4 100%
+BENCH {"id":"60m-360p24-mp4","container":"mp4","resolution":"640x360@24","durationSec":3600,"elapsedSec":642.07,"speedX":5.61,"frames":86400,"bytes":7050578,"sizeMiB":6.72,"peakRssMiB":1524.5,"endRssMiB":1223.4,"cpuPct":63.9,"video":"avc1.42001f (software), sequential decode","audio":"opus","diskBacked":true,"ffprobe":{"duration":3600,"bytes":7050578,"videoCodec":"h264","width":640,"height":360,"vFrames":86400,"audioCodec":"opus"},"sync":[{"targetSec":1,"flashPts":1,"burstPts":1,"avDiffMs":0.020833333333358794},{"targetSec":1830,"flashPts":1830,"burstPts":1830,"avDiffMs":0.020833333337577642},{"targetSec":3599,"flashPts":3598.9583,"burstPts":3599,"avDiffMs":41.68783333307147}]}
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: 60m-360p24-mp4 at 3599s: A/V diff 41.68783333307147 ms (flash=3598.9583, burst=3599)
+    at file:///workspace/platform/scripts/bench-export.mjs:840:14
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v24.22.3
+
+FFmpeg input measurements before correction
+{
+  targetSec: 1,
+  flashPts: 1,
+  burstPts: 1.001,
+  avDiffMs: 0.9999999999998899
+}
+{
+  targetSec: 1830,
+  flashPts: 1829.97,
+  burstPts: 1830.001,
+  avDiffMs: 30.99999999994907
+}
+{
+  targetSec: 3599,
+  flashPts: 3598.941,
+  burstPts: 3599.001,
+  avDiffMs: 59.99999999994543
+}

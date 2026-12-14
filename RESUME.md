@@ -12,11 +12,12 @@ git rev-parse recovery-05d134a^{}
 npm ci --ignore-scripts
 npm run package
 node scripts/verify-package.mjs
-export OWNVERO_CHROMIUM=/usr/bin/chromium  # or install Playwright Chromium
+npx playwright install chromium firefox webkit
+export OWNVERO_CHROMIUM="$(node --input-type=module -e 'import {chromium} from "@playwright/test"; console.log(chromium.executablePath())')"
 TEST_GIF_BROWSER=1 npm test
 npm run test:e2e
 node scripts/verify-sync.mjs
-node scripts/bench-export.mjs --only 20s-mp4,20s-webm,20s-wav,1080p,4k,10m-mp4
+node scripts/bench-export.mjs  # all cases including 4 GiB, 10, 30 and 60 minutes
 ```
 
 ## Recovery boundary on 14 December 2026
