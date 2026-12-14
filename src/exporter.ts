@@ -7,7 +7,7 @@
 // decoded again before it is reported as complete.
 import type { Project } from "./contracts.ts";
 import { dimensions, draw, load, paint, type Frame } from "./render.ts";
-import { duration, locate } from "./model.ts";
+import { bytes as size, duration, locate } from "./model.ts";
 import { FrameReader } from "./frames.ts";
 import { media } from "./store.ts";
 import { MovieWriter } from "./movie.ts";
@@ -236,10 +236,10 @@ export async function checkSpace(bytes: number) {
   if (free < bytes + reserve)
     throw Error(
       "Not enough browser storage for this export: about " +
-        Math.ceil(bytes / 1024 ** 2) +
-        " MB needed, " +
-        Math.floor(Math.max(0, free - reserve) / 1024 ** 2) +
-        " MB available. Free disk space or choose a lighter preset.",
+        size(bytes) +
+        " needed, " +
+        size(Math.max(0, free - reserve)) +
+        " available. Free disk space or choose a lighter preset.",
     );
 }
 
