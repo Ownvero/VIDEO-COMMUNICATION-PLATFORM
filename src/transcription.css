@@ -113,6 +113,51 @@
 }
 .speechConfidence .uncertain {
   font-weight: 600;
+}
+.speechConfidence .uncertain bdi {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.speechModels[open] {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.speechModels summary,
+.speechCorrection summary {
+  cursor: pointer;
+  padding-block: 5px;
+}
+.speechCorrection mark {
+  background: #ffe098;
+  color: #432500;
+  border-radius: 2px;
+}
+.speechCorrection small {
+  padding-inline: 4px;
+  background: var(--rail);
+  border-radius: 4px;
+  font-weight: 600;
+  color: var(--sub);
+}
+.speechCorrection input,
+.speechModels select {
+  min-width: 0;
+  width: 100%;
+}
+.localSpeech .speechFilter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.localSpeech .speechFilter input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.speechConfidence time {
+  display: block;
+  font-weight: 400;
 }

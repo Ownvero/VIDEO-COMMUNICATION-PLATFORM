@@ -117,8 +117,33 @@ export async function* speechWindows(
 
 export type Scores = {
   score: number;
-  words: { word: string; score: number }[];
+  words: { word: string; score: number; start?: number; end?: number }[];
 };
+
+const probability = (x: number) => Number.isFinite(x) && x >= 0 && x <= 1;
+function validScores(record: Scores | null, text: string): record is Scores {
+  if (
+    !record ||
+    !probability(record.score) ||
+    !Array.isArray(record.words) ||
+    record.words.length > 1024
+  )
+    return false;
+  let start = 0;
+  for (const entry of record.words) {
+    if (
+      !entry ||
+      typeof entry.word !== "string" ||
+      !entry.word ||
+      !probability(entry.score)
+    )
+      return false;
+    const index = text.indexOf(entry.word, start);
+    if (index < 0) return false;
+    start = index + entry.word.length;
+  }
+  return true;
+}
 
 export function appendWindow(
   draft: { cues: Cue[]; scores: (Scores | null)[] },
@@ -141,8 +166,30 @@ export function appendWindow(
       start: window.start + cue.start,
       end: Math.min(total, window.start + cue.end),
     });
-    draft.scores.push(
-      confidence?.length === cues.length ? confidence[i] : null,
-    );
+    const record = confidence?.length === cues.length ? confidence[i] : null;
+    if (!validScores(record, cue.text)) {
+      draft.scores.push(null);
+      continue;
+    }
+    draft.scores.push({
+      score: record.score,
+      words: record.words.map(({ word, score, start, end }) => {
+        if (
+          start === undefined ||
+          !Number.isFinite(start) ||
+          end === undefined ||
+          start < cue.start ||
+          !Number.isFinite(end) ||
+          !(start < Math.min(end, cue.end))
+        )
+          return { word, score };
+        return {
+          word,
+          score,
+          start: window.start + start,
+          end: Math.min(total, window.start + Math.min(end, cue.end)),
+        };
+      }),
+    });
   }
 }

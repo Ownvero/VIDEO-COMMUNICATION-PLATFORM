@@ -117,3 +117,49 @@ test("Literal control characters are recoverable, and excess cues never yield pa
     /Too many/,
   );
 });
+
+test("Word timings move with the audio window and stop at the end of the cut", async () => {
+  const { appendWindow } = await import("../src/transcriptionWindows.ts");
+  const draft = { cues: [], scores: [] };
+  appendWindow(
+    draft,
+    { start: 599, length: 3 },
+    {
+      captions: "1\n00:00:00,000 --> 00:00:02,150\nwelcome to the project.\n",
+      confidence: recognitionDetails(
+        JSON.stringify(output),
+        cues,
+      ).confidence.slice(0, 1),
+    },
+    600.5,
+  );
+  assert.equal(draft.cues[0].end, 600.5);
+  const [first, , , last] = draft.scores[0].words;
+  assert.equal(first.start, 599);
+  assert.equal(last.start, 600.24);
+  assert.equal(last.end, 600.5);
+});
+
+test("The draft rejects malformed confidence records without losing valid caption text", async () => {
+  const { appendWindow } = await import("../src/transcriptionWindows.ts");
+  for (const bad of [
+    { score: -1, words: [] },
+    { score: 0.9, words: null },
+    { score: 0.5, words: [null] },
+    { score: 0.5, words: [{ word: "other", score: 0.7 }] },
+    { score: 0.5, words: [{ word: "world", score: 1.1 }] },
+  ]) {
+    const draft = { cues: [], scores: [] };
+    appendWindow(
+      draft,
+      { start: 0, length: 2 },
+      {
+        captions: "1\n00:00:00,000 --> 00:00:01,200\nHello world\n",
+        confidence: [bad],
+      },
+      2,
+    );
+    assert.deepEqual(draft.scores, [null]);
+    assert.deepEqual(draft.cues, [{ start: 0, end: 1.2, text: "Hello world" }]);
+  }
+});
