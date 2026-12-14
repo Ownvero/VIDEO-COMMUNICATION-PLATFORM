@@ -1,0 +1,95 @@
+{
+  "revision": "a76e396",
+  "script": "scripts/verify-accessibility.mjs",
+  "runtime": "Chromium 156.0.8078.79 axe-core 4.14.1",
+  "camera": "Chromium generated test source",
+  "viewport": {
+    "desktop": [
+      1380,
+      880
+    ],
+    "mobile": [
+      390,
+      844
+    ]
+  },
+  "checks": [
+    {
+      "view": "library",
+      "passed": 32,
+      "manual": [
+        "color-contrast"
+      ],
+      "violations": [],
+      "overflow": 0
+    },
+    {
+      "view": "settings",
+      "passed": 20,
+      "manual": [],
+      "violations": [],
+      "overflow": 0
+    },
+    {
+      "view": "recording",
+      "passed": 17,
+      "manual": [
+        "video-caption"
+      ],
+      "violations": [],
+      "overflow": 0
+    },
+    {
+      "view": "studio",
+      "passed": 37,
+      "manual": [
+        "color-contrast"
+      ],
+      "violations": [],
+      "overflow": 0
+    },
+    {
+      "view": "studio-dark",
+      "passed": 37,
+      "manual": [
+        "color-contrast"
+      ],
+      "violations": [],
+      "overflow": 0
+    },
+    {
+      "view": "export-dark",
+      "passed": 19,
+      "manual": [],
+      "violations": [],
+      "overflow": 0
+    },
+    {
+      "view": "library-dark",
+      "passed": 33,
+      "manual": [
+        "color-contrast"
+      ],
+      "violations": [],
+      "overflow": 0
+    },
+    {
+      "view": "mobile",
+      "passed": 34,
+      "manual": [
+        "color-contrast"
+      ],
+      "violations": [],
+      "overflow": 0
+    },
+    {
+      "view": "studio-mobile",
+      "passed": 36,
+      "manual": [
+        "color-contrast"
+      ],
+      "violations": [],
+      "overflow": 0
+    }
+  ]
+}
