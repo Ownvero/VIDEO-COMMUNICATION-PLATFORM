@@ -1,9 +1,11 @@
+import { ensureAudience, teamMarker, appearance } from "./audience.mjs";
 import { check, digest } from "./auth.mjs";
 import { clean } from "./media.mjs";
 
 // Extend the v1 catalogue without rewriting any original publication or
 // changing the metadata against which a retried upload is checked.
 export async function ensureReviews(query) {
+  await ensureAudience(query);
   await query(`CREATE TABLE IF NOT EXISTS review_seed (
     upload TEXT PRIMARY KEY REFERENCES uploads(id) ON DELETE CASCADE,
     fingerprint TEXT NOT NULL
@@ -26,9 +28,9 @@ export async function ensureReviews(query) {
  )`).run();
 }
 
-export const reviewFields = "uploads.*, s.settings, s.revision";
+export const reviewFields = "uploads.*, s.settings, s.revision, d.audience";
 export const reviewFrom =
-  "uploads LEFT JOIN review_settings s ON s.upload=uploads.id";
+  "uploads LEFT JOIN review_settings s ON s.upload=uploads.id LEFT JOIN share_directory d ON d.upload=uploads.id";
 
 export function applyReview(row) {
   if (!row) return;
@@ -43,7 +45,10 @@ export function reviewDetails(row) {
     decision: row.decision ?? null,
     allowComments: row.allowComments ?? true,
     published: row.touched,
-    locked: !!row.password,
+    locked: !!row.password && row.password !== teamMarker,
+    audience: row.audience ?? "unlisted",
+    brand: row.brand ?? "",
+    action: row.action ?? null,
     audioOnly: row.mime.startsWith("audio/"),
   };
 }
@@ -98,11 +103,17 @@ export function seedReview(body, duration) {
   );
   const prompt =
     body.requestReview == null ? null : clean(body.requestReview, 300);
-  if (!chapters.length && !prompt) return null;
-  return {
+  const audience = body.audience ?? "unlisted";
+  if (!chapters.length && !prompt && audience === "unlisted") return null;
+  // Preserve the existing v1 fingerprint for unlisted upload retries.
+  const metadata = {
     chapters,
     prompt,
-    fingerprint: digest(JSON.stringify({ chapters, prompt })),
+    ...(audience === "unlisted" ? {} : { audience }),
+  };
+  return {
+    ...metadata,
+    fingerprint: digest(JSON.stringify(metadata)),
   };
 }
 
@@ -117,6 +128,11 @@ function opened(prompt, number) {
 
 export async function initializeReview(query, id, seed) {
   if (!seed) return;
+  if (seed.audience)
+    await query("INSERT INTO share_directory(upload,audience) VALUES(?,?)").run(
+      id,
+      seed.audience,
+    );
   const settings = { chapters: seed.chapters };
   if (seed.prompt) settings.decision = opened(seed.prompt, 1);
   await query("INSERT INTO review_seed(upload,fingerprint) VALUES(?,?)").run(
@@ -164,6 +180,19 @@ export async function editReview(store, user, row, input) {
       (latest.revision ?? 0) === input.revision,
       409,
       "This link was edited elsewhere. Refresh before saving.",
+    );
+    check(
+      input.audience === undefined ||
+        input.audience === (latest.audience ?? "unlisted"),
+      400,
+      "Revoke and republish to change audiences.",
+    );
+    Object.assign(
+      settings,
+      appearance({
+        brand: input.brand === undefined ? latest.brand : input.brand,
+        action: input.action === undefined ? latest.action : input.action,
+      }),
     );
     const decision = latest.decision;
     if (input.requestReview === undefined) {
@@ -303,6 +332,9 @@ export async function react(store, row, guest, reaction) {
 // Scope every aggregate to the publisher's managed list. No viewer identifiers
 // or guest names leave the database in the activity summary.
 export const activityFields = `
+ (SELECT plays FROM playback WHERE upload=uploads.id) AS plays,
+ (SELECT finishes FROM playback WHERE upload=uploads.id) AS finishes,
+ (SELECT clicks FROM playback WHERE upload=uploads.id) AS clicks,
  (SELECT count(*) FROM comments WHERE upload=uploads.id) AS discussions,
  (SELECT count(*) FROM comments WHERE upload=uploads.id AND parent IS NULL AND resolved=0) AS unresolved,
  (SELECT count(*) FROM review_reactions WHERE upload=uploads.id AND reaction='helpful') AS helpful,

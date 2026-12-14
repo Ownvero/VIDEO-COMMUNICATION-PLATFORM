@@ -1,3 +1,11 @@
+import {
+  directory,
+  embed,
+  authorize,
+  teamMarker,
+  recordEvent,
+} from "./audience.mjs";
+import { subtitles } from "../src/model.ts";
 import { localTranscription } from "./transcription.mjs";
 import { react, decide, history, reviewDetails } from "./review.mjs";
 import { downloads } from "./downloads.mjs";
@@ -79,7 +87,13 @@ async function input(req, limit = 32 * 1024) {
 
 async function asset(req, res, path) {
   let name = path.slice(1);
-  if (path === "/" || /^\/s\/[\w-]{32}\/?$/.test(path)) name = "index.html";
+  if (
+    path === "/" ||
+    path === "/public" ||
+    path === "/team" ||
+    /^\/s\/[\w-]{32}\/?$/.test(path)
+  )
+    name = "index.html";
   const type = staticTypes.get(extname(name));
   check(type && /^[a-zA-Z0-9_-][\w.-]*$/.test(name), ...absent);
   const file = resolve(staticRoot, name);
@@ -164,6 +178,8 @@ async function request(req, res, auth, store, releases, speech) {
     });
     return res.end(method === "HEAD" ? undefined : file.bytes);
   }
+  const player = /^\/embed\/([\w-]{32})$/.exec(path);
+  if (read && player) return embed(req, res, await store.find(player[1]));
   if (read && !path.startsWith("/api/")) return asset(req, res, path);
   const user = auth.user(req);
   const requireUser = () => check(user, 401, "Enter the publishing key.");
@@ -176,7 +192,12 @@ async function request(req, res, auth, store, releases, speech) {
     return json(res, await speech(req, res, bytes, () => auth.user(req)));
   }
   if (path === "/api/session") {
-    if (method === "GET") return json(res, { authorized: !!user, ...user });
+    if (method === "GET")
+      return json(res, {
+        authorized: !!user,
+        teamAccess: !!store.options.keys.size,
+        ...user,
+      });
     if (method === "POST") {
       auth.rateLimit(req, "login", 12);
       const logged = auth.login(req, res, (await input(req)).key);
@@ -229,8 +250,16 @@ async function request(req, res, auth, store, releases, speech) {
     requireUser();
     return json(res, await store.list(user));
   }
+  if (
+    method === "GET" &&
+    ["/api/library/public", "/api/library/team"].includes(path)
+  )
+    return json(
+      res,
+      await directory(store, path.split("/").at(-1), user, search),
+    );
   const share =
-    /^\/api\/shares\/([\w-]{32})(?:\/(media|unlock|comments|reaction|decision)(?:\/([\w-]{32}))?)?$/.exec(
+    /^\/api\/shares\/([\w-]{32})(?:\/(media|captions|unlock|comments|reaction|decision|event)(?:\/([\w-]{32}))?)?$/.exec(
       path,
     );
   check(share, ...absent);
@@ -258,7 +287,8 @@ async function request(req, res, auth, store, releases, speech) {
     auth.rateLimit(req, "unlock", 15);
     const { password } = await input(req);
     const row = await store.find(token);
-    if (row.password) {
+    authorize(row, auth.user(req), store.options);
+    if (row.password && row.password !== teamMarker) {
       await verify(password, row.password);
       await store.find(token);
       auth.unlock(res, token);
@@ -269,18 +299,34 @@ async function request(req, res, auth, store, releases, speech) {
   // and expiry can occur while a client is sending a slow request body.
   let body;
   if (
-    (target === "comments" || target === "reaction" || target === "decision") &&
+    (target === "comments" ||
+      target === "reaction" ||
+      target === "decision" ||
+      target === "event") &&
     (method === "PATCH" || method === "POST")
   ) {
-    auth.rateLimit(req, "discuss", 60);
+    auth.rateLimit(
+      req,
+      target === "event" ? "event" : "discuss",
+      target === "event" ? 300 : 60,
+    );
     body = await input(req);
   }
   const row = await store.find(token);
+  authorize(row, auth.user(req), store.options);
   check(
-    !row.password || auth.unlocked(req, token),
+    !row.password || row.password === teamMarker || auth.unlocked(req, token),
     401,
     "This link requires a password.",
   );
+  if (target === "captions" && read && !comment) {
+    res.writeHead(200, { "Content-Type": "text/vtt; charset=utf-8" });
+    return res.end(
+      method === "HEAD" ? undefined : subtitles(JSON.parse(row.cues)),
+    );
+  }
+  if (target === "event" && method === "POST" && !comment)
+    return json(res, await recordEvent(store, row, body.event));
   if (!target && method === "GET")
     return json(res, await store.view(row, user, auth.guest(req, res, token)));
   if (target === "decision" && !comment && method === "POST")

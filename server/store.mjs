@@ -1,3 +1,4 @@
+import { validateAudience, teamMarker } from "./audience.mjs";
 import {
   ensureReviews,
   seedReview,
@@ -101,6 +102,7 @@ export class Store {
   }
   async begin(user, body, key) {
     const info = publication(body, this.options.retention);
+    validateAudience(body, this.options);
     const seed = seedReview(body, info.duration);
     if (key == null) return this.create(user, info, null, body.password, seed);
     check(/^[A-Za-z0-9_-]{12,128}$/.test(key));
@@ -113,11 +115,11 @@ export class Store {
       check(
         Object.entries(info).every(([k, v]) => old[k] === v) &&
           (seed?.fingerprint ?? null) === old.fingerprint &&
-          !!body.password === !!old.password &&
+          !!body.password === (!!old.password && old.password !== teamMarker) &&
           old.actor === user.actor,
         ...conflict,
       );
-      if (old.password) {
+      if (old.password && old.password !== teamMarker) {
         try {
           await verify(body.password, old.password);
         } catch (error) {
@@ -129,7 +131,12 @@ export class Store {
     });
   }
   async create(user, info, key, passphrase, seed) {
-    const password = passphrase ? await protect(passphrase) : null;
+    const password =
+      seed?.audience === "team"
+        ? teamMarker
+        : passphrase
+          ? await protect(passphrase)
+          : null;
     await this.space(info.size);
     return await this.atomic(async (query) => {
       const { used } = await query(
@@ -249,6 +256,13 @@ export class Store {
         ...present(row),
         ...reviewDetails(row),
         activity: activity(row),
+        playback: this.options.views
+          ? {
+              plays: row.plays ?? 0,
+              finishes: row.finishes ?? 0,
+              clicks: row.clicks ?? 0,
+            }
+          : null,
         countViews: this.options.views,
       };
     });
@@ -280,6 +294,7 @@ export class Store {
       ...present(row),
       ...reviewDetails(row),
       canManage,
+      countViews: this.options.views,
       reaction: await choice(this, row, guest),
     };
   }
