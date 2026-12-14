@@ -275,8 +275,12 @@ export async function measureDelay(
   pulse[6000] = 0.9;
   const packets: EncodedAudioChunk[] = [];
   let failure: unknown;
+  let description: Uint8Array<ArrayBuffer> | undefined;
   const enc = new AudioEncoder({
-    output: (c) => packets.push(c),
+    output: (c, meta) => {
+      description ??= bytesOf(meta?.decoderConfig?.description);
+      packets.push(c);
+    },
     error: (e) => (failure = e),
   });
   enc.configure(config);
@@ -311,7 +315,14 @@ export async function measureDelay(
     },
     error: (e) => (failure = e),
   });
-  dec.configure({ codec: config.codec, sampleRate: rate, numberOfChannels: 2 });
+  // Raw AAC packets need the encoder's AudioSpecificConfig. Opus needs
+  // a zero pre-skip here so the calibration impulse measures the full delay.
+  dec.configure({
+    codec: config.codec,
+    sampleRate: rate,
+    numberOfChannels: 2,
+    description: config.codec === "opus" ? opusHead(0) : description,
+  });
   for (const p of packets) dec.decode(p);
   await dec.flush();
   dec.close();

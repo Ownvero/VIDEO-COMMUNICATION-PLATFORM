@@ -53,6 +53,8 @@ import {
   type UploadFile,
 } from "./store.ts";
 import { original, render } from "./render.ts";
+import { defaultPreset, exportMovie } from "./exporter.ts";
+import { removeExport } from "./sink.ts";
 import type { Project, Publication, Share } from "./contracts.ts";
 import {
   Modal,
@@ -280,6 +282,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
   function publish() {
     const { signal } = (controller.current = new AbortController());
     run(async () => {
+      let temporary: string | undefined;
       try {
         progress(0);
         let job = pending;
@@ -289,14 +292,31 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
           if (withChapters && chapters.some((c) => !c.title.trim()))
             throw Error("Give each shared chapter a title.");
           setStage("Preparing video");
-          const file = original(p)
-            ? await playable(p.sources[0])
-            : await render(
-                p,
-                MediaRecorder.isTypeSupported("video/webm") ? "WebM" : "MP4",
-                signal,
-                progress,
-              );
+          let file: Blob;
+          if (original(p)) file = await playable(p.sources[0]);
+          else if (
+            globalThis.MediaRecorder?.isTypeSupported("video/webm") ||
+            globalThis.MediaRecorder?.isTypeSupported("video/mp4")
+          ) {
+            file = await render(
+              p,
+              MediaRecorder.isTypeSupported("video/webm") ? "WebM" : "MP4",
+              signal,
+              progress,
+            );
+          } else {
+            // Some WebKit builds expose WebCodecs without MediaRecorder.
+            // Verify the rendered cut before uploading. Never share the
+            // original as a fallback or silently omit the soundtrack.
+            temporary = crypto.randomUUID();
+            const result = await exportMovie(p, defaultPreset, {
+              name: temporary,
+              signal,
+              progress,
+              allowSilent: () => false,
+            });
+            file = result.blob;
+          }
           const meta: Publication & {
             chapters?: Chapter[];
             requestReview?: string | null;
@@ -326,6 +346,15 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             await api("uploads/" + id, "DELETE").catch(() => {});
             throw e;
           }
+          if (temporary) {
+            // Read the committed upload copy before releasing the temp file.
+            const stored = await get<Upload>("uploads", p.id);
+            if (stored?.id !== id)
+              throw Error(
+                "Upload changed in another tab. Reopen Share to check the latest status.",
+              );
+            job = stored;
+          }
           queue(job);
         }
         progress(0);
@@ -338,6 +367,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
         );
         queue(undefined);
       } finally {
+        if (temporary) await removeExport(temporary);
         setStage("");
       }
     });
@@ -392,7 +422,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                     The server is finalising your video. Closing this window may
                     still publish the link. Check Shared links before retrying.
                   </p>
-                  <button onClick={cancel}>Close</button>
+                  <button onClick={cancel}>Close and check later</button>
                 </>
               ) : (
                 <>
