@@ -60,7 +60,7 @@ Browser export duration depends on the codecs, container and available storage. 
 
 Keep the tab open while a precise export runs. You can continue editing without changing the cut already rendering. Studio checks the result before downloading. Use **Save again** while the completed job remains available.
 
-If the tab closes during rendering, reopen Ownvero in the same browser profile and find the interrupted job under **Exports**. **Export again** renders from the first frame using the saved cut and preset. Earlier releases saved only job settings. Those retries and retries after a cancellation or failure use the latest saved project. Read the job message and check the downloaded movie, especially cuts, levels and privacy masks.
+If the tab closes during rendering, reopen Ownvero in the same browser profile and find the interrupted job under **Exports**. **Export again** renders from the first frame using the saved cut and preset. If an older job record contains only settings, the message identifies the latest saved timeline as the retry source. Cancelled or failed jobs also use that latest saved timeline. Read the job message and check the downloaded movie, especially cuts, levels and privacy masks.
 
 **WebM** and standard **MP4** render edits in real time. Playback and encoder delays can alter timing across cuts. In Chrome or Edge export the final movie with Studio in the foreground. Format availability depends on the browser. In native Mac Studio, **Export → MP4** uses the local encoder for edits up to five minutes, 1080p and 24 fps, 24 inputs, 500 clips and 1 GiB of used source files. Unchanged MP4s can be saved directly. Use browser Studio for WebM and separate camera tracks.
 
