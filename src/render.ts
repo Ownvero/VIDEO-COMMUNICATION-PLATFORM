@@ -322,6 +322,7 @@ export async function play(
       ]);
       await new Promise<void>((resolve, reject) => {
         let raf = 0,
+          nudged = false,
           last = performance.now(),
           at = v.currentTime;
         const finish = (error?: Error) => {
@@ -341,6 +342,21 @@ export async function play(
           if (v.currentTime !== at) {
             last = performance.now();
             at = v.currentTime;
+          }
+          // GStreamer-backed WebKit can be playing with decoded frames but a
+          // frozen clock at zero on joined MP4s. Seek once by less than one
+          // 48 kHz sample to restart preview. Never adjust a recording clock.
+          if (
+            !rec &&
+            !nudged &&
+            at === 0 &&
+            !v.paused &&
+            !v.seeking &&
+            v.readyState >= 3 &&
+            performance.now() - last > 500
+          ) {
+            nudged = true;
+            v.currentTime = 0.00001;
           }
           if (at >= c.end || v.ended) {
             tick(end);

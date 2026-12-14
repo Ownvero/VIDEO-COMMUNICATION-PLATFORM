@@ -101,7 +101,9 @@ test("Studio measures the mix, persists effects, previews and normalises exports
   });
   await click("Play");
   await expect
-    .poll(() => page.evaluate(() => window.previewRms?.() ?? 0))
+    .poll(() => page.evaluate(() => window.previewRms?.() ?? 0), {
+      intervals: [50],
+    })
     .toBeGreaterThan(0.1);
   await expect(page.getByLabel("Playhead", { exact: true })).not.toHaveValue(
     "0",

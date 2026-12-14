@@ -6,13 +6,21 @@ import type { Deck } from "./render.ts";
 // dynamics state and reuses the original bus, including after undo.
 const previews = new WeakMap<
   Deck,
-  { context: AudioContext; gain: GainNode; signal?: AbortSignal }
+  {
+    context: AudioContext;
+    gain: GainNode;
+    signal?: AbortSignal;
+    stop?: () => void;
+  }
 >();
 
 export function disposePreview(deck: Deck) {
   const bus = previews.get(deck);
   previews.delete(deck);
-  if (bus) void bus.context.close();
+  if (bus) {
+    bus.stop?.();
+    void bus.context.close();
+  }
 }
 
 export async function route(
@@ -39,7 +47,13 @@ export async function route(
     processorOptions: effects,
   });
   gain.connect(node).connect(dest);
-  signal.addEventListener("abort", () => node.disconnect(), { once: true });
+  const stop = () => {
+    signal.removeEventListener("abort", stop);
+    node.port.postMessage("stop");
+    node.disconnect();
+  };
+  signal.addEventListener("abort", stop, { once: true });
+  return stop;
 }
 
 export async function preview(
@@ -60,17 +74,21 @@ export async function preview(
     }
   }
   const { context, gain } = bus;
+  bus.stop?.();
+  bus.stop = undefined;
   bus.signal = signal;
   await context.resume();
   signal.throwIfAborted();
   gain.disconnect();
-  await route(context, gain, context.destination, effects, signal);
+  bus.stop = await route(context, gain, context.destination, effects, signal);
   return gain;
 }
 
 export function pausePreview(deck: Deck, signal: AbortSignal) {
   const bus = previews.get(deck);
   if (bus?.signal !== signal) return;
+  bus.stop?.();
+  bus.stop = undefined;
   bus.gain.disconnect();
   if (bus.context.state !== "closed") void bus.context.suspend();
 }
