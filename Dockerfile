@@ -18,6 +18,7 @@ WORKDIR /app
 COPY --from=builder /app/dist/ dist/
 COPY --from=builder /app/node_modules/postgres/ node_modules/postgres/
 COPY server/ server/
+COPY tools/s3.mjs tools/
 RUN mkdir /data && chown node:node /data
 USER node
 EXPOSE 4173

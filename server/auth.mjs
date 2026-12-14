@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual, scrypt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
+import { S3Storage, objectKey } from "../tools/s3.mjs";
 
 export class RequestError extends Error {
   constructor(status, message) {
@@ -119,6 +120,7 @@ export function config(env = process.env) {
   }
   if ((publicOrigin || file) && !keys.size)
     throw Error("Publishing keys required.");
+  const objectStore = mediaStorage(env);
   const quota = Number(env.QUOTA_BYTES || 50 * 2 ** 30);
   const reserve = Number(env.RESERVE_BYTES || 128 * 2 ** 20);
   const retention = Number(env.RETENTION_DAYS || 0);
@@ -140,10 +142,57 @@ export function config(env = process.env) {
     reserve,
     retention,
     postgres,
+    objectStore,
     downloadDirectory: env.OWNVERO_DOWNLOAD_DIR,
     data: env.DATA_DIR || "data",
     views: env.COUNT_VIEWS !== "0",
   };
+}
+
+// Optional S3-compatible storage for published media. Credentials stay in
+// the S3Storage private fields so configuration objects can be inspected.
+function mediaStorage(env) {
+  const names = Object.keys(env).filter((k) => k.startsWith("MEDIA_S3_"));
+  const kind = env.MEDIA_STORAGE || "filesystem";
+  if (!["filesystem", "s3"].includes(kind))
+    throw Error("MEDIA_STORAGE must be filesystem or s3.");
+  if (kind === "filesystem") {
+    if (names.length) throw Error("Set MEDIA_STORAGE=s3 to use MEDIA_S3_*.");
+    return null;
+  }
+  if (env.MEDIA_S3_SECRET_KEY_FILE && env.MEDIA_S3_SECRET_KEY)
+    throw Error("Choose one media storage secret source.");
+  let secretKey = env.MEDIA_S3_SECRET_KEY;
+  if (env.MEDIA_S3_SECRET_KEY_FILE) {
+    try {
+      secretKey = readFileSync(env.MEDIA_S3_SECRET_KEY_FILE, "utf8").trim();
+    } catch {
+      throw Error("Cannot read MEDIA_S3_SECRET_KEY_FILE.");
+    }
+  }
+  const prefix = env.MEDIA_S3_PREFIX || "ownvero/media";
+  try {
+    objectKey(prefix);
+  } catch {
+    throw Error("MEDIA_S3_PREFIX accepts letters, digits, _ - and /.");
+  }
+  if (prefix.length > 512) throw Error("MEDIA_S3_PREFIX is too long.");
+  try {
+    return {
+      prefix,
+      storage: new S3Storage({
+        endpoint: env.MEDIA_S3_ENDPOINT,
+        bucket: env.MEDIA_S3_BUCKET,
+        region: env.MEDIA_S3_REGION || undefined,
+        accessKey: env.MEDIA_S3_ACCESS_KEY,
+        secretKey,
+        sessionToken: env.MEDIA_S3_SESSION_TOKEN || undefined,
+      }),
+    };
+  } catch (error) {
+    // S3Storage messages are fixed text and never include supplied values.
+    throw Error("Check MEDIA_S3 settings. " + error.message);
+  }
 }
 
 function cookieValue(req, key) {

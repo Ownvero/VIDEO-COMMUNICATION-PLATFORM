@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { check } from "./auth.mjs";
 
@@ -157,14 +158,45 @@ export async function validateFile(path, upload) {
   const file = await open(path, "r");
   try {
     const { size } = await file.stat();
-    const validate = upload.mime.endsWith("/mp4") ? validMp4 : validWebm;
-    check(
-      size === upload.size && (await validate(file, size)),
-      415,
-      "Unrecognised, unsupported or incomplete media container.",
-    );
+    await validateReader(file, size, upload);
   } finally {
     await file.close();
+  }
+}
+// Any source with FileHandle-style read(buffer, offset, length, position).
+export async function validateReader(source, size, upload) {
+  const validate = upload.mime.endsWith("/mp4") ? validMp4 : validWebm;
+  check(
+    size === upload.size && (await validate(source, size)),
+    415,
+    "Unrecognised, unsupported or incomplete media container.",
+  );
+}
+
+// SHA-256 over the SHA-256 digests of consecutive 4 MiB blocks. Browsers can
+// compute it from Blob slices without holding a whole recording in memory.
+export class BlockDigest {
+  #block = createHash("sha256");
+  #filled = 0;
+  #list = [];
+  update(bytes) {
+    for (let at = 0; at < bytes.length;) {
+      const take = Math.min(CHUNK - this.#filled, bytes.length - at);
+      this.#block.update(bytes.subarray(at, at + take));
+      this.#filled += take;
+      at += take;
+      if (this.#filled === CHUNK) this.#next();
+    }
+    return this;
+  }
+  #next() {
+    this.#list.push(this.#block.digest());
+    this.#block = createHash("sha256");
+    this.#filled = 0;
+  }
+  digest() {
+    if (this.#filled || !this.#list.length) this.#next();
+    return createHash("sha256").update(Buffer.concat(this.#list)).digest("hex");
   }
 }
 

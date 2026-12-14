@@ -141,6 +141,8 @@ function pgQuery(connection) {
           "created",
           "total",
           "used",
+          "flushed",
+          "received",
         ]) {
           if (row[column] == null) continue;
           const n = Number(row[column]);

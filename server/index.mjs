@@ -117,15 +117,29 @@ async function media(req, res, store, row, download) {
     "Content-Security-Policy",
     "default-src 'none'; sandbox; frame-ancestors 'none'",
   );
-  res.writeHead(req.headers.range ? 206 : 200, {
-    "Content-Type": row.mime,
-    "Content-Length": end - start + 1,
-  });
-  if (req.method === "HEAD") return res.end();
-  const file = createReadStream(store.path(row.id), { start, end });
+  const head = () =>
+    res.writeHead(req.headers.range ? 206 : 200, {
+      "Content-Type": row.mime,
+      "Content-Length": end - start + 1,
+    });
+  if (req.method === "HEAD") {
+    head();
+    return res.end();
+  }
+  // Open the source before sending headers so a storage outage returns 503.
+  const file = await store.stream(row, start, end);
   if (!store.streams.has(row.id)) store.streams.set(row.id, new Set());
   const streams = store.streams.get(row.id);
   streams.add(file);
+  // A revocation may have committed while an object request was opening.
+  // Once registered, a later revocation destroys this stream.
+  if (!(await store.query("SELECT 1 FROM uploads WHERE id=?").get(row.id))) {
+    streams.delete(file);
+    if (!streams.size) store.streams.delete(row.id);
+    file.destroy();
+    throw new RequestError(...absent);
+  }
+  head();
   const remaining = row.expiresAt - Date.now();
   const timer =
     row.expiresAt && remaining <= 0x7fffffff
@@ -224,6 +238,43 @@ async function request(req, res, auth, store, releases, speech) {
       check(!row.token, 409, "Revoke the published link instead.");
       return json(res, await store.remove(user, row, "upload.cancelled"));
     }
+  }
+  if (method === "POST" && path === "/api/staging") {
+    requireUser();
+    auth.rateLimit(req, "create", 60);
+    return json(res, await store.staging.create(user, await input(req)));
+  }
+  const staged = /^\/api\/staging\/([\w-]{32})(?:\/(seal|publish))?$/.exec(
+    path,
+  );
+  if (staged) {
+    requireUser();
+    const [, id, action] = staged;
+    if (method === "GET" && !action)
+      return json(res, await store.staging.status(user, id));
+    if (method === "PATCH" && !action) {
+      const offset = req.headers["upload-offset"];
+      check(
+        typeof offset === "string" && /^\d{1,12}$/.test(offset),
+        400,
+        "Expected Upload-Offset.",
+      );
+      const chunk = await bytes(req, "application/octet-stream", CHUNK);
+      return json(
+        res,
+        await store.staging.write(user, id, Number(offset), chunk),
+      );
+    }
+    if (method === "DELETE" && !action)
+      return json(res, await store.staging.remove(user, id));
+    if (method === "POST" && action === "seal")
+      return json(res, await store.staging.seal(user, id, await input(req)));
+    if (method === "POST" && action === "publish") {
+      auth.rateLimit(req, "create", 60);
+      const body = await input(req, 2 * 1024 * 1024);
+      return json(res, await store.staging.publish(user, id, body));
+    }
+    throw new RequestError(...absent);
   }
   if (method === "GET" && path === "/api/shares") {
     requireUser();

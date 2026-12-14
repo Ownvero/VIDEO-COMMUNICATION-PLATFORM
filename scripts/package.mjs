@@ -166,7 +166,9 @@ try {
     "downloads",
     "index",
     "media",
+    "objects",
     "review",
+    "staging",
     "transcription",
     "store",
   ])
