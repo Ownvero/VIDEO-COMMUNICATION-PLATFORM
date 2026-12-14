@@ -92,10 +92,12 @@ const audiences = {
 function Gate({
   children,
   onTeam,
+  onBackground,
   viewing = false,
 }: {
   children: React.ReactNode;
   onTeam?: (enabled: boolean) => void;
+  onBackground?: (enabled: boolean) => void;
   viewing?: boolean;
 }) {
   const { error, run } = useEscapeError();
@@ -106,9 +108,11 @@ function Gate({
     const session = await api<{
       authorized: boolean;
       teamAccess: boolean;
+      backgroundPublishing?: boolean;
       role?: string;
     }>("session");
     onTeam?.(session.teamAccess);
+    onBackground?.(!!session.backgroundPublishing);
     restrict(session.role === "reviewer");
     allow(session.authorized);
   };
@@ -186,15 +190,88 @@ type Upload = {
   title: string;
   updated: number;
   audience?: Audience;
+  revision?: string;
+  background?: boolean;
 };
+class PublicationError extends Error {}
+type PublicationState =
+  | { state: "published"; token: string }
+  | { state: "queued" | "publishing" | "retrying" | "staged" }
+  | { state: "failed"; reason: string };
+
+// Once accepted, the server owns publication even if this tab closes.
+// Checking an older job must never enqueue it, even after an edit.
+async function watchPublication(
+  job: Upload,
+  signal: AbortSignal,
+  status: (message: string) => void,
+  submit: boolean,
+) {
+  const path = "uploads/" + job.id;
+  let state = submit
+    ? await api<PublicationState>(
+        path + "/complete",
+        "POST",
+        {},
+        signal,
+        undefined,
+        true,
+      )
+    : await api<PublicationState>(
+        path + "/publication",
+        "GET",
+        undefined,
+        signal,
+      );
+  while (state.state !== "published") {
+    if (state.state === "failed")
+      throw new PublicationError(
+        "Publication stopped (" +
+          state.reason +
+          "). Check the server and your access before retrying.",
+      );
+    if (state.state === "staged")
+      throw Error("This upload has not been queued. Resume it to publish.");
+    status(
+      state.state === "retrying"
+        ? "The server will retry automatically."
+        : "Your video is queued. You can close this tab.",
+    );
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => {
+        clearTimeout(timer);
+        reject(signal.reason);
+      };
+      const timer = setTimeout(
+        () => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        },
+        state.state === "retrying" ? 4000 : 1200,
+      );
+      if (signal.aborted) cancel();
+      else signal.addEventListener("abort", cancel, { once: true });
+    });
+    state = await api<PublicationState>(
+      path + "/publication",
+      "GET",
+      undefined,
+      signal,
+    );
+  }
+  return state;
+}
+
 async function send(
   p: Project,
   job: Upload,
   progress: (v: number) => void,
   signal: AbortSignal,
   finalize: () => void,
+  status: (message: string) => void,
 ) {
   const url = "uploads/" + job.id;
+  let submitted = false;
   for (let attempt = 0; ;) {
     try {
       let { offset } = await api<{ offset: number }>(
@@ -219,12 +296,23 @@ async function send(
         attempt = 0;
       }
       finalize();
-      const link = await api<Share>(url + "/complete", "POST", {}, signal);
+      const link = job.background
+        ? await watchPublication(
+            job,
+            signal,
+            (message) => {
+              submitted = true;
+              status(message);
+            },
+            !submitted,
+          )
+        : await api<Share>(url + "/complete", "POST", {}, signal);
       await removeUpload(p.id, job.id);
       return link;
     } catch (e) {
       if (
         signal.aborted ||
+        e instanceof PublicationError ||
         attempt++ >= 3 ||
         (e instanceof HttpError && e.status < 500 && e.status !== 409)
       )
@@ -251,6 +339,9 @@ async function send(
 }
 export function Publish({ p, close }: { p: Project; close: () => void }) {
   const [team, enableTeam] = useState(false);
+  const [canQueue, enableQueue] = useState(false);
+  const [background, enableBackground] = useState(false);
+  const [publication, report] = useState("");
   const [audience, chooseAudience] = useState<Audience>("unlisted");
   const [password, protect] = useState(""),
     [expiry, expire] = useState(0),
@@ -265,7 +356,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
       .map(({ time, title }) => ({ time, title }))
       .sort((a, b) => a.time - b.time),
   );
-  const [link, success] = useState<Share>(),
+  const [link, success] = useState<Pick<Share, "token">>(),
     [pending, queue] = useState<Upload>(),
     [stage, setStage] = useState(""),
     [percent, progress] = useState(0);
@@ -279,12 +370,29 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
     });
     return () => controller.current?.abort();
   }, []);
+  function checkPublication(job: Upload) {
+    const { signal } = (controller.current = new AbortController());
+    run(async () => {
+      try {
+        report("Checking the server…");
+        setStage("Publishing");
+        progress(1);
+        const link = await watchPublication(job, signal, report, false);
+        await removeUpload(p.id, job.id);
+        success(link);
+        queue(undefined);
+      } finally {
+        setStage("");
+      }
+    });
+  }
   function publish() {
     const { signal } = (controller.current = new AbortController());
     run(async () => {
       let temporary: string | undefined;
       try {
         progress(0);
+        report("");
         let job = pending;
         if (!job) {
           if (review.request.requestReview === "")
@@ -339,7 +447,15 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             meta,
             signal,
           );
-          job = { id, file, title: p.title, updated: p.updated, audience };
+          job = {
+            id,
+            file,
+            title: p.title,
+            updated: p.updated,
+            revision: p.revision,
+            audience,
+            background: canQueue && background,
+          };
           try {
             await stageUpload(p.id, { ...job, file }, signal);
           } catch (e) {
@@ -360,10 +476,17 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
         progress(0);
         setStage("Uploading");
         success(
-          await send(p, job, progress, signal, () => {
-            progress(1);
-            setStage("Publishing");
-          }),
+          await send(
+            p,
+            job,
+            progress,
+            signal,
+            () => {
+              progress(1);
+              setStage("Publishing");
+            },
+            report,
+          ),
         );
         queue(undefined);
       } finally {
@@ -378,7 +501,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
   };
   return (
     <Modal title={link ? "Link ready" : "Share video"} close={cancel}>
-      <Gate onTeam={enableTeam}>
+      <Gate onTeam={enableTeam} onBackground={enableQueue}>
         <div className="stack">
           {local && (
             <p className="hint">
@@ -418,9 +541,9 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
               <progress value={percent} max={1} />
               {stage === "Publishing" ? (
                 <>
-                  <p>
-                    The server is finalising your video. Closing this window may
-                    still publish the link. Check Shared links before retrying.
+                  <p role="status">
+                    {publication ||
+                      "The server is finalising your video. Closing this window may still publish the link. Check Shared links before retrying."}
                   </p>
                   <button onClick={cancel}>Close and check later</button>
                 </>
@@ -438,12 +561,18 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                 original edits and access settings (
                 {audiences[pending.audience ?? "unlisted"]}).
               </p>
+              {pending.background && (
+                <button onClick={() => checkPublication(pending)}>
+                  Check publication
+                </button>
+              )}
               {!(pending.file instanceof Blob) && !pending.file.ready ? (
                 <p className="hint">
                   The local upload copy is incomplete. Discard it and publish
                   again.
                 </p>
-              ) : pending.updated !== p.updated ? (
+              ) : pending.updated !== p.updated ||
+                (pending.revision && pending.revision !== p.revision) ? (
                 <p className="hint">
                   Your project has changed. Discard the previous upload to
                   publish your latest edit safely.
@@ -613,6 +742,22 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                 </div>
               )}
               {review.controls}
+              {canQueue && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={background}
+                    onChange={(e) => enableBackground(e.target.checked)}
+                  />
+                  Let the server finish publishing in the background
+                </label>
+              )}
+              {background && canQueue && (
+                <small>
+                  Keep this tab open until the upload is queued. The server can
+                  retry after a restart. Find the link in Shared links.
+                </small>
+              )}
               <button className="primary">
                 <Link2 />
                 Publish link
@@ -1886,6 +2031,7 @@ function Watch({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        e.isComposing ||
         e.ctrlKey ||
         e.altKey ||
         e.metaKey ||
@@ -2363,7 +2509,10 @@ function Watch({
                 key={selected}
                 share={link}
                 time={time}
-                jump={jump}
+                jump={(at) => {
+                  jump(at);
+                  stage.current?.scrollIntoView({ block: "nearest" });
+                }}
                 chapters={selected === "Chapters"}
               />
             )}

@@ -7,13 +7,26 @@ export async function api<T>(
   body?: unknown,
   signal?: AbortSignal,
   offset?: number,
+  background = false,
 ): Promise<T> {
   const blob = body instanceof Blob;
+  const checksum =
+    blob && offset != null && crypto.subtle
+      ? btoa(
+          String.fromCharCode(
+            ...new Uint8Array(
+              await crypto.subtle.digest("SHA-256", await body.arrayBuffer()),
+            ),
+          ),
+        )
+      : undefined;
   const response = await fetch("/api/" + path, {
     method,
     headers: {
       "X-Ownvero": "1",
       "Content-Type": blob ? "application/octet-stream" : "application/json",
+      ...(background ? { Prefer: "respond-async" } : {}),
+      ...(checksum ? { "Upload-Checksum": "sha256 " + checksum } : {}),
       ...(offset != null ? { "Upload-Offset": String(offset) } : {}),
     },
     body: blob ? body : JSON.stringify(body),
