@@ -1,5 +1,7 @@
 # Ownvero 0.4.0-rc.2
 
+Historical RC2 report. Use the [consolidated RC3 instructions](rc3.md) for current installations.
+
 **14 December 2026 · Internal evaluation only. Production release is blocked.** D-018 remains open. Under concurrent load the recorder can save a playable file with missing motion and sound. Native platforms, hardware acceleration, independent security review and deployment qualification also remain open.
 
 [Remaining actions and owners](remaining-actions.md) · [Feature register](../BUILD_STATUS.md) · [Defect register](../DEFECT_REGISTER.md) · [Resume development](../RESUME.md) · [All evidence](evidence/rc2/)

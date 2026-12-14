@@ -1,6 +1,6 @@
 # Ownvero 0.4.0-rc.1 readiness report
 
-Historical RC1 report. [Open the current release report](rc2.md).
+Historical RC1 report. [Open the current release report](rc3.md).
 
 **READY_FOR_INTERNAL_TESTING** · 14 December 2026
 

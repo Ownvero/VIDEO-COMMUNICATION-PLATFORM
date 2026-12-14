@@ -105,7 +105,20 @@ try {
   await click("Start recording");
   await button("Mark chapter").waitFor();
   await scan("recording");
+  // Axe's execution time varies. Stop only after a real camera preview
+  // has advanced through enough pictures for the edit controls.
+  await page.waitForFunction(() => {
+    const video = document.querySelector(".activeCapture video");
+    return video?.getVideoPlaybackQuality().totalVideoFrames >= 30;
+  });
   await page.getByRole("button", { name: /^Stop/ }).click();
+  const review = page.getByRole("dialog", { name: "Check recording quality" });
+  await button("Play").or(review).waitFor();
+  if (await review.isVisible()) {
+    console.log("Recording quality notice", await review.innerText());
+    await scan("recording-quality");
+    await click("Open in Studio");
+  }
   await button("Play").waitFor();
   await expect(button("Clip 1")).toHaveAccessibleDescription(/Camera/);
   await scan("studio");

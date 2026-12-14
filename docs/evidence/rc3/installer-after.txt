@@ -1,0 +1,13 @@
+✔ An extracted installer checks byte integrity, traversal, undeclared files and directory links before installation (468.725135ms)
+✔ Per-user setup refuses deployment credentials, foreign data and same-version replacements (1068.213699ms)
+✔ Upgrades lock out live writers, snapshot published media, retain the original and refuse downgrade (1590.965283ms)
+✔ An installed private recording survives restart, upgrade and encrypted restore (1554.247547ms)
+✔ Installer preserves the default model directory and interrupted downloads while rejecting unknown files and links (1689.995709ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6509.318604

@@ -4,7 +4,7 @@
 
 The [consolidation register](docs/reconciliation.md) accounts for both branches. New work covers Linux capture and recovery, video integrity checks, guarded private upload, encrypted storage migration, a single model manager, per-file timing, voice processing, export memory, stills and caption packages. See the [RC3 report](docs/rc3.md) for test scope and open gates.
 
-Current integration branch **`codex/ownvero-1.0`**. The [RC2 handover](docs/rc2.md) records the evidence and remaining release gates.
+Use **`codex/ownvero-consolidated`** and the [remaining action register](docs/remaining-actions.md) for subsequent work.
 
 ## 14 December 2026 · 0.4.0-rc.2
 

@@ -122,6 +122,18 @@ test("Frame, mask and annotate a synthetic screen with independent sound and cam
     .toBeGreaterThan(195);
   await page.waitForTimeout(900);
   await page.getByRole("button", { name: /^Stop/ }).click();
+  // A long drawing session can trigger the low-cadence review under load.
+  // Retain the measured warning and still check all four tracks and raw
+  // mask pixels. Never dismiss the independent early-stop dialog here.
+  const review = page.getByRole("dialog", { name: "Check recording quality" });
+  await expect(button(page, "Play").or(review)).toBeVisible({ timeout: 16000 });
+  if (await review.isVisible()) {
+    await expect(review).toContainText("fps on average");
+    const description = await review.innerText();
+    test.info().annotations.push({ type: "quality", description });
+    console.log("Combined annotation take", description);
+    await click(page, "Open in Studio");
+  }
   await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
   await click(page, "Export");
   const download = page.waitForEvent("download");
@@ -311,6 +323,9 @@ test("Interrupted screen, camera, mic and shared audio recover together and resi
 
   const recovery = await context.newPage();
   await recovery.goto("/");
+  await expect(
+    recovery.getByText(/An interruption can leave gaps/),
+  ).toBeVisible();
   const before = await persisted(recovery);
   expect(before.projects).toHaveLength(0);
   await click(recovery, "Recover");

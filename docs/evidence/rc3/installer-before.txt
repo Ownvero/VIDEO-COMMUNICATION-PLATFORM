@@ -1,0 +1,52 @@
+✖ An installed private recording survives restart, upgrade and encrypted restore (1140.153932ms)
+✖ Installer preserves the default model directory and interrupted downloads while rejecting unknown files and links (1319.953677ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2567.47426
+
+✖ failing tests:
+
+test at tests/install.mjs:236:1
+✖ An installed private recording survives restart, upgrade and encrypted restore (1140.153932ms)
+  Error: Command failed: /opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node tools/install.mjs --install-only
+  Unexpected media or external storage. Use the operator guide.
+
+      at genericNodeError (node:internal/errors:986:15)
+      at wrappedFn (node:internal/errors:540:14)
+      at ChildProcess.exithandler (node:child_process:417:12)
+      at ChildProcess.emit (node:events:514:28)
+      at maybeClose (node:internal/child_process:1172:16)
+      at Socket.<anonymous> (node:internal/child_process:527:11)
+      at Socket.emit (node:events:514:28)
+      at Pipe.<anonymous> (node:net:362:12) {
+    code: 1,
+    killed: false,
+    signal: null,
+    cmd: '/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node tools/install.mjs --install-only',
+    stdout: '',
+    stderr: 'Unexpected media or external storage. Use the operator guide.\n'
+  }
+
+test at tests/install.mjs:316:1
+✖ Installer preserves the default model directory and interrupted downloads while rejecting unknown files and links (1319.953677ms)
+  Error: Command failed: /opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node tools/install.mjs --install-only
+  Unexpected data files. Use the operator guide.
+
+      at genericNodeError (node:internal/errors:986:15)
+      at wrappedFn (node:internal/errors:540:14)
+      at ChildProcess.exithandler (node:child_process:417:12)
+      at ChildProcess.emit (node:events:514:28)
+      at maybeClose (node:internal/child_process:1172:16)
+      at ChildProcess._handle.onexit (node:internal/child_process:335:5) {
+    code: 1,
+    killed: false,
+    signal: null,
+    cmd: '/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node tools/install.mjs --install-only',
+    stdout: '',
+    stderr: 'Unexpected data files. Use the operator guide.\n'
+  }

@@ -1,0 +1,12 @@
+[WebServer] (node:252809) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:252830) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests/e2e/preview-export-locks.spec.mjs:23:1 › preview file and journal survive another tab's cleanup until the owner exits (1.1s)
+  ✓  2 tests/e2e/preview-export-locks.spec.mjs:80:1 › preview completion during migration cannot resurrect work or erase a new journal entry (634ms)
+  ✓  3 tests/e2e/preview-export-locks.spec.mjs:108:1 › finished Studio exports remain locked for preview readers until dismissal (1.2s)
+
+  3 passed (4.4s)

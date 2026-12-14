@@ -1,0 +1,23 @@
+Chromium 160.0.8195.19 axe-core 4.14.1
+{"view":"library","passed":32,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"storage","passed":20,"manual":[],"violations":[],"overflow":0}
+{"view":"quick-actions","passed":19,"manual":[],"violations":[],"overflow":0}
+{"view":"settings","passed":22,"manual":[],"violations":[],"overflow":0}
+{"view":"settings-staging","passed":22,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"settings-staging-mobile","passed":22,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"recording","passed":21,"manual":["video-caption"],"violations":[],"overflow":0}
+{"view":"studio","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"studio-dark","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"export-dark","passed":19,"manual":[],"violations":[],"overflow":0}
+{"view":"stills-dark","passed":19,"manual":[],"violations":[],"overflow":0}
+{"view":"stills-dark-mobile","passed":20,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"library-dark","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"mobile","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"studio-mobile","passed":36,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"smart-edit","passed":19,"manual":[],"violations":[],"overflow":0}
+{"view":"guide","passed":22,"manual":[],"violations":[],"overflow":0}
+{"view":"search","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"speech-models","passed":40,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"speech-review","passed":42,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"speech-review-dark","passed":42,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"speech-review-dark-mobile","passed":39,"manual":["color-contrast"],"violations":[],"overflow":0}

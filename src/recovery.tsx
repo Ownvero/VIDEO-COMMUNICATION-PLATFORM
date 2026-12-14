@@ -133,6 +133,10 @@ export function Recovery({
                 {expected > 1 &&
                   ` · ${group.length} of ${expected} tracks available`}
               </p>
+              <p>
+                An interruption can leave gaps. Check the sound and picture at
+                the start and end before sharing.
+              </p>
               {group.length > 1 && (
                 <details>
                   <summary>Recover individual tracks</summary>

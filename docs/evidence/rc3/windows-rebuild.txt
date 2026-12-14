@@ -1,0 +1,13 @@
+/tmp/own-native/rc3-sdk.tar.gz: OK
+  Determining projects to restore...
+  Restored /tmp/tmp.iHYU71OuMG/native/windows/Ownvero.csproj (in 746 ms).
+  Ownvero -> /tmp/tmp.iHYU71OuMG/native/windows/bin/x64/Release/net48/Ownvero.exe
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:02.13
+PASS  extracted Windows payload matches x64 build and notices
+0398876a8f22492944c1f7ec9b3605639611aecaddd59d482c19565e6627573a  Ownvero-0.4.0-rc.3-windows-x64-setup.exe
+Isolated build from tracked Windows sources matches the distributed installer byte for byte

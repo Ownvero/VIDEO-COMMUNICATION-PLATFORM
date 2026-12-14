@@ -7,6 +7,8 @@ Use the self-hosted ZIP on a private computer with Node.js 22.22 or later alread
 3. Keep the terminal open while using Studio. If the browser does not open, visit [the local library](http://127.0.0.1:4173/). Press Control+C to shut down cleanly before upgrading or backing up.
 4. Relaunch using the same installer in the extracted folder or the installed copy inside `~/.ownvero/studio/releases/<version>/`. The installer rechecks the package and reuses the existing release. Use the same browser, profile and address to keep the local library.
 
+For portable use, keep a separate extraction. Running `node server/index.mjs` there creates a local data folder by default. Do not delete it to satisfy a file inventory check. If switching to a per-user installation, extract a clean copy and keep your portable data and backups. Follow the operator guide for migrating server data.
+
 ## Headless operation
 
 In the extracted folder, run one command at a time.
@@ -19,7 +21,9 @@ The user folder is `~/.ownvero/studio` on Linux and macOS, or `%USERPROFILE%\.ow
 
 ## Upgrade and recovery
 
-Export valuable editable projects as Ownvero archives first. Projects and recording fragments live in the browser, separately from server backups. Stop Studio cleanly, leave space for the new release and an encrypted copy of the catalogue and media, then verify and extract the new ZIP into another folder. Run its installer. An upgrade copies the verified program to a new version folder. Before switching versions, it backs up the stopped SQLite catalogue and media when present and reads the encrypted snapshot back for verification. If backup fails, the previous version remains active. The first launch after switching versions can migrate the catalogue. Check your existing links and any pending publications.
+Finish or cancel every export, download the results you want to keep and export valuable editable projects as Ownvero archives. Close all old Studio tabs and extension windows before changing versions. Projects and recording fragments live in the browser, separately from server backups. Stop Studio cleanly, leave space for the new release and an encrypted copy of the catalogue and media, then verify and extract the new ZIP into another folder. Run its installer. An upgrade copies the verified program to a new version folder. Before switching versions, it backs up the stopped SQLite catalogue and media when present and reads the encrypted snapshot back for verification. If backup fails, the previous version remains active. The first launch after switching versions can migrate the catalogue. Check your existing links and any pending publications.
+
+Private recording uploads that are still in progress are part of the media backup. Speech model binaries can be reinstalled and are excluded. Preserve custom model files separately.
 
 Backups remain in `backups/` with a JSON record per completed snapshot. The private `backup.key` file is stored next to that directory. Copy backups and the key to separate, protected storage. The copies on one disk cannot protect against disk loss or anyone with access to your account. Keep old releases and backups until you have tested recovery. No automatic pruning occurs.
 

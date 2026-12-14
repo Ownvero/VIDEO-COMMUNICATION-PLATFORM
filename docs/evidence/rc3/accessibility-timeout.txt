@@ -1,0 +1,24 @@
+Chromium 160.0.8195.19 axe-core 4.14.1
+{"view":"library","passed":32,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"storage","passed":20,"manual":[],"violations":[],"overflow":0}
+{"view":"quick-actions","passed":19,"manual":[],"violations":[],"overflow":0}
+{"view":"settings","passed":22,"manual":[],"violations":[],"overflow":0}
+{"view":"settings-staging","passed":22,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"settings-staging-mobile","passed":22,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"recording","passed":21,"manual":["video-caption"],"violations":[],"overflow":0}
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+locator.waitFor: Timeout 30000ms exceeded.
+Call log:
+  - waiting for getByRole('button', { name: 'Play', exact: true }) to be visible
+
+    at /workspace/VIDEO-COMMUNICATION-PLATFORM/scripts/verify-accessibility.mjs:109:24 {
+  log: [
+    "  - waiting for getByRole('button', { name: 'Play', exact: true }) to be visible"
+  ],
+  name: 'TimeoutError'
+}
+
+Node.js v24.22.3

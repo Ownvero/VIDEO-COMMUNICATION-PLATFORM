@@ -6,7 +6,7 @@
 
 The prerequisites are .NET Framework 4.8 or later, the current [Visual C++ v14 x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) and Windows Media Foundation. Windows N editions need the Media Feature Pack. No Node, FFmpeg, cloud account or subscription is needed at runtime.
 
-1. Verify the installer against the checksum from a trusted source. In PowerShell run `Get-FileHash .\Ownvero-0.4.0-rc.3-windows-x64-setup.exe -Algorithm SHA256`. The unsigned test build described here has SHA-256 `988aacc7595cb6fc51bcb05465bc88bf5fe336bd65ad78906691500659a71e3a`. Signing changes the hash. Follow your device's security policy. Do not bypass warnings.
+1. Verify the installer against the checksum from a trusted source. In PowerShell run `Get-FileHash .\Ownvero-0.4.0-rc.3-windows-x64-setup.exe -Algorithm SHA256`. The unsigned test build described here has SHA-256 `0398876a8f22492944c1f7ec9b3605639611aecaddd59d482c19565e6627573a`. Signing changes the hash. Follow your device's security policy. Do not bypass warnings.
 2. Close any earlier version and back up `%LOCALAPPDATA%\Ownvero\Recordings`. Run the reviewed installer. It installs per user under `%LOCALAPPDATA%\Programs\Ownvero\0.4.0-rc.3` and creates **Ownvero 0.4.0-rc.3** in Start.
 3. For an upgrade, install the next verified version beside this one, then launch it from Start. Versions share the recording folder and take an exclusive lock. To roll back, close the new app and open the previous one. Remove an unwanted version through **Settings → Apps → Installed apps**. The uninstaller targets only that version's program files, shortcut and registration. Recording files remain separate.
 
@@ -37,7 +37,7 @@ On Windows, run `dotnet restore native/windows/Ownvero.csproj --locked-mode`, th
 
 ## Evidence and remaining gates
 
-On 14 December 2026 the Linux .NET 10.0.405 build completed with zero warnings or errors. NSIS 3.11 generated an installer. 7-Zip 25.01 extracted the app, configuration, runtime library and notices, each byte-identical to its build input. A second source directory without Git metadata produced the same installer hash. The first reproducibility trial differed because .NET included the checkout path and commit metadata. The build now maps source paths and omits this metadata.
+On 14 December 2026 the Linux .NET 10.0.405 build completed with zero warnings or errors. NSIS 3.11 generated an installer. 7-Zip 25.01 extracted the app, configuration, runtime library and notices, each byte-identical to its build input. A [second build from tracked files](evidence/rc3/windows-rebuild.txt) in a directory without Git metadata produced the same installer hash. The first reproducibility trial differed because .NET included the checkout path and commit metadata. The build now maps source paths and omits this metadata.
 
 The portable .NET tests exercised profile bounds, portrait sizing, disk reserve, microphone silence, cadence, incomplete boxes, short sample payloads, non-overwrite and source retention. Two four-second FFmpeg fixtures each contained 120 frames. One had AAC audio. Truncating the last fragment by one byte yielded two 90-frame prefix copies. FFmpeg decoded both copies with error checks and FFprobe counted 90 frames each. Neither fixture came from a physical capture session or the Windows sink.
 

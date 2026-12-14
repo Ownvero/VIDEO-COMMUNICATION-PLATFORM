@@ -35,7 +35,7 @@ Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HO
   ✓  20 tests/e2e/workspace.spec.mjs:103:1 › multi-import, create folder from selection, archived restoration and keyboard search (8.3s)
 
 
-  1) tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture 
+  1) tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture
 
     Error: expect(locator).toBeVisible() failed
 
@@ -61,5 +61,5 @@ Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HO
     Error Context: ../rc3-firefox-results/e2e-workspace-offline-less-8c0fe-d-a-single-undo-per-gesture/error-context.md
 
   1 failed
-    tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture 
+    tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture
   19 passed (2.9m)

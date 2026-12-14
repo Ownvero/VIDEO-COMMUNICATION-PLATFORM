@@ -1,0 +1,14 @@
+[WebServer] (node:253409) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 4 tests using 1 worker
+
+(node:253423) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests/e2e/stills.spec.mjs:174:1 › a second tab leaves a running export alone and keeps its file (9.0s)
+  ✓  2 tests/e2e/stills.spec.mjs:362:1 › cancelling an image sequence discards the staged archive before a retry (2.9s)
+  ✓  3 tests/e2e/stills.spec.mjs:416:1 › a reduced storage allowance after rendering discards the ZIP and releases its lock (4.2s)
+FFmpeg pulse positions (s) [ 'vp9', 'opus' ] [ 0.75, 1.5 ]
+  ✓  4 tests/e2e/studio-versions.spec.mjs:428:1 › retrying an older interrupted job exports the relinked microphone without exposing prior speech (2.5s)
+
+  4 passed (20.3s)
