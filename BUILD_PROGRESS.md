@@ -53,3 +53,9 @@ The original entries above are historical. Use [RESUME.md](RESUME.md) for the cu
 The first Chromium integration passed 41 of 42 journeys. The extension passed in a separate Chrome for Testing profile. WebKit now retains local media across reload in a private test context. Verified the same library, Studio and OVR1 journey across Chromium 156, Firefox 162 and WebKit 27.2. Two new browser tests caught lost versions and resurrected projects across tabs. Both passed after transactional version checks.
 
 Preserved the [initial one-hour failure](docs/evidence/hour-before.txt). FFprobe showed -1 ms per loop in the generated source. The benchmark now verifies every generated timestamp, checks WebM packet counts, decodes a moving fixture and reopens the final packet beyond 4 GiB.
+
+### Release integration
+
+All 103 Node checks and 48 integrated Chrome for Testing journeys passed before the last walkthrough change. A separate test of the actual walkthrough in Linux WebKit reproduced a media process crash. Repackaging VP8 alone did not repair it. The additional H.264/AAC example in daa09cf opened and produced the expected three clips and four chapters in that engine. A new offline regression passed in Chromium. [Compatibility](docs/media-compatibility.md) distinguishes full journeys from individual codec checks.
+
+The corrected 60-minute input passed packet timing validation and produced 86,400 frames. It took 674.11 s and peaked at 1,968.9 MiB of browser RSS under load. The improved 10-minute test finished in 544.26 s. [Recording verification](docs/performance.md) separately preserves the original VP8 failure and ten-minute VP9 success. All 16 deterministic synchronization checks, 103 Node tests and nine axe views passed on the integrated runtime.

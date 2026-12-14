@@ -1,0 +1,28 @@
+Audience tests on Linux, 14 December 2026
+Selected runs of tests/e2e/audience.spec.mjs, each with an isolated browser context.
+WebKit uses a generated MP4 for the interrupted multipart case. Other engines use the bundled WebM.
+
+chromium 156.0.8078.79
+  ✓  1 tests/e2e/audience.spec.mjs:25:1 › publish a listed video, brand the viewer, count playback, embed across origins and revoke (15.0s)
+  ✓  2 tests/e2e/audience.spec.mjs:128:1 › a workspace video requires a team session before playback and remains absent from the public library (7.2s)
+  ✓  1 tests/e2e/audience.spec.mjs:269:1 › resume a multi-part upload, protect a completed link on conflict and release staged data (10.2s)
+  ✓  1 tests/e2e/audience.spec.mjs:280:1 › publish an edited cut with playable output when MediaRecorder is unavailable (7.5s)
+
+firefox 162.0
+  ✓  1 tests/e2e/audience.spec.mjs:25:1 › publish a listed video, brand the viewer, count playback, embed across origins and revoke (18.8s)
+  ✓  2 tests/e2e/audience.spec.mjs:128:1 › a workspace video requires a team session before playback and remains absent from the public library (7.8s)
+  ✓  1 tests/e2e/audience.spec.mjs:269:1 › resume a multi-part upload, protect a completed link on conflict and release staged data (17.0s)
+  ✓  1 tests/e2e/audience.spec.mjs:280:1 › publish an edited cut with playable output when MediaRecorder is unavailable (16.6s)
+
+webkit 27.2
+  ✓  1 tests/e2e/audience.spec.mjs:25:1 › publish a listed video, brand the viewer, count playback, embed across origins and revoke (31.0s)
+  ✓  2 tests/e2e/audience.spec.mjs:128:1 › a workspace video requires a team session before playback and remains absent from the public library (12.8s)
+  ✓  1 tests/e2e/audience.spec.mjs:270:1 › resume a multi-part upload, protect a completed link on conflict and release staged data (15.9s)
+  ✓  1 tests/e2e/audience.spec.mjs:280:1 › publish an edited cut with playable output when MediaRecorder is unavailable (12.9s)
+
+Complete audience rerun from a clean Git archive at 9102920, Chrome for Testing 160.0.8195.19
+✓  1 tests/e2e/audience.spec.mjs:25:1 › publish a listed video, brand the viewer, count playback, embed across origins and revoke (9.2s)
+✓  2 tests/e2e/audience.spec.mjs:128:1 › a workspace video requires a team session before playback and remains absent from the public library (5.0s)
+✓  3 tests/e2e/audience.spec.mjs:270:1 › resume a multi-part upload, protect a completed link on conflict and release staged data (7.3s)
+✓  4 tests/e2e/audience.spec.mjs:369:1 › publish an edited cut with playable output when MediaRecorder is unavailable (4.5s)
+4 passed (31.1s)

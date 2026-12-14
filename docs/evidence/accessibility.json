@@ -1,5 +1,5 @@
 {
-  "revision": "a76e396",
+  "revision": "daa09cf",
   "script": "scripts/verify-accessibility.mjs",
   "runtime": "Chromium 156.0.8078.79 axe-core 4.14.1",
   "camera": "Chromium generated test source",
