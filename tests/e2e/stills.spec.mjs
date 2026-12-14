@@ -380,15 +380,28 @@ test("cancelling an image sequence discards the staged archive before a retry", 
     "Cancelled. Nothing was saved.",
   );
   const staged = await page.evaluate(async () => {
-    const root = await navigator.storage?.getDirectory?.();
-    const folder = await root
-      ?.getDirectoryHandle("exports")
+    // Private WebKit contexts can expose getDirectory while rejecting it.
+    // Studio then uses the bounded memory sink and has no OPFS file to check.
+    const root = await navigator.storage
+      ?.getDirectory?.()
       .catch(() => undefined);
+    if (!root) return null;
+    const folder = await root.getDirectoryHandle("exports").catch((error) => {
+      if (error.name !== "NotFoundError") throw error;
+    });
     const names = [];
     if (folder) for await (const name of folder.keys()) names.push(name);
     return names.filter((name) => name.startsWith("stills-"));
   });
-  expect(staged).toEqual([]);
+  if (staged === null) {
+    test
+      .info()
+      .annotations.push({
+        type: "capability",
+        description:
+          "OPFS unavailable. Checked cancellation and re-download on the memory path only.",
+      });
+  } else expect(staged).toEqual([]);
   expect(downloads).toHaveLength(0);
   await page.getByLabel("Image size").selectOption("0");
   const download = page.waitForEvent("download");

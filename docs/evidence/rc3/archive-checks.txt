@@ -1,0 +1,81 @@
+Ownvero RC3 archive integration, Linux, 14 December 2026
+
+These are focused checks from successive integration builds. The full release
+suite is tracked separately. The quoted results are selected lines from the local test output.
+The browser fixtures use tests/native-fixture.mp4, its caption sidecars and
+the built-in Edit your captions practice project. All runs use one worker.
+
+Stored ZIP and ZIP64 writer from 6638087
+node --test tests/zip.mjs
+✔ CRC-32 matches the IEEE check value at every alignment (3.63621ms)
+✔ stored archive is read by Python zipfile and unzip with names, bytes and checksums (109.025728ms)
+✔ more than 65,535 entries use ZIP64 end records (15327.420075ms)
+✔ an entry above 4 GiB gets ZIP64 sizes and offsets (44099.091286ms)
+✔ Portable archive names retain extensions, even with long Unicode titles and collisions (4.393978ms)
+✔ Archive validation rejects a damaged local filename or CRC, and cancellation stops work (1.682064ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 60098.190409
+
+Chromium recovery race before the journal recheck
+A delayed tab offered Export again for a successfully completed movie.
+Locator:  getByRole('button', { name: 'Export again' })
+Expected: 0
+Received: 1
+
+Chromium after the journal recheck in 97e2425
+Filtered Playwright checks from intel-guide, stills and studio-versions.
+✓  1 tests/e2e/intel-guide.spec.mjs:4:1 › Review a wrapped instruction, place a guide pin from the keyboard and opt in to its picture (8.1s)
+Still vs movie mean RGB difference {"same":0.8658680555555556,"other":154.06427662037038}
+✓  2 tests/e2e/stills.spec.mjs:65:1 › still images match the precise movie, and the bundle carries the exact movie and captions (15.1s)
+✓  3 tests/e2e/stills.spec.mjs:174:1 › a second tab leaves a running export alone and keeps its file (19.5s)
+✓  4 tests/e2e/stills.spec.mjs:282:1 › chapter JPEGs skip hidden pictures and bundles omit private guide text (8.0s)
+✓  5 tests/e2e/stills.spec.mjs:353:1 › cancelling an image sequence discards the staged archive before a retry (6.8s)
+FFmpeg pulse positions (s) [ 'vp9', 'opus' ] [ 0.75, 1.5 ]
+✓  6 tests/e2e/studio-versions.spec.mjs:428:1 › retrying an older interrupted job exports the relinked microphone without exposing prior speech (9.6s)
+6 passed (1.3m)
+
+Chromium capacity and privacy changes in 976de29
+The initial quota assumption failed. A 128 MiB limit still exposed a 10 GiB
+estimate to page code. The revised test exercises actual origin quota changes
+with the exact estimate and then with Chromium's normal estimate.
+Still vs movie mean RGB difference {"same":0.8658680555555556,"other":154.06427662037038}
+✓  1 tests/e2e/stills.spec.mjs:65:1 › still images match the precise movie, and the bundle carries the exact movie and captions (13.3s)
+✓  2 tests/e2e/stills.spec.mjs:282:1 › chapter JPEGs skip hidden pictures and bundles omit private guide text (10.9s)
+✓  3 tests/e2e/stills.spec.mjs:362:1 › cancelling an image sequence discards the staged archive before a retry (9.1s)
+✓  1 tests/e2e/stills.spec.mjs:403:1 › a reduced storage allowance after rendering discards the ZIP and releases its lock (12.7s)
+1 passed (21.9s)
+
+Firefox archive checks during the 976de29 integration
+The separate Chromium quota test was excluded.
+Still vs movie mean RGB difference {"same":2.0735358796296297,"other":152.66679398148148}
+✓  1 tests/e2e/stills.spec.mjs:65:1 › still images match the precise movie, and the bundle carries the exact movie and captions (24.5s)
+✓  2 tests/e2e/stills.spec.mjs:174:1 › a second tab leaves a running export alone and keeps its file (1.2m)
+✓  3 tests/e2e/stills.spec.mjs:282:1 › chapter JPEGs skip hidden pictures and bundles omit private guide text (50.0s)
+✓  4 tests/e2e/stills.spec.mjs:362:1 › cancelling an image sequence discards the staged archive before a retry (11.3s)
+4 passed (2.8m)
+
+WebKit archive checks on 0cbe12f with locally loaded media libraries
+The private context rejected access to origin-private storage. The file lock
+and Chromium quota cases did not run. The cancellation test initially failed
+in its inspection of the unavailable file system. The last line is a separate
+rerun after handling the unavailable directory, covering memory fallback only.
+Still vs movie mean RGB difference {"same":1.7530092592592592,"other":146.80233217592593}
+✓  1 tests/e2e/stills.spec.mjs:65:1 › still images match the precise movie, and the bundle carries the exact movie and captions (37.9s)
+✓  3 tests/e2e/stills.spec.mjs:282:1 › chapter JPEGs skip hidden pictures and bundles omit private guide text (35.5s)
+✓  1 tests/e2e/stills.spec.mjs:362:1 › cancelling an image sequence discards the staged archive before a retry (15.5s)
+
+Chromium light-mode layout check, 0cbe12f with the scoped export dialog CSS
+One-off Playwright screenshot capture. Open Edit your captions, choose Export,
+select Every second, inspect the dialog at 1440 × 1120 and the narrow widths,
+return to 1440 × 920, then save Precise MP4 and Save with captions (ZIP).
+Python verified all entry checksums and matched the movie SHA-256.
+Dialog { width: 798, height: 787, contents: 787 }
+Mobile viewport 320 { body: 320, dialog: 284, scroll: 284 }
+Mobile viewport 375 { body: 375, dialog: 339, scroll: 339 }
+✓  1 tests/e2e/archive-shots.spec.mjs:6:1 › Light Studio archive controls and completed captions bundle (36.7s)

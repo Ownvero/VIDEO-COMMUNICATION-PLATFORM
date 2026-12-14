@@ -8,3 +8,24 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Keep movie and image controls together in the browser export dialog.
+   Narrow screens wrap fields before squeezing the selected format. */
+dialog:has(.stills) {
+  width: min(800px, 94vw);
+}
+dialog:has(.stills) > .stack {
+  gap: 12px;
+}
+dialog:has(.stills) > .stack > .row {
+  flex-wrap: wrap;
+}
+dialog:has(.stills) > .stack > .row > button,
+dialog:has(.stills) .row.wrap > label {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+dialog:has(.stills) > .stack > .tight {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}

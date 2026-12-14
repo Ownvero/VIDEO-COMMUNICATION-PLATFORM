@@ -25,6 +25,12 @@ Both movie and image rendering use Studio’s indexed decoder, camera timing and
 
 Use a current browser on localhost or HTTPS for origin-private storage and Web Locks. Large exports require sufficient browser storage. Without Web Locks, simultaneous tab recovery is unverified and automatic cleanup is disabled. Avoid concurrent exports in that environment.
 
+## Focused integration evidence
+
+[Export controls](evidence/rc3/export-light.png) and the [completed caption bundle](evidence/rc3/caption-bundle-light.png) show the built-in **Edit your captions** project in Chromium. The capture run checked the desktop dialog and the downloaded movie’s SHA-256 against the bundled copy. The same dialog had no horizontal overflow at 320 and 375 CSS pixels. These viewport checks used desktop Chromium.
+
+The [archive check log](evidence/rc3/archive-checks.txt) records independent ZIP reads, browser comparisons, an interrupted-job race before and after the fix, and quota fault injection. [Movie export memory measurements](rc3-memory.md) cover the shared rendering pipeline.
+
 ## Reproduce the checks
 
 Install the project dependencies, Playwright browsers, Python 3, FFmpeg and Info-ZIP, then run the following from the repository root.
