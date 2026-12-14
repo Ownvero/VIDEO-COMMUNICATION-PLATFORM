@@ -156,6 +156,31 @@ function JobStatus({ mix, progress }: { mix: boolean; progress: number }) {
   );
 }
 
+type Scores = { score: number; words: { word: string; score: number }[] };
+const percent = (value: number) => Math.round(value * 100) + "%";
+
+function Confidence({ scores }: { scores: Scores }) {
+  const flagged = scores.words.filter(({ score }) => score < 0.7).length;
+  return (
+    <details className="speechConfidence">
+      <summary>
+        {percent(scores.score)} confidence
+        {flagged
+          ? " · Review " + flagged + (flagged === 1 ? " word" : " words")
+          : ""}
+      </summary>
+      <div>
+        {scores.words.map(({ word, score }, i) => (
+          <span key={i} className={score < 0.7 ? "uncertain" : undefined}>
+            <bdi>{word}</bdi> {percent(score)}
+          </span>
+        ))}
+      </div>
+      <p>Whisper estimates can be wrong. Underlined words scored below 70%.</p>
+    </details>
+  );
+}
+
 function LocalSpeech({ p, setCues }: Props) {
   const total = duration(p.edit.clips),
     current = p.edit.cues.length;
@@ -167,6 +192,7 @@ function LocalSpeech({ p, setCues }: Props) {
   const [model, choose] = useState("");
   const [language, select] = useState("auto"),
     [multi, allow] = useState(false);
+  const [scores, setScores] = useState<(Scores | null)[]>([]);
   const [draft, preview] = useState<Cue[]>([]);
   const [phase, stage] = useState<"mix" | "speech" | null>(null);
   const [progress, report] = useState(0);
@@ -249,6 +275,9 @@ function LocalSpeech({ p, setCues }: Props) {
       const next = parseCues(result.captions, total);
       if (next.length > 3000)
         throw Error("Too many captions. Try a shorter cut.");
+      setScores(
+        result.confidence?.length === next.length ? result.confidence : [],
+      );
       preview(next);
     } catch (e) {
       if (!controller.signal.aborted)
@@ -325,6 +354,7 @@ function LocalSpeech({ p, setCues }: Props) {
               <li key={i}>
                 <time>{fmt(cue.start, true)}</time>
                 <span dir="auto">{cue.text}</span>
+                {scores[i] && <Confidence scores={scores[i]} />}
               </li>
             ))}
           </ol>
@@ -334,6 +364,7 @@ function LocalSpeech({ p, setCues }: Props) {
               onClick={() => {
                 setCues(draft);
                 preview([]);
+                setScores([]);
                 announce("Captions added. Edit the text and timing below.");
               }}
             >
@@ -343,6 +374,7 @@ function LocalSpeech({ p, setCues }: Props) {
             <button
               onClick={() => {
                 preview([]);
+                setScores([]);
                 announce("Draft discarded.");
               }}
             >

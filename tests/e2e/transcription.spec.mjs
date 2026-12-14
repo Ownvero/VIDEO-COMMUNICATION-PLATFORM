@@ -52,6 +52,11 @@ if (
     expect(Math.abs((size - 44) / 32000 - 4.5)).toBeLessThan(0.05);
     const preview = page.getByLabel("Caption preview");
     await expect(preview).toContainText(/welcome/i);
+    const confidence = preview.getByText(/% confidence/).first();
+    await expect(confidence).toBeVisible();
+    await confidence.click();
+    await expect(preview.getByText(/Whisper estimates/).first()).toBeVisible();
+    await expect(preview.locator("bdi").first()).toHaveText(/welcome/i);
     await expect(page.getByLabel("Caption text")).toHaveCount(0);
     await shot(page, "speech-review");
     await click(page, "Use captions");
@@ -64,6 +69,11 @@ if (
     const text = await readFile(await (await download).path(), "utf8");
     expect(text).toContain("A corrected opening.");
     expect(text).toContain(" --> ");
+    expect(text).not.toContain("confidence");
+    for (const match of text.matchAll(/--> (\d+):(\d+):(\d+),(\d+)/g)) {
+      const [, h, m, s, ms] = match.map(Number);
+      expect(3600 * h + 60 * m + s + ms / 1000).toBeLessThanOrEqual(4.5);
+    }
   });
 }
 

@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { jobs, options, transcribe } from "../scripts/transcribe.mjs";
+import {
+  jobs,
+  options,
+  transcribe,
+  wavDuration,
+} from "../scripts/transcribe.mjs";
 import { parseCues } from "../src/model.ts";
 
 const settings = ["--model", "local model.bin", "--whisper", "whisper-cli"];
@@ -91,3 +96,28 @@ if (TEST_WHISPER && TEST_MODEL && TEST_SPEECH) {
     assert.equal(await readFile(opts.out, "utf8"), raw);
   });
 }
+
+test("WAV duration bounds the final cue even with padded metadata and truncated data", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ownvero-pcm-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "talk.wav");
+  const b = Buffer.alloc(56 + 16000);
+  b.write("RIFF");
+  b.writeUInt32LE(b.length - 8, 4);
+  b.write("WAVEfmt ", 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(16000, 24);
+  b.writeUInt32LE(32000, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write("JUNK", 36);
+  b.writeUInt32LE(3, 40);
+  b.write("data", 48);
+  b.writeUInt32LE(16000, 52);
+  await writeFile(path, b);
+  assert.equal(await wavDuration(path), 0.5);
+  await writeFile(path, b.subarray(0, 56 + 8000));
+  assert.equal(await wavDuration(path), 0.25);
+});

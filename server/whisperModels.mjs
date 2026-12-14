@@ -43,7 +43,10 @@ function pathFor(dir, id) {
 
 async function verify(path, id) {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  for await (const chunk of createReadStream(path, {
+    highWaterMark: 1024 ** 2,
+  }))
+    hash.update(chunk);
   return hash.digest("hex") === catalogue.get(id);
 }
 

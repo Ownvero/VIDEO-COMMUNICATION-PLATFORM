@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { parseCues, subtitles } from "../src/model.ts";
 import { modelLibrary } from "./whisperModels.mjs";
 import { check, RequestError } from "./auth.mjs";
 
@@ -62,6 +63,76 @@ async function ready(path, mode) {
   }
 }
 
+// Whisper emits subword probabilities and control tokens alongside sensitive
+// runtime metadata. Only score tokens aligned with an actual SRT cue, never
+// send the original JSON or assume one token corresponds to one word.
+export function captionScores(cues, metadata) {
+  const segments = metadata?.transcription;
+  if (!Array.isArray(segments) || segments.length > 3000) return;
+  const language = metadata.result?.language;
+  const words = new Intl.Segmenter(
+    /^[a-z]{2,3}$/.test(language) ? language : "en",
+    { granularity: "word" },
+  );
+  const byStart = new Map(segments.map((s) => [s?.offsets?.from, s]));
+  const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
+  const scores = cues.map((cue) => {
+    const segment = byStart.get(Math.round(cue.start * 1000));
+    if (
+      typeof segment?.text !== "string" ||
+      segment.text.trim() !== cue.text ||
+      segment.text.length > 1024 ||
+      !Array.isArray(segment.tokens) ||
+      segment.tokens.length > 512
+    )
+      return null;
+    let text = "";
+    const parts = [];
+    for (const { id, text: part, p } of segment.tokens) {
+      // The last non-special token is 50255 (English) or 50256 (multilingual).
+      if (
+        !Number.isInteger(id) ||
+        id < 0 ||
+        id >= (metadata.model?.multilingual ? 50257 : 50256)
+      )
+        continue;
+      if (typeof part !== "string" || !Number.isFinite(p) || p < 0 || p > 1)
+        return null;
+      const start = text.length;
+      text += part;
+      parts.push({ start, end: text.length, p });
+    }
+    if (text !== segment.text) return null;
+    const result = [];
+    for (const { segment: word, index, isWordLike } of words.segment(text)) {
+      if (!isWordLike) continue;
+      const tokens = parts.filter(
+        ({ start, end }) => end > index && start < index + word.length,
+      );
+      if (tokens.length)
+        result.push({ word, score: mean(tokens.map((t) => t.p)) });
+    }
+    return result.length
+      ? { score: mean(result.map((w) => w.score)), words: result }
+      : null;
+  });
+  return scores.some(Boolean) ? scores : undefined;
+}
+
+async function readScores(path, cues, signal) {
+  try {
+    const file = await lstat(path);
+    if (!file.isFile() || file.size > 8 * 1024 ** 2) return;
+    return captionScores(
+      cues,
+      JSON.parse(await readFile(path, { encoding: "utf8", signal })),
+    );
+  } catch {
+    // Missing or malformed optional metadata must not discard usable captions.
+    signal.throwIfAborted();
+  }
+}
+
 async function recognise({ cli, model, language }, audio, signal) {
   signal.throwIfAborted();
   const dir = await mkdtemp(join(tmpdir(), "ownvero-speech-"));
@@ -83,6 +154,7 @@ async function recognise({ cli, model, language }, audio, signal) {
           "-of",
           prefix,
           "-osrt",
+          "-ojf",
           "-ml",
           "64",
           "-sow",
@@ -131,7 +203,22 @@ async function recognise({ cli, model, language }, audio, signal) {
       422,
       "No speech found. Check the language and audio level.",
     );
-    return { captions };
+    // Model timestamps can extend past the supplied audio. Bound the API
+    // response itself so CLI consumers and Studio see the same timings.
+    let cues;
+    try {
+      cues = parseCues(captions, (audio.length - 44) / 32000);
+    } catch {
+      throw new RequestError(422, "No timed speech found within this cut.");
+    }
+    const timed = subtitles(cues, true);
+    check(
+      cues.length <= 3000 && Buffer.byteLength(timed) <= maxCaptions,
+      502,
+      "Too many captions. Try a shorter cut.",
+    );
+    const confidence = await readScores(prefix + ".json", cues, signal);
+    return { captions: timed, confidence };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -143,11 +230,15 @@ export function localTranscription(options, env = process.env) {
     directory = env.OWNVERO_WHISPER_DIR;
   const language = env.OWNVERO_WHISPER_LANGUAGE || "auto";
   const inspect = modelLibrary(directory, language);
+  const local =
+    !options.publicOrigin && [...loopback, "localhost"].includes(options.host);
+  // Verify large weights in the background before Studio needs the list.
+  // Status checks share these promises and inspect current file identities.
+  if (local && directory && cli) void inspect();
   let busy = false;
   return async (req, res, bytes, user) => {
     check(
-      !options.publicOrigin &&
-        [...loopback, "localhost"].includes(options.host) &&
+      local &&
         loopback.includes(req.socket.remoteAddress) &&
         loopback.includes(req.socket.localAddress),
       403,

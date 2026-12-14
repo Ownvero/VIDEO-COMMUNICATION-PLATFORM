@@ -14,6 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { config, randomId } from "../server/auth.mjs";
 import { start } from "../server/index.mjs";
 import {
+  captionScores,
   localTranscription,
   validateSpeechAudio,
 } from "../server/transcription.mjs";
@@ -106,6 +107,18 @@ if (process.env.PUBLISH_KEY || process.env.OWNVERO_WHISPER_CLI || !arg("-f").end
 writeFileSync(${JSON.stringify(marker)},JSON.stringify({cwd,language:arg("-l")}));
 if(mode==="wait")setTimeout(()=>{},10000);
 else if(mode==="fail")process.exit(2);
+else if(mode==="score") {
+ if (!process.argv.includes("-ojf")) process.exit(5);
+ writeFileSync(prefix+".srt","1\\n00:00:00,000 --> 00:00:07,000\\nGenerated cue\\n");
+ writeFileSync(prefix+".json",JSON.stringify({
+   params:{model:arg("-m")},systeminfo:cwd,
+   transcription:[{offsets:{from:0,to:7000}, text:" Generated cue",tokens:[
+     {id:50363,text:"[_BEG_]",p:1},
+     {id:13,text:" Generated",p:0.9},
+     {id:15,text:" cue",p:0.1},
+   ]}]
+ }));
+}
 else writeFileSync(prefix+".srt",mode==="large"?"X".repeat(1024**2+1):"1\\n00:00:00,000 --> 00:00:00,480\\nGenerated cue\\n");
 `,
     { mode: 0o700 },
@@ -259,5 +272,65 @@ test(
     );
     mode("ok");
     assert.equal((await call(tone())).status, 200);
+  },
+);
+
+test("Caption scores align words with split tokens and exclude punctuation, controls and unaligned metadata", () => {
+  const cues = [{ start: 1.5, end: 3, text: "mélange, next." }];
+  const metadata = {
+    result: { language: "fr" },
+    transcription: [
+      {
+        text: " mélange, next.",
+        offsets: { from: 1500 },
+        tokens: [
+          { id: 50363, text: "[_BEG_]", p: 0 },
+          { id: 3, text: " mé", p: 1 },
+          { id: 7, text: "lange", p: 0.5 },
+          { id: 11, text: ",", p: 0.7 },
+          { id: 20, text: " next", p: 0.25 },
+          { id: 4, text: ".", p: 0 },
+        ],
+      },
+    ],
+  };
+  assert.deepEqual(captionScores(cues, metadata), [
+    {
+      score: 0.5,
+      words: [
+        { word: "mélange", score: 0.75 },
+        { word: "next", score: 0.25 },
+      ],
+    },
+  ]);
+  assert.equal(captionScores([{ ...cues[0], start: 0 }], metadata), undefined);
+  assert.equal(
+    captionScores([{ ...cues[0], text: "Different" }], metadata),
+    undefined,
+  );
+  metadata.transcription[0].tokens[1].p = 1.1;
+  assert.equal(captionScores(cues, metadata), undefined);
+});
+
+test(
+  "The local API clips overrun at the last audio sample and returns only aligned probabilities",
+  fixture,
+  async (t) => {
+    const { mode, call } = await launch(t);
+    mode("score");
+    const response = await call(tone());
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      captions: "1\n00:00:00,000 --> 00:00:00,500\nGenerated cue\n",
+      confidence: [
+        {
+          score: 0.5,
+          words: [
+            { word: "Generated", score: 0.9 },
+            { word: "cue", score: 0.1 },
+          ],
+        },
+      ],
+    });
   },
 );

@@ -96,3 +96,23 @@
   flex: auto;
   padding-inline: 8px;
 }
+.speechConfidence {
+  font-size: 11px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.speechConfidence summary {
+  cursor: pointer;
+  padding-block: 4px;
+}
+.speechConfidence > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding-block: 4px;
+}
+.speechConfidence .uncertain {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

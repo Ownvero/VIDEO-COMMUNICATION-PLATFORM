@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import {
   access,
   mkdtemp,
+  open,
   readFile,
   rm,
   stat,
@@ -102,7 +103,7 @@ export function jobs(opts, directory) {
       "-sow",
     ],
   });
-  return { steps, result: prefix + ".srt" };
+  return { steps, wav, result: prefix + ".srt" };
 }
 
 async function check(path, label, mode = constants.R_OK) {
@@ -136,6 +137,44 @@ function run({ name, path, args }, cwd, signal) {
   });
 }
 
+// Read PCM duration without loading the audio or invoking a second tool.
+// FFmpeg writes LIST metadata between the format and data chunks.
+export async function wavDuration(path) {
+  const input = await open(path, "r");
+  try {
+    const { size } = await input.stat();
+    const b = Buffer.alloc(24);
+    if (
+      (await input.read(b, 0, 12, 0)).bytesRead !== 12 ||
+      b.toString("ascii", 0, 4) !== "RIFF" ||
+      b.toString("ascii", 8, 12) !== "WAVE"
+    )
+      return Infinity;
+    let offset = 12,
+      rate = 0;
+    for (let i = 0; i < 256 && offset + 8 <= size; i++) {
+      const { bytesRead } = await input.read(b, 0, 24, offset);
+      if (bytesRead < 8) break;
+      const name = b.toString("ascii", 0, 4),
+        length = b.readUInt32LE(4);
+      if (
+        name === "fmt " &&
+        bytesRead >= 24 &&
+        length >= 16 &&
+        b.readUInt16LE(8) === 1
+      )
+        rate = b.readUInt32LE(16);
+      if (name === "data" && rate)
+        return Math.min(length, size - offset - 8) / rate;
+      offset += 8 + length + (length % 2);
+    }
+    // Keep support for CLI-specific containers and non-PCM models.
+    return Infinity;
+  } finally {
+    await input.close();
+  }
+}
+
 export async function transcribe(opts, signal) {
   await check(opts.media, "Media");
   await check(opts.model, "Model");
@@ -143,14 +182,14 @@ export async function transcribe(opts, signal) {
   if (opts.ffmpeg) await check(opts.ffmpeg, "FFmpeg", constants.X_OK);
   const dir = await mkdtemp(join(tmpdir(), "ownvero-"));
   try {
-    const { steps, result } = jobs(opts, dir);
+    const { steps, wav, result } = jobs(opts, dir);
     for (const step of steps) await run(step, dir, signal);
     const file = await stat(result);
     if (!file.isFile() || file.size > 8 * 1024 * 1024)
       throw Error("Invalid or oversized subtitles.");
     const cues = parseCues(
       await readFile(result, "utf8"),
-      Number.POSITIVE_INFINITY,
+      await wavDuration(wav),
     );
     signal?.throwIfAborted();
     await writeFile(opts.out, subtitles(cues, /\.srt$/i.test(opts.out)), {

@@ -4,9 +4,11 @@ In the local web Studio, open a project and select **Captions**. If you see **Ge
 
 Existing captions remain editable throughout. Applying a draft replaces every cue in one undoable edit. Check names, numbers, timing and private details in the text boxes. Select a timestamp to hear that section. Use **Export** to save **SRT captions** or **VTT captions**, or enable **Burn into video** before rendering a movie. Review the words before sharing. Speech recognition can omit words or invent them, especially in music or silence.
 
+Open a **confidence** disclosure in the draft to review individual words. Ownvero averages Whisper’s subword probabilities for each word, then averages word scores for the cue. It underlines words scoring below 70% as a review aid. These scores are uncalibrated and may be high even when the transcript is wrong. Unaligned tokens or missing scores leave the caption unscored. Confidence is visible only during review and stays out of saved projects, subtitles and shared pages.
+
 ## Enable the local service
 
-Use Node 22.22 or later, a trusted [whisper.cpp CLI](https://github.com/ggml-org/whisper.cpp) with its runtime libraries and a matching [GGML model](https://huggingface.co/ggerganov/whisper.cpp). Verify their provenance, licence and checksums. The portable packages omit these files. Ownvero does not download a model or call a speech provider.
+Use Node 22.22 or later, a trusted [whisper.cpp CLI](https://github.com/ggml-org/whisper.cpp) with full JSON support (`-ojf`), its runtime libraries and a matching [GGML model](https://huggingface.co/ggerganov/whisper.cpp). Verify their provenance, licence and checksums. The portable packages omit these files. Ownvero does not download a model or call a speech provider.
 
 In a terminal, set absolute paths before starting the extracted Studio server. Replace the example paths with your own. For a source checkout, run the normal install and build steps first.
 
@@ -37,7 +39,7 @@ node server/index.mjs
 
 Open **Captions → Speech model**. Choose `tiny.en`, `base.en` or `small.en` for English only. Choose `tiny`, `base` or `small` for multilingual input. The language menu appears when the selection supports detection and the operator allows it. A fixed non-English server language excludes English-only models. To remove a model, stop the server and move its file out of the directory.
 
-Directory mode takes precedence over `OWNVERO_WHISPER_MODEL`. The server checks digests when first listing the files and rechecks changed files. Reopen Captions to refresh the selection. Missing, invalid and symlinked files stay hidden. `list` reports absent, rejected or unreadable weights. The original single-path setting still supports custom weights and requires independent operator verification.
+Directory mode takes precedence over `OWNVERO_WHISPER_MODEL`. The server starts checking digests at launch and rechecks changed files. Reopen Captions to refresh the selection. Missing, invalid and symlinked files stay hidden. `list` reports absent, rejected or unreadable weights. The original single-path setting still supports custom weights and requires independent operator verification.
 
 ## Privacy, limits and troubleshooting
 
@@ -46,12 +48,12 @@ Directory mode takes precedence over `OWNVERO_WHISPER_MODEL`. The server checks 
 - Opening the panel checks availability. Only **Generate captions** sends the edited audio mix to the local service. The mix reflects the cut order, included linked audio, volume and fades. Visual masks do not remove speech. The request excludes video, filenames, notes, existing captions and source files.
 - The browser mixes one-second windows directly at 16 kHz, including enabled audio processing and linked track offsets. The cut must be 0.25 seconds to 10 minutes. Sources exceeding 150 MiB or 10 minutes require WebM or MP4 with a supported streaming decoder. If decoding fails, check that the recording contains an audible track. For longer recordings, use the standalone tool below.
 - **Cancel transcription** stops the current job. Changing the cut or mix, leaving Captions or closing Studio discards an unapplied draft. Browser decoding already underway can finish before cancellation takes effect. Applied captions become part of the locally saved project and editable archive.
-- The server accepts one job at a time and limits each client address to 12 submissions per minute. Recognition stops after five minutes. Try a shorter section or a smaller model if it times out. During inference, the server uses a private temporary directory. It removes the WAV and subtitle file after success, failure or handled cancellation. After a machine crash, check the system temporary directory for leftover `ownvero-speech-` directories.
+- The server accepts one job at a time and limits each client address to 12 submissions per minute. Recognition stops after five minutes. Try a shorter section or a smaller model if it times out. During inference, the server uses a private temporary directory. It removes the WAV, subtitle file and JSON metadata after success, failure or handled cancellation. After a machine crash, check the system temporary directory for leftover `ownvero-speech-` directories.
 - Only process recordings you are authorised to use. The configured executable runs with the server account's operating system access, outside a sandbox. The service does not forward server credentials in the child environment or log audio, text or CLI output. An untrusted executable or model can still compromise privacy.
 
 ### Loopback API
 
-`GET /api/transcription` returns `{"available":false}` or `{"available":true,"language":"en"}` with the configured language. `POST /api/transcription` requires a matching Origin, the usual `X-Ownvero: 1` header and a Content-Length. The body is `audio/wav` with a 44-byte PCM16 little-endian header, one 16 kHz channel and no extra chunks. Maximum request size is 19,200,044 bytes. The optional `X-Ownvero-Language` header can override automatic detection. In directory mode the GET response also includes a `models` array with `id` and `language` per verified, compatible entry. Set `X-Ownvero-Model` on POST to one of those IDs. Never send it for single-path setups. A successful response contains a `captions` string with at most 1 MiB of SRT. Studio clips cues to the timeline. The API accepts no model path, executable path or remote URL.
+`GET /api/transcription` returns `{"available":false}` or `{"available":true,"language":"en"}` with the configured language. `POST /api/transcription` requires a matching Origin, the usual `X-Ownvero: 1` header and a Content-Length. The body is `audio/wav` with a 44-byte PCM16 little-endian header, one 16 kHz channel and no extra chunks. Maximum request size is 19,200,044 bytes. The optional `X-Ownvero-Language` header can override automatic detection. In directory mode the GET response also includes a `models` array with `id` and `language` per verified, compatible entry. Set `X-Ownvero-Model` on POST to one of those IDs. Never send it for single-path setups. A successful response contains a `captions` string with at most 1 MiB of SRT. The server limits cues to the submitted audio duration. When available, `confidence` is an array parallel to the returned cues. Each entry is null or contains a numeric `score` and a `words` list of `word` and `score` pairs. Scores range from zero to one. The API accepts no model path, executable path or remote URL.
 
 ## Standalone conversion
 
@@ -73,8 +75,32 @@ Import the output into the matching Studio cut. Times refer to the file you tran
 
 ## Verification
 
-In a source checkout run `node --test tests/transcription.mjs tests/transcribe.mjs` for the local service boundary and standalone adapter. The process cleanup cases run on POSIX with a space-free Node executable path. After building, run `npx playwright test tests/e2e/transcription.spec.mjs` for setup, cancellation, replacement, undo and stale draft handling.
+In a source checkout run `node --test tests/transcription.mjs tests/transcribe.mjs tests/whisper-models.mjs` for the local service boundary and standalone adapter. The process cleanup cases run on POSIX with a space-free Node executable path. After building, run `npx playwright test tests/e2e/transcription.spec.mjs` for setup, cancellation, replacement, undo and stale draft handling.
 
 To include real inference in the browser test, export the three service variables above and set `TEST_SPEECH` to the absolute path of a synthetic English WAV longer than five seconds beginning with “Welcome to the project”. The test cuts it to 4.5 seconds, checks the submitted duration, reads the timed draft, corrects a cue and exports SRT. The separate CLI test uses `TEST_WHISPER`, `TEST_MODEL` and `TEST_SPEECH`. Set `TEST_FFMPEG` to exercise conversion.
 
 On 12 December 2026, Chromium and Apple Silicon macOS passed the edited-mix test with CPU-only whisper.cpp c331e9ca and [tiny.en weights](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en.bin) verified against SHA-256 `921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f`. The standalone WAV to WebVTT and AAC/M4A to SRT checks also passed. The latter used a separate FFmpeg 38a0c7b6 build with networking and dependency auto-detection disabled. Its licence output reported LGPL 2.1 or later. Long-form and multilingual accuracy remain unmeasured.
+
+
+### Linux recovery check, 14 December 2026
+
+The CPU-only run used Node 24.22.3, Chromium 156.0.8078.79, FFmpeg 7.1.5 and [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/tree/4979e04f5dcaccb36057e059bbaed8a2f5288315). Both `tiny.en` and `tiny` passed the catalogue digest check. To repeat on Linux with those weights installed as above, build the trusted CLI and synthesise an English recording outside the repository.
+
+```sh
+cmake -S "$WHISPER_SRC" -B "$WHISPER_BUILD" -DGGML_NATIVE=OFF \
+  -DWHISPER_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$WHISPER_BUILD" --target whisper-cli -j 2
+export TEST_WHISPER="$WHISPER_BUILD/bin/whisper-cli"
+export TEST_MODEL="$OWNVERO_WHISPER_DIR/ggml-tiny.en.bin"
+export TEST_FFMPEG="$(command -v ffmpeg)"
+export TEST_SPEECH="$(mktemp -d)/welcome.wav"
+"$TEST_FFMPEG" -v error -f lavfi -i "flite=text='Welcome to the project. Today we will check the video and discuss next steps. Please review the recording by Friday.':voice=slt" \
+  -ar 16000 -ac 1 -c:a pcm_s16le "$TEST_SPEECH"
+node --test tests/transcription.mjs tests/transcribe.mjs tests/whisper-models.mjs
+export OWNVERO_WHISPER_CLI="$TEST_WHISPER"
+npx playwright test tests/e2e/transcription.spec.mjs
+```
+
+All 13 Node checks and all five Chromium checks passed. The 7.11 s recording was cut to 4.5 s. Studio posted the edited waveform, displayed a scored draft, accepted a correction and exported SRT. In an earlier concurrent run the initial weight checks took over eight seconds, exceeding the browser assertion. Starting verification at launch and using 1 MiB read buffers cleared that failure without changing the assertion.
+
+On the same 4.5 s cut, multilingual `tiny` with English selected returned a final timestamp at 7 s and transcribed “steps” as “tech”. The word scored 6.8%. The API and standalone PCM WAV converter now bound cue times to the supplied audio. Accurate wording still requires human review. This short English test does not establish accuracy across languages, accents or long sessions.
