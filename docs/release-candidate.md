@@ -1,5 +1,7 @@
 # Ownvero 0.4.0-rc.1 readiness report
 
+Historical RC1 report. [Open the current release report](rc2.md).
+
 **READY_FOR_INTERNAL_TESTING** · 14 December 2026
 
 The browser application, self-hosted service and unpacked Chromium extension are ready for a controlled internal evaluation. Use recent desktop Chromium, backed-up test media, a single service process and a private deployment. A failed VP8 recording under load and missing real-device and external security qualification rule out production approval.

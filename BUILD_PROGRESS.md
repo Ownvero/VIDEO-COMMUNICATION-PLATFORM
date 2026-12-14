@@ -1,6 +1,14 @@
 # V1 completion progress
 
-Current integration branch **`codex/ownvero-rc`**. For commands see [RESUME.md](RESUME.md). The earlier session below used `claude/festive-cori-fqhjz4`. Started from checkpoint `f1101cc` (0.3.0). [BUILD_STATUS.md](BUILD_STATUS.md) remains the feature register; this file records what each session did, what it verified and how to continue.
+Current integration branch **`codex/ownvero-1.0`**. The [RC2 handover](docs/rc2.md) records the evidence and remaining release gates.
+
+## 14 December 2026 · 0.4.0-rc.2
+
+Recovered the exact `e660df4` source, tagged it, verified the recovery bundle and reproduced 103 Node checks and 49 Chromium journeys. Integrated recording, recovery, editor, local intelligence, workspace, deployment and native development in parallel. The [commit history](https://github.com/kierantrestain/VIDEO-COMMUNICATION-PLATFORM/compare/e660df4...codex/ownvero-1.0) records each milestone. The [test evidence](docs/evidence/rc2/) distinguishes archive integrity from sustained capture and native cross-builds from execution. See [RESUME.md](RESUME.md) before continuing.
+
+## Historical RC1 progress
+
+Integration branch **`codex/ownvero-rc`**. For commands see [RESUME.md](RESUME.md). The earlier session below used `claude/festive-cori-fqhjz4`. Started from checkpoint `f1101cc` (0.3.0). [BUILD_STATUS.md](BUILD_STATUS.md) remains the feature register; this file records what each session did, what it verified and how to continue.
 
 ## Session 2026-12-14 (Linux container)
 

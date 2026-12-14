@@ -1,5 +1,21 @@
 # Ownvero workstreams
 
+Integration branch `codex/ownvero-1.0` · baseline `recovery-e660df4` · 14 December 2026
+
+[RC2 results and remaining actions](docs/rc2.md) · [Feature register](BUILD_STATUS.md) · [Resume](RESUME.md)
+
+| Workstream | Integrated in 0.4.0-rc.2 | Release gate |
+| --- | --- | --- |
+| Recording | Calibrated profiles, fallback, frame counts, Opus coverage, floating controls and verified fragment recovery | D-018 and the two-hour device tests |
+| Editor | Indexed playback, bounded preview buffering, export fallback, 20 timing checks | Safari, physical audio, transparency, hardware codecs |
+| Intelligence | Local section-based transcription, pause analysis, transcript drafts, illustrated guides | Representative real speech, multilingual review, redaction checks |
+| Experience | Local timestamp search, atomic folder changes, storage controls, touch and keyboard review | Device playback, assistive technology, first-use studies |
+| Service | Scoped publication queue, authenticated part checks, disk and encrypted S3 reads, large files, cold recovery | Operator environment, off-site restore, independent assessment |
+| Native | Windows x64 recorder and installer, Mac part journal and installer tooling | Actual operating systems, recovery under termination, signing |
+| Distribution | Offline installation, upgrade snapshots, repeat builds, HTTP package validation | Trusted signing and clean desktop installs |
+
+## Historical RC1 workstreams
+
 Integration branch `codex/ownvero-rc` · baseline tag `recovery-05d134a` · 14 December 2026
 
 | Area | Implementation and evidence |
