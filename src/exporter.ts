@@ -381,7 +381,7 @@ export async function exportMovie(
       if (signal.aborted || !options.allowSilent()) throw e;
     }
   }
-  const picture = (d: number) => progress(measures ? 0.1 + 0.9 * d : d);
+  const advance = (d: number) => progress(measures ? 0.1 + 0.9 * d : d);
   const sound = mix ? job.sound : "none";
   const priming = mix ? await measureDelay(job.audio!, signal) : 0;
 
@@ -602,7 +602,7 @@ export async function exportMovie(
       }
       pump();
       if (sink.disk) await sink.drain(64 * 1024 ** 2);
-      picture((i + 1) / count);
+      advance((i + 1) / count);
     }
     await encodeAudio(ticks);
     await videoEncoder.flush();
