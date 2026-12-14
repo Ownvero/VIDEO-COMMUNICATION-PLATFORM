@@ -1,0 +1,67 @@
+Browser audio verification on Linux at 5cb4afd, 14 December 2026
+
+npm run build
+node --experimental-strip-types --test tests/audio.mjs
+OWNVERO_BROWSER=<engine> node_modules/.bin/playwright test audio-processing.spec.mjs
+
+The runs used local browser binaries, PulseAudio with a null output and
+FFmpeg ebur128 to measure downloaded files. All three engines exercised the
+same 48,000-sample worklet comparison, real-time preview analyser, project
+persistence and AAC tone-order checks. The WebKit build had no MediaRecorder,
+so real-time WebM was unavailable. Its precise MP4 used AAC. Firefox and
+Chromium selected Opus in MP4.
+
+Limitations
+An earlier WebKit rerun on this host read zero RMS despite the playhead
+reaching two seconds. The full WebKit run below passed. Treat processed
+preview in WPE as intermittent. Firefox can clamp an initial seek past
+the first edit of the joined Mac fixture. Use Chromium for that preview.
+The tests measure signals in the browser and decoded files, without
+checking physical speakers, microphones or Safari on Apple devices.
+
+Unit test output
+✔ BS.1770 stereo reference, absolute gate and short programme (294.072578ms)
+✔ normalisation hits target, protects sample headroom and bounds gain (124.582636ms)
+✔ gate suppresses background in gaps and opens for speech on either side (51.565974ms)
+✔ compression is 3:1 in steady state and stereo linked (43.914321ms)
+✔ arbitrary window boundaries preserve samples and integrated loudness (717.899771ms)
+✔ reject malformed project audio settings (0.496033ms)
+✔ compare mixed-frequency, relative-gated 44100 Hz audio with FFmpeg ebur128 (894.908817ms)
+ℹ {"rate":44100,"measured":{"lufs":-21.89243000404414,"peakDb":-20.915149466067263},"ffmpeg":{"lufs":-21.9,"peak":-20.9}}
+✔ compare mixed-frequency, relative-gated 48000 Hz audio with FFmpeg ebur128 (502.350439ms)
+ℹ {"rate":48000,"measured":{"lufs":-21.89673046061662,"peakDb":-20.915149466067263},"ffmpeg":{"lufs":-21.9,"peak":-20.9}}
+✔ a joined Mac recording keeps every edit even when loadeddata reports one second (10.862607ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3509.360304
+
+Chromium 156.0.8078.79
+  ✓  1 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (4.2s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+WebM -15.9 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓  2 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (16.4s)
+  ✓  3 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (4.6s)
+  3 passed (29.4s)
+
+WebKit WPE 27.2
+  ✓  1 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (3.4s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓  2 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (18.7s)
+  ✓  3 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (7.3s)
+  3 passed (32.9s)
+
+Firefox 162.0 pre-integration preview patch run before the shared export calibration change
+  ✓  1 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (6.0s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+WebM -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓  2 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (17.6s)
+  ✓  3 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (4.1s)
+  3 passed (31.8s)
