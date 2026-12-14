@@ -1,0 +1,670 @@
+{
+  "platform": "Shared Linux x86_64, Node 24.22.3, Chrome for Testing 160.0.8195.19, FFmpeg 7.1.5",
+  "shortSource": "97a66f9d9879861a04bec3b9760f72c02c9ce3e0",
+  "short": [
+    {
+      "id": "20s-720p30-mp4",
+      "container": "mp4",
+      "resolution": "1280x720@30",
+      "durationSec": 20,
+      "elapsedSec": 12.31,
+      "endToEndSec": 13.67,
+      "rssSamples": 14,
+      "speedX": 1.62,
+      "frames": 600,
+      "bytes": 141348,
+      "sizeMiB": 0.13,
+      "peakRssMiB": 1497.4,
+      "endRssMiB": 1479.5,
+      "cpuPct": 45.6,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 20,
+        "bytes": 141348,
+        "videoCodec": "h264",
+        "width": 1280,
+        "height": 720,
+        "vFrames": 600,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 10,
+          "flashPts": 10,
+          "burstPts": 10,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 19,
+          "flashPts": 19,
+          "burstPts": 19,
+          "avDiffMs": 0
+        }
+      ]
+    },
+    {
+      "id": "20s-720p30-webm",
+      "container": "webm",
+      "resolution": "1280x720@30",
+      "durationSec": 20,
+      "elapsedSec": 14.86,
+      "endToEndSec": 15.83,
+      "rssSamples": 16,
+      "speedX": 1.35,
+      "frames": 600,
+      "bytes": 169676,
+      "sizeMiB": 0.16,
+      "peakRssMiB": 1536.8,
+      "endRssMiB": 1409.3,
+      "cpuPct": 57.4,
+      "video": "vp09.00.31.08 (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 20,
+        "bytes": 169676,
+        "videoCodec": "vp9",
+        "width": 1280,
+        "height": 720,
+        "vFrames": 600,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 10,
+          "flashPts": 10,
+          "burstPts": 10,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 19,
+          "flashPts": 19,
+          "burstPts": 19,
+          "avDiffMs": 0
+        }
+      ]
+    },
+    {
+      "id": "20s-wav",
+      "container": "wav",
+      "resolution": "audio-only",
+      "durationSec": 20,
+      "elapsedSec": 0.45,
+      "endToEndSec": 0.64,
+      "rssSamples": 1,
+      "speedX": 44.26,
+      "bytes": 3528044,
+      "sizeMiB": 3.36,
+      "peakRssMiB": 1414.7,
+      "endRssMiB": 1414.7,
+      "cpuPct": 65.9,
+      "video": "none",
+      "audio": "pcm_s16le",
+      "diskBacked": false,
+      "ffprobe": {
+        "duration": 20,
+        "bytes": 3528044,
+        "videoCodec": null,
+        "width": 0,
+        "height": 0,
+        "vFrames": null,
+        "audioCodec": "pcm_s16le"
+      },
+      "sync": []
+    },
+    {
+      "id": "60s-720p30-mp4",
+      "container": "mp4",
+      "resolution": "1280x720@30",
+      "durationSec": 60,
+      "elapsedSec": 15.66,
+      "endToEndSec": 15.83,
+      "rssSamples": 16,
+      "speedX": 3.83,
+      "frames": 1800,
+      "bytes": 301981,
+      "sizeMiB": 0.29,
+      "peakRssMiB": 1460.2,
+      "endRssMiB": 1419,
+      "cpuPct": 101.2,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 60,
+        "bytes": 301981,
+        "videoCodec": "h264",
+        "width": 1280,
+        "height": 720,
+        "vFrames": 1800,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 30,
+          "flashPts": 30,
+          "burstPts": 30,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 59,
+          "flashPts": 59,
+          "burstPts": 59,
+          "avDiffMs": 0
+        }
+      ]
+    },
+    {
+      "id": "60s-720p30-webm",
+      "container": "webm",
+      "resolution": "1280x720@30",
+      "durationSec": 60,
+      "elapsedSec": 20,
+      "endToEndSec": 20.16,
+      "rssSamples": 20,
+      "speedX": 3,
+      "frames": 1800,
+      "bytes": 256961,
+      "sizeMiB": 0.25,
+      "peakRssMiB": 1622.5,
+      "endRssMiB": 1548.8,
+      "cpuPct": 121.7,
+      "video": "vp09.00.31.08 (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 60,
+        "bytes": 256961,
+        "videoCodec": "vp9",
+        "width": 1280,
+        "height": 720,
+        "vFrames": 1800,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 30,
+          "flashPts": 30,
+          "burstPts": 30,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 59,
+          "flashPts": 59,
+          "burstPts": 59,
+          "avDiffMs": 0
+        }
+      ]
+    },
+    {
+      "id": "10s-motion-mp4",
+      "container": "mp4",
+      "resolution": "1280x720@30",
+      "durationSec": 10,
+      "elapsedSec": 2.93,
+      "endToEndSec": 3.17,
+      "rssSamples": 4,
+      "speedX": 3.41,
+      "frames": 300,
+      "bytes": 2810472,
+      "sizeMiB": 2.68,
+      "peakRssMiB": 1544.1,
+      "endRssMiB": 1505,
+      "cpuPct": 148.6,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 10,
+        "bytes": 2810472,
+        "videoCodec": "h264",
+        "width": 1280,
+        "height": 720,
+        "vFrames": 300,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 5,
+          "flashPts": 5,
+          "burstPts": 5,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 9,
+          "flashPts": 9,
+          "burstPts": 9,
+          "avDiffMs": 0
+        }
+      ]
+    },
+    {
+      "id": "10s-1080p-mp4",
+      "container": "mp4",
+      "resolution": "1920x1080@30",
+      "durationSec": 10,
+      "elapsedSec": 3.21,
+      "endToEndSec": 3.4,
+      "rssSamples": 4,
+      "speedX": 3.11,
+      "frames": 300,
+      "bytes": 153631,
+      "sizeMiB": 0.15,
+      "peakRssMiB": 1639.3,
+      "endRssMiB": 1549,
+      "cpuPct": 173.4,
+      "video": "avc1.420028 (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 10,
+        "bytes": 153631,
+        "videoCodec": "h264",
+        "width": 1920,
+        "height": 1080,
+        "vFrames": 300,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 5,
+          "flashPts": 5,
+          "burstPts": 5,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 9,
+          "flashPts": 9,
+          "burstPts": 9,
+          "avDiffMs": 0
+        }
+      ]
+    },
+    {
+      "id": "10s-4k-mp4",
+      "container": "mp4",
+      "resolution": "3840x2160@30",
+      "durationSec": 10,
+      "elapsedSec": 13.4,
+      "endToEndSec": 13.77,
+      "rssSamples": 14,
+      "speedX": 0.75,
+      "frames": 300,
+      "bytes": 383374,
+      "sizeMiB": 0.37,
+      "peakRssMiB": 1734.8,
+      "endRssMiB": 1525.3,
+      "cpuPct": 149.4,
+      "video": "avc1.420033 (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 10,
+        "bytes": 383374,
+        "videoCodec": "h264",
+        "width": 3840,
+        "height": 2160,
+        "vFrames": 300,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 5,
+          "flashPts": 5,
+          "burstPts": 5,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 9,
+          "flashPts": 9,
+          "burstPts": 9,
+          "avDiffMs": 0
+        }
+      ]
+    },
+    {
+      "id": "multitrack-screen-cam-mic-sys",
+      "container": "mp4",
+      "resolution": "640x360@30",
+      "durationSec": 10,
+      "elapsedSec": 0.74,
+      "endToEndSec": 0.99,
+      "rssSamples": 1,
+      "speedX": 13.6,
+      "frames": 300,
+      "bytes": 73511,
+      "sizeMiB": 0.07,
+      "peakRssMiB": 1523.9,
+      "endRssMiB": 1470,
+      "cpuPct": 115.5,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 10,
+        "bytes": 73511,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 300,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0.020833333333358794
+        },
+        {
+          "targetSec": 5,
+          "flashPts": 5,
+          "burstPts": 5,
+          "avDiffMs": 0.02083333333313675
+        },
+        {
+          "targetSec": 9,
+          "flashPts": 9,
+          "burstPts": 9,
+          "avDiffMs": 0.020833333334024928
+        }
+      ]
+    },
+    {
+      "id": "paused-3s-gap-mp4",
+      "container": "mp4",
+      "resolution": "640x360@30",
+      "durationSec": 12,
+      "elapsedSec": 0.64,
+      "endToEndSec": 0.7,
+      "rssSamples": 1,
+      "speedX": 18.83,
+      "frames": 360,
+      "bytes": 65631,
+      "sizeMiB": 0.06,
+      "peakRssMiB": 1467.2,
+      "endRssMiB": 1454.3,
+      "cpuPct": 127.9,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 12,
+        "bytes": 65631,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 360,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 0.9997,
+          "avDiffMs": -0.3333333333332966
+        },
+        {
+          "targetSec": 9,
+          "flashPts": 9,
+          "burstPts": 9.001,
+          "avDiffMs": 0.9999999999994458
+        },
+        {
+          "targetSec": 11,
+          "flashPts": 11,
+          "burstPts": 11.001,
+          "avDiffMs": 0.9999999999994458
+        }
+      ]
+    },
+    {
+      "id": "silent-mp4",
+      "container": "mp4",
+      "resolution": "640x360@30",
+      "durationSec": 5,
+      "elapsedSec": 0.37,
+      "endToEndSec": 0.46,
+      "rssSamples": 1,
+      "speedX": 13.37,
+      "frames": 150,
+      "bytes": 142549,
+      "sizeMiB": 0.14,
+      "peakRssMiB": 1452.5,
+      "endRssMiB": 1422.6,
+      "cpuPct": 140.3,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "none",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 5,
+        "bytes": 142549,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 150,
+        "audioCodec": null
+      },
+      "sync": []
+    }
+  ],
+  "recovery": {
+    "quotaRefused": true,
+    "midExportRefused": true,
+    "cancelled": true,
+    "noPartial": true,
+    "mediaIntact": true,
+    "liveProtected": true,
+    "orphanRemoved": true,
+    "snapshotRestored": true,
+    "journalCleared": true
+  },
+  "extendedSource": "e5e2e071ed4a3965398d00247ed06e97eb4becc4",
+  "extended": [
+    {
+      "id": "10m-720p30-mp4",
+      "container": "mp4",
+      "resolution": "1280x720@30",
+      "durationSec": 600,
+      "elapsedSec": 98.76,
+      "endToEndSec": 98.97,
+      "rssSamples": 98,
+      "speedX": 6.08,
+      "frames": 18000,
+      "bytes": 2871726,
+      "sizeMiB": 2.74,
+      "peakRssMiB": 1528.5,
+      "endRssMiB": 1443.7,
+      "cpuPct": 144.1,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 600,
+        "bytes": 2871726,
+        "videoCodec": "h264",
+        "width": 1280,
+        "height": 720,
+        "vFrames": 18000,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 330,
+          "flashPts": 330,
+          "burstPts": 330,
+          "avDiffMs": 0.020833333337577642
+        },
+        {
+          "targetSec": 599,
+          "flashPts": 599,
+          "burstPts": 599,
+          "avDiffMs": -0.041666666675155284
+        }
+      ]
+    },
+    {
+      "id": "30m-360p24-mp4",
+      "container": "mp4",
+      "resolution": "640x360@24",
+      "durationSec": 1800,
+      "elapsedSec": 126.02,
+      "endToEndSec": 126.52,
+      "rssSamples": 126,
+      "speedX": 14.28,
+      "frames": 43200,
+      "bytes": 3528851,
+      "sizeMiB": 3.37,
+      "peakRssMiB": 1792.1,
+      "endRssMiB": 1606.9,
+      "cpuPct": 90.7,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 1800,
+        "bytes": 3528851,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 43200,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 930,
+          "flashPts": 930,
+          "burstPts": 930,
+          "avDiffMs": 0.020833333337577642
+        },
+        {
+          "targetSec": 1799,
+          "flashPts": 1799,
+          "burstPts": 1799,
+          "avDiffMs": 0.020833333337577642
+        }
+      ]
+    },
+    {
+      "id": "60m-360p24-mp4",
+      "container": "mp4",
+      "resolution": "640x360@24",
+      "durationSec": 3600,
+      "elapsedSec": 248.89,
+      "endToEndSec": 249.32,
+      "rssSamples": 246,
+      "speedX": 14.46,
+      "frames": 86400,
+      "bytes": 7057209,
+      "sizeMiB": 6.73,
+      "peakRssMiB": 1635.2,
+      "endRssMiB": 1530.4,
+      "cpuPct": 91.6,
+      "video": "avc1.42001f (browser default), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 3600,
+        "bytes": 7057209,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 86400,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 1830,
+          "flashPts": 1830,
+          "burstPts": 1830,
+          "avDiffMs": 0.020833333337577642
+        },
+        {
+          "targetSec": 3599,
+          "flashPts": 3599,
+          "burstPts": 3599,
+          "avDiffMs": 0.020833333110203966
+        }
+      ]
+    }
+  ],
+  "largeFileSource": "170a548f187e86a0a7a4c1fb3cd228cbed0ada1b",
+  "largeFile": {
+    "name": "over-4gib-mp4-real-decode",
+    "bytes": 4534378557,
+    "giB": 4.22,
+    "frames": 270,
+    "duration": 9,
+    "elapsedSec": 32.82,
+    "co64": true,
+    "ffmpegDecodedAt": [
+      0,
+      4.5,
+      8.5,
+      8.9
+    ],
+    "lastOffset": 4517584546
+  }
+}

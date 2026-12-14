@@ -1,0 +1,24 @@
+Selected {
+  displaySurface: 'browser',
+  width: 1280,
+  height: 720,
+  frameRate: 30,
+  audioTracks: 1
+}
+Streams [
+  {
+    index: 0,
+    codec_name: 'vp9',
+    codec_type: 'video',
+    width: 1280,
+    height: 720,
+    nb_read_packets: '286'
+  },
+  {
+    index: 1,
+    codec_name: 'opus',
+    codec_type: 'audio',
+    nb_read_packets: '163'
+  }
+]
+exit=2

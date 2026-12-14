@@ -1,0 +1,62 @@
+{
+  "chromium": "160.0.8195.19",
+  "muted": false,
+  "requested": {
+    "height": 720,
+    "fps": 30,
+    "seconds": 10
+  },
+  "input": {
+    "displaySurface": "browser",
+    "width": 1280,
+    "height": 720,
+    "frameRate": 30,
+    "audioTracks": 1
+  },
+  "quality": " · VP9 · 29.9 fps saved",
+  "message": "The recorded sound and its timestamps differ by over a quarter second. Check for missing sound or sync changes before sharing.",
+  "duration": 10.222,
+  "saved": {
+    "bytes": 621307,
+    "chunks": 10,
+    "sha256": "433eee2b030c7dc67e9db6e92cff414c54784cfead1c534573cf429f5710dec6"
+  },
+  "archiveMatches": true,
+  "decoded": true,
+  "streams": [
+    {
+      "index": 0,
+      "codec_name": "opus",
+      "codec_type": "audio",
+      "nb_read_packets": "164"
+    },
+    {
+      "index": 1,
+      "codec_name": "vp9",
+      "codec_type": "video",
+      "width": 1280,
+      "height": 720,
+      "nb_read_packets": "296"
+    }
+  ],
+  "encodedFps": 28.96,
+  "audioGapMs": 330,
+  "pulses": {
+    "periods": 9,
+    "paired": 9,
+    "unmatchedFlashes": 0,
+    "unmatchedTones": 0,
+    "missingFlash": 0,
+    "missingTone": 0,
+    "firstAudioMinusVideoMs": 40.6,
+    "lastAudioMinusVideoMs": 79.54,
+    "changeMs": 38.94,
+    "p95AbsoluteMs": 79.54,
+    "maxAbsoluteMs": 79.54
+  },
+  "issues": [
+    "Below 99% of nominal fps",
+    "Audio packet span and duration differ by over 250 ms",
+    "Peak pulse offset unmeasured or at least 50 ms"
+  ]
+}

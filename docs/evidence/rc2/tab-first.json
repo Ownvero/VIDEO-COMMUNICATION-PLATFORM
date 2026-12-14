@@ -1,0 +1,46 @@
+{
+  "chromium": "160.0.8195.19",
+  "requested": {
+    "height": 720,
+    "fps": 30,
+    "seconds": 10
+  },
+  "input": {
+    "displaySurface": "browser",
+    "width": 1280,
+    "height": 720,
+    "frameRate": 30,
+    "audioTracks": 1
+  },
+  "quality": " · VP9 · 26.8 fps saved",
+  "message": "The recorded sound and its timestamps differ by over a quarter second. Check for missing sound or sync changes before sharing.",
+  "duration": 10.2735,
+  "bytes": 601765,
+  "streams": [
+    {
+      "codec_name": "vp9",
+      "codec_type": "video",
+      "width": 1280,
+      "height": 720,
+      "nb_read_packets": "290"
+    },
+    {
+      "codec_name": "opus",
+      "codec_type": "audio",
+      "nb_read_packets": "156"
+    }
+  ],
+  "pulses": {
+    "periods": 10,
+    "paired": 9,
+    "unmatchedFlashes": 0,
+    "unmatchedTones": 1,
+    "missingFlash": 1,
+    "missingTone": 0,
+    "firstAudioMinusVideoMs": 75.87,
+    "lastAudioMinusVideoMs": 52.04,
+    "changeMs": -23.83,
+    "p95AbsoluteMs": 101.6,
+    "maxAbsoluteMs": 101.6
+  }
+}
