@@ -2,6 +2,7 @@ import test from "node:test";
 import { pgOptions } from "../server/database.mjs";
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -509,6 +510,14 @@ test("Durable publication is explicit, isolated, cancellable and resumes only wi
   });
   const editor = await login(0);
   const owner = await login(3);
+  assert.equal(
+    (await call("GET", session, undefined, editor)).value.backgroundPublishing,
+    false,
+  );
+  assert.equal(
+    (await call("GET", session)).value.backgroundPublishing,
+    undefined,
+  );
   const details = { ...publication, audience: "team" };
   const prepare = async () => {
     const {
@@ -563,6 +572,11 @@ test("Durable publication is explicit, isolated, cancellable and resumes only wi
   writeFileSync(join(data, "keys"), JSON.stringify(accounts));
   await restart({ PUBLICATION_WORKER: "1" });
   const refreshed = await login(0);
+  assert.equal(
+    (await call("GET", session, undefined, refreshed)).value
+      .backgroundPublishing,
+    true,
+  );
   await call("GET", cancelled + "/publication", undefined, refreshed, 404);
   const done = await awaitPublication(call, authorized, refreshed, "published");
   assert.equal(
@@ -615,4 +629,160 @@ test("Invalid media in the publication queue stays private and reports a termina
   );
   assert.deepEqual((await call("GET", shares)).value, []);
   await call("DELETE", path);
+});
+
+const sumHeader = (bytes) => ({
+  "upload-checksum":
+    "sha256 " + createHash("sha256").update(bytes).digest("base64"),
+});
+
+test("Checksums fail closed at receipt and before publication after a restart", async (t) => {
+  const { call, patch, data, restart } = await setup(t);
+  const {
+    value: { id },
+  } = await call("POST", upload, publication);
+  const path = upload + "/" + id;
+  const prefix = webm.subarray(0, 100);
+  await patch(id, 0, prefix, sumHeader(webm), 400);
+  await patch(id, 0, prefix, { "upload-checksum": "md5 invalid" }, 400);
+  assert.equal((await call("GET", path)).value.offset, 0);
+  await patch(id, 0, prefix, sumHeader(prefix));
+  await restart();
+  await patch(
+    id,
+    prefix.length,
+    webm.subarray(prefix.length),
+    sumHeader(webm.subarray(prefix.length)),
+  );
+  // Preserve the WebM container and exact length but change one data byte.
+  const changed = Buffer.from(webm);
+  changed[changed.length - 1] ^= 1;
+  writeFileSync(join(data, "media", id + ".bin"), changed);
+  const res = await call("POST", path + "/complete", {}, {}, 409);
+  assert.match(res.value.error, /Staged bytes changed/);
+  assert.deepEqual((await call("GET", shares)).value, []);
+  await call("DELETE", path);
+});
+
+test("Logout while a PATCH body is in flight leaves the cursor unchanged", async (t) => {
+  const key = randomId();
+  const { call, server } = await setup(t, { PUBLISH_KEY: key });
+  const headers = { cookie: (await call("POST", session, { key })).cookie };
+  const {
+    value: { id },
+  } = await call("POST", upload, publication, headers);
+  const path = upload + "/" + id;
+  const arrived = once(server, "request");
+  const client = request({
+    host: "127.0.0.1",
+    port: server.address().port,
+    method: "PATCH",
+    path,
+    headers: {
+      ...headers,
+      "x-ownvero": "1",
+      "upload-offset": 0,
+      "content-type": "application/octet-stream",
+      "content-length": webm.length,
+    },
+  });
+  const response = once(client, "response");
+  client.write(webm.subarray(0, 100));
+  await arrived;
+  await call("DELETE", session, undefined, headers);
+  client.end(webm.subarray(100));
+  const [res] = await response;
+  res.resume();
+  assert.equal(res.statusCode, 401);
+  const next = { cookie: (await call("POST", session, { key })).cookie };
+  assert.equal((await call("GET", path, undefined, next)).value.offset, 0);
+});
+
+test("Six simultaneous team uploads enforce workspace quotas and return each actor's exact bytes", async (t) => {
+  const size = 1024 * 1024;
+  const accounts = Array.from({ length: 6 }, (_, i) => ({
+    workspace: "team" + (i % 2),
+    actor: "editor" + i,
+    role: "publisher",
+    key: randomId(),
+  }));
+  const { call, patch } = await setup(
+    t,
+    { QUOTA_BYTES: String(3 * size) },
+    accounts,
+  );
+  const headers = await Promise.all(
+    accounts.map(async ({ key }) => ({
+      cookie: (await call("POST", session, { key })).cookie,
+    })),
+  );
+  const start = performance.now();
+  const recordings = await Promise.all(
+    headers.map(async (user, i) => {
+      const padding = Buffer.alloc(size - mp4.length, i);
+      padding.writeUInt32BE(padding.length);
+      padding.write("free", 4);
+      const file = Buffer.concat([mp4, padding]);
+      const info = {
+        ...publication,
+        title: "Recording " + i,
+        mime: "video/mp4",
+        size,
+        audience: "team",
+      };
+      const {
+        value: { id },
+      } = await call("POST", upload, info, user);
+      await patch(id, 0, file, { ...user, ...sumHeader(file) });
+      const {
+        value: { token },
+      } = await call("POST", upload + "/" + id + "/complete", {}, user);
+      return { token, file };
+    }),
+  );
+  const elapsed = performance.now() - start;
+  await Promise.all(
+    recordings.map(async ({ token, file }, i) => {
+      const media = shares + "/" + token + "/media";
+      assert.deepEqual(
+        (await call("GET", media, undefined, headers[i])).value,
+        file,
+      );
+      await call(
+        "GET",
+        media,
+        undefined,
+        headers[(i + 1) % headers.length],
+        404,
+      );
+      await call("POST", upload, publication, headers[i], 507);
+      const owned = (await call("GET", shares, undefined, headers[i])).value;
+      assert.deepEqual(
+        owned.map((row) => row.token),
+        [token],
+      );
+    }),
+  );
+  t.diagnostic(
+    JSON.stringify({
+      publishers: accounts.length,
+      workspaces: 2,
+      uploadBytes: accounts.length * size,
+      stageAndPublishMs: Math.round(elapsed),
+    }),
+  );
+});
+
+test("Valid users behind one proxy remain independent of failed sign-ins and stale sessions", async (t) => {
+  const key = randomId();
+  const { call } = await setup(t, { PUBLISH_KEY: key });
+  for (let i = 0; i < 12; i++)
+    await call("POST", session, { key: randomId() }, {}, 401);
+  await call("POST", session, { key: randomId() }, {}, 429);
+  const first = { cookie: (await call("POST", session, { key })).cookie };
+  const second = {
+    cookie: (await call("POST", session, { key }, first)).cookie,
+  };
+  await call("GET", shares, undefined, first, 401);
+  await call("GET", shares, undefined, second);
 });

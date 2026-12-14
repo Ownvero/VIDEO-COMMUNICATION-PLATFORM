@@ -170,7 +170,13 @@ export function accessControl(options) {
   const publisher = secure ? "__Host-ownvero" : "ownvero";
   const viewer = "ownvero_view";
   function rateLimit(req, operation, max) {
-    const key = operation + ":" + req.socket.remoteAddress;
+    const user = operation !== "login" && get(req, publisher)?.user;
+    const key =
+      operation +
+      ":" +
+      (user
+        ? "account:" + user.workspace + ":" + user.actor
+        : req.socket.remoteAddress);
     const now = Date.now();
     const bucket = attempts.get(key);
     if (!bucket || bucket.until <= now) {
@@ -263,7 +269,11 @@ export function accessControl(options) {
     },
     login(req, res, key) {
       const user = typeof key === "string" && options.keys.get(digest(key));
+      // A shared reverse proxy must not lock out every account after
+      // twelve valid logins. Keep the failed-attempt limit per peer.
+      if (!user) rateLimit(req, "login", 12);
       check(user, 401, "Invalid publishing key.");
+      sessions.delete(digest(cookieValue(req, publisher) || ""));
       issue(res, { user });
       return user;
     },

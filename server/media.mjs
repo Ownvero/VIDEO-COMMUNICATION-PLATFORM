@@ -1,5 +1,6 @@
 import { open } from "node:fs/promises";
 import { check } from "./auth.mjs";
+import { dirname } from "node:path";
 
 export const CHUNK = 4 * 1024 * 1024;
 export const MIME = /^(video|audio)\/(webm|mp4)$/;
@@ -192,6 +193,16 @@ export async function append(path, offset, bytes) {
       written += result.bytesWritten;
     }
     await file.sync();
+    // Persist the directory entry before advancing the first durable cursor.
+    // Windows does not support opening directories as FileHandles.
+    if (!offset && process.platform !== "win32") {
+      const directory = await open(dirname(path), "r");
+      try {
+        await directory.sync();
+      } finally {
+        await directory.close();
+      }
+    }
   } finally {
     await file.close();
   }

@@ -14,6 +14,8 @@ import {
   editReview,
 } from "./review.mjs";
 import { MediaStorage } from "./storage.mjs";
+import { FileSource } from "./files.mjs";
+import { createHash } from "node:crypto";
 import { ensureJobs, PublicationJobs } from "./jobs.mjs";
 import { connect } from "./database.mjs";
 import { mkdirSync } from "node:fs";
@@ -24,6 +26,8 @@ import { append, clean, publication, validateFile } from "./media.mjs";
 
 const absent = [404, "Not found."];
 const day = 86400000;
+const checksum = (bytes) =>
+  "sha256 " + createHash("sha256").update(bytes).digest("base64");
 const present = ({
   token,
   title,
@@ -68,6 +72,7 @@ export class Store {
     this.storage = new MediaStorage(options.mediaS3);
     this.media = resolve(options.data, "media");
     mkdirSync(this.media, { recursive: true, mode: 0o700 });
+    this.receiving = 0;
     this.busy = new Set();
     this.streams = new Map();
   }
@@ -77,6 +82,13 @@ export class Store {
     this.atomic = this.db.atomic;
     await this.atomic(ensureReviews);
     await this.atomic(ensureJobs);
+    await this.query(
+      `CREATE TABLE IF NOT EXISTS upload_parts (
+      upload TEXT REFERENCES uploads(id) ON DELETE CASCADE,
+      position BIGINT NOT NULL, length INTEGER NOT NULL, checksum TEXT NOT NULL,
+      PRIMARY KEY(upload, position)
+    )`,
+    ).run();
     this.jobs = new PublicationJobs(this);
     await this.storage.open(this.query, this.media);
   }
@@ -143,8 +155,14 @@ export class Store {
         : passphrase
           ? await protect(passphrase)
           : null;
-    await this.space(info.size);
     return await this.atomic(async (query) => {
+      // Include outstanding staged bytes across all workspaces. Serializing
+      // the check with insertion keeps concurrent declarations from consuming
+      // the same free space.
+      const { total } = await query(
+        'SELECT coalesce(sum(size - "offset"),0) AS total FROM uploads WHERE token IS NULL',
+      ).get();
+      await this.space(total + info.size);
       const { used } = await query(
         "SELECT coalesce(sum(size),0) AS used FROM uploads WHERE workspace=?",
       ).get(user.workspace);
@@ -204,26 +222,70 @@ export class Store {
       this.busy.delete(id);
     }
   }
-  write(user, id, offset, bytes) {
+  async write(user, id, offset, expected, receive) {
+    await this.owned(user, id);
     return this.exclusive(id, async () => {
-      const upload = await this.owned(user, id);
-      check(
-        !upload.token && upload.offset === offset,
-        409,
-        "Offset conflict. Read the current offset and retry.",
-      );
-      check(
-        bytes.length > 0 && offset + bytes.length <= upload.size,
-        400,
-        "Invalid part size.",
-      );
-      await this.space(bytes.length);
-      await append(this.path(id), offset, bytes);
-      await this.query(
-        'UPDATE uploads SET "offset"=?, touched=? WHERE id=?',
-      ).run(offset + bytes.length, Date.now(), id);
-      return { offset: offset + bytes.length };
+      check(this.receiving < 8, 503, "Busy receiving uploads. Please retry.");
+      this.receiving++;
+      try {
+        const upload = await this.owned(user, id);
+        check(
+          !upload.token && upload.offset === offset,
+          409,
+          "Offset conflict. Read the current offset and retry.",
+        );
+        const bytes = await receive();
+        check(
+          bytes.length > 0 && offset + bytes.length <= upload.size,
+          400,
+          "Invalid part size.",
+        );
+        if (expected !== undefined) {
+          check(
+            expected === checksum(bytes),
+            400,
+            "Upload checksum mismatch. Retry this part.",
+          );
+          const { total } = await this.query(
+            "SELECT count(*) AS total FROM upload_parts WHERE upload=?",
+          ).get(id);
+          check(
+            total < 65536,
+            413,
+            "Too many upload parts. Use larger chunks.",
+          );
+        }
+        await this.space(bytes.length);
+        await append(this.path(id), offset, bytes);
+        await this.atomic(async (query) => {
+          if (expected !== undefined)
+            await query(
+              "INSERT INTO upload_parts(upload, position, length, checksum) VALUES(?,?,?,?)",
+            ).run(id, offset, bytes.length, expected);
+          await query(
+            'UPDATE uploads SET "offset"=?, touched=? WHERE id=?',
+          ).run(offset + bytes.length, Date.now(), id);
+        });
+        return { offset: offset + bytes.length };
+      } finally {
+        this.receiving--;
+      }
     });
+  }
+  async verifyParts(id) {
+    const parts = await this.query(
+      "SELECT position, length, checksum FROM upload_parts WHERE upload=? ORDER BY position",
+    ).all(id);
+    if (!parts.length) return;
+    const source = await FileSource.open(this.path(id));
+    for (const part of parts) {
+      const bytes = await source.read(part.position, part.length);
+      check(
+        checksum(bytes) === part.checksum,
+        409,
+        "Staged bytes changed. Cancel and upload again.",
+      );
+    }
   }
   async complete(user, id) {
     await this.owned(user, id);
@@ -234,6 +296,7 @@ export class Store {
     if (row.token) return present(await this.find(row.token));
     check(row.size === row.offset, 409, "Missing upload parts.");
     await validateFile(this.path(id), row);
+    await this.verifyParts(id);
     await this.storage.publish(row, this.path(id));
     const result = await this.atomic(async (query) => {
       const now = Date.now();
@@ -243,6 +306,7 @@ export class Store {
         'UPDATE uploads SET token=?, touched=?, "expiresAt"=? WHERE id=?',
       ).run(row.token, now, row.expiresAt, id);
       await query("DELETE FROM publication_jobs WHERE upload=?").run(id);
+      await query("DELETE FROM upload_parts WHERE upload=?").run(id);
       await this.audit(user, "share.published", id, query);
       const seed = await query(
         "SELECT settings FROM review_settings WHERE upload=?",

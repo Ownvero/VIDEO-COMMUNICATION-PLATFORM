@@ -184,7 +184,7 @@ async function request(req, res, auth, store, releases, speech) {
   if (read && !path.startsWith("/api/")) return asset(req, res, path);
   const user = auth.user(req);
   const requirePublisher = () => {
-    check(user, 401, "Enter the publishing key.");
+    check(user && auth.user(req), 401, "Enter the publishing key.");
     check(
       user.role === "owner" || user.role === "publisher",
       403,
@@ -204,10 +204,12 @@ async function request(req, res, auth, store, releases, speech) {
       return json(res, {
         authorized: !!user,
         teamAccess: !!store.options.keys.size,
+        ...(user && user.role !== "reviewer"
+          ? { backgroundPublishing: store.options.publicationWorker }
+          : {}),
         ...user,
       });
     if (method === "POST") {
-      auth.rateLimit(req, "login", 12);
       const logged = auth.login(req, res, (await input(req)).key);
       await store.audit(logged, "session.created");
       return json(res, { authorized: true, ...logged });
@@ -225,6 +227,7 @@ async function request(req, res, auth, store, releases, speech) {
     requirePublisher();
     auth.rateLimit(req, "create", 60);
     const body = await input(req, 2 * 1024 * 1024);
+    requirePublisher();
     return json(
       res,
       await store.begin(user, body, req.headers["idempotency-key"]),
@@ -255,8 +258,18 @@ async function request(req, res, auth, store, releases, speech) {
         400,
         "Expected Upload-Offset.",
       );
-      const chunk = await bytes(req, "application/octet-stream", CHUNK);
-      return json(res, await store.write(user, id, Number(offset), chunk));
+      const result = await store.write(
+        user,
+        id,
+        Number(offset),
+        req.headers["upload-checksum"],
+        async () => {
+          const chunk = await bytes(req, "application/octet-stream", CHUNK);
+          requirePublisher();
+          return chunk;
+        },
+      );
+      return json(res, result);
     }
     if (method === "DELETE") {
       const row = await store.owned(user, id);
@@ -290,6 +303,7 @@ async function request(req, res, auth, store, releases, speech) {
     requirePublisher();
     auth.rateLimit(req, "manage", 60);
     const body = await input(req, 64 * 1024);
+    requirePublisher();
     return json(
       res,
       await store.updateReview(user, await store.find(token), body),

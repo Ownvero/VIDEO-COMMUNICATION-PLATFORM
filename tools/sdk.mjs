@@ -180,8 +180,13 @@ export class Ownvero {
           ])
         : blob.slice(offset, offset + chunkSize);
       signal?.throwIfAborted();
+      const checksum = createHash("sha256")
+        .update(await part.bytes())
+        .digest("base64");
+      signal?.throwIfAborted();
       const next = await this.#request(path, "PATCH", part, {
         "Upload-Offset": String(offset),
+        "Upload-Checksum": "sha256 " + checksum,
       });
       if (next.offset !== offset + part.size)
         throw Error("Unexpected upload offset.");
