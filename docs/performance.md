@@ -24,16 +24,16 @@ node scripts/soak.mjs --seconds 3600 --height 1080 --fps 30 > one-hour.json
 node scripts/soak.mjs --seconds 7200 --height 1080 --fps 30 > two-hour.json
 ```
 
-- Duration is required in whole seconds from 5 to 86,400. Supported heights are 720 and 1080 at 16:9. Frame rates are 24, 30 and 60. Defaults are 720p and 30 fps.
+- Duration is required in whole seconds from 5 to 86,400. Supported heights are 720, 1080, 1440 and 2160 at 16:9. Frame rates are 24, 30 and 60. Defaults are 720p and 30 fps.
 - `--codec vp9` selects the optional VP9 control in Recording settings. The default is `auto`. Use `--software` to pass Chromium `--disable-gpu` for comparison. It does not certify which encoder ran.
 - `--probe` requires FFmpeg and FFprobe on PATH. After playback it downloads Studio’s editable project into the throwaway profile, checks the OVR1 payload length, compares both FFprobe packet counts with the IndexedDB block counts, checks dimensions and an explicit VP9 selection, and decodes both tracks with FFmpeg and `-xerror`. The measurement excludes this verification from recording CPU and memory samples. Allow space for the additional archive. A partial recovery tail can fail strict decoding.
-- The initial disk check budgets 1.1 MB per second for media, twice that amount plus 1 GiB for the temporary filesystem, and one media allocation plus 128 MiB against the [browser storage estimate](https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/estimate). For two hours, allow more than 17 GB of free space and 8.1 GB of available browser quota. Estimates are approximate. During capture the harness checks both at least every five seconds under normal scheduling. It aborts below 1 GiB free disk or 128 MiB browser quota remaining.
+- The initial disk check budgets at least 1.1 MB per second for media or 125% of the selected profile’s estimated bitrate, whichever is higher. It requires twice that amount plus 1 GiB for the temporary filesystem, and one media allocation plus 128 MiB against the [browser storage estimate](https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/estimate). For two hours at 1080p30, allow more than 17 GB of free space and 8.1 GB of available browser quota. Estimates are approximate. During capture the harness checks both at least every five seconds under normal scheduling. It aborts below 1 GiB free disk or 128 MiB browser quota remaining.
 - A normal run clicks Start and Stop, waits for Studio and reads the persisted recording. With `--recover`, the test closes the recording tab without Stop, immediately opens the library in a new tab and clicks Recover. Chromium releases the recorder’s Web Lock when the original tab closes. The last in-flight fragment can be lost. In recovery mode the block counter reports incomplete trailing bytes separately. Normal completion rejects any incomplete trailing block. Both runs reload the library and play the saved project near the beginning and near the end.
 - A nonzero exit indicates a failed check, browser problem, unsupported format, cancellation or insufficient storage. The acceptance checks require stored bytes to match catalogue size, audio and video blocks, correct dimensions, advancing playback after reopening and at least the requested duration minus one second on both encoded tracks. Recovery allows 2.5 seconds of tail loss. The temporary profile, media and local service are removed at normal exit, including handled failures. A forced process kill can leave a temporary directory.
 
 ## Reading the report
 
-The deterministic source draws a moving bar, frame number and periodic flash at absolute real-time deadlines. It calls [requestFrame](https://developer.mozilla.org/en-US/docs/Web/API/CanvasCaptureMediaStreamTrack/requestFrame) on a canvas capture track. The audio track is a 660 Hz pulse lasting 100 ms each second from a 48 kHz Web Audio buffer. Browser scheduling and encoder output can vary. The production recording, audio mix, WebM encoding, IndexedDB storage, recovery and Studio playback paths are used.
+The synthetic source draws a moving bar and frame number at absolute real-time deadlines. A white flash follows the phase of the Web Audio source clock. Under load this source clock can slow down, so compare sourceAudioMs with elapsedMs as well as checking the encoded output. It calls [requestFrame](https://developer.mozilla.org/en-US/docs/Web/API/CanvasCaptureMediaStreamTrack/requestFrame) on a canvas capture track. The audio track is a 660 Hz pulse lasting 100 ms each second from a 48 kHz Web Audio buffer. Browser scheduling and encoder output can vary. The trial uses the production screen and single shared audio input path, WebM encoding, IndexedDB storage, recovery and Studio playback.
 
 | Field | Interpretation |
 | --- | --- |
@@ -44,6 +44,7 @@ The deterministic source draws a moving bar, frame number and periodic flash at 
 | saved.video, saved.audio | Counts and first and last presentation timestamps in milliseconds, measured directly from the stored WebM blocks. The parser reads one chunk at a time and expects non-laced Chromium WebM. |
 | requestShortfallPercent | Positive gap between requested frames and stored video blocks divided by requests. Estimates source-to-encoder losses, including startup and stop boundaries. Omitted as null on recovery because the missing final fragment is expected. |
 | previewDroppedPercent | [Dropped preview frames](https://developer.mozilla.org/en-US/docs/Web/API/VideoPlaybackQuality/droppedVideoFrames) divided by total preview frames. This measures display performance. |
+| archive.pulses | FFmpeg downsamples decoded video to 32 × 18 and selects average luma above 160. It measures tone onsets from the end of at least 400 ms of silence below −45 dB. The comparison skips the partial first and final pulses, pairs events in time order within half a second, reports unmatched events and compares counts to elapsed wall-clock periods. Positive offsets mean audio follows video. Frame scheduling latency, missing markers and whole-period ambiguity limit interpretation. |
 | endpointDeltaMs | Video timestamp span minus audio timestamp span. Different audio packet and video frame lengths affect this value. It cannot establish lip sync or the 50 ms drift gate. |
 | chromiumCpuPercentOneCore | Chromium DevTools SystemInfo process CPU seconds divided by elapsed sampling time. 100% represents one fully occupied logical core. Short-lived processes between samples can be missed. |
 | peakSampledRssMiB | Largest sum of browser process RSS collected via ps on macOS or Linux. Shared pages can be counted more than once. Null means unavailable. |
@@ -51,7 +52,24 @@ The deterministic source draws a moving bar, frame number and periodic flash at 
 
 Resource samples exclude the Node controller and start after preview. Timing thresholds and frame-loss targets are reported for review. They are not automatically declared passed by a successful smoke run.
 
-## Observations on 12 December 2026
+## RC2 concurrent capture matrix
+
+These eight 12-second trials used the browser sources from `704833d` on 14 December 2026, Chromium 156.0.8078.79, FFmpeg and a shared four-core Linux container. Other jobs including a ten-minute capture ran concurrently. Repeat with `OWNVERO_CHROMIUM=/usr/bin/chromium node scripts/soak.mjs --seconds 12 --height 720 --fps 30 --probe`, changing height and fps per row. Extra flags are included in the linked report names. Automatic selected VP9 in all eight. [All eight exit codes](evidence/rc2/capture/status.txt) were zero for the existing integrity, duration and replay assertions. Every exported archive decoded fully and matched the independent packet counts.
+
+| Trial | Source deadlines missed | Requested frames | Saved frames | Saved fps | Request shortfall | Video minus audio span (ms) | Pulse pairs / expected | Worst paired offset (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [720p30](evidence/rc2/capture/720p30.json) | 48 | 317 | 315 | 26.23 | 0.63% | 99 | 10/11 | 61.52 |
+| [720p30 --recover](evidence/rc2/capture/720p30--recover.json) | 8 | 353 | 351 | 29.51 | — | 79 | 11/11 | 42.02 |
+| [720p30 --software](evidence/rc2/capture/720p30--software.json) | 21 | 348 | 345 | 28.26 | 0.86% | 17 | 10/11 | 54.52 |
+| [720p60](evidence/rc2/capture/720p60.json) | 28 | 696 | 696 | 57.88 | 0% | 64 | 11/11 | 108.48 |
+| [1080p30](evidence/rc2/capture/1080p30.json) | 36 | 327 | 327 | 27.09 | 0% | 20 | 11/11 | 71.48 |
+| [1080p60](evidence/rc2/capture/1080p60.json) | 177 | 565 | 487 | 39.70 | 13.81% | −433 | 10/12 | 65.52 |
+| [2160p30](evidence/rc2/capture/2160p30.json) | 112 | 268 | 118 | 9.39 | 55.97% | −1096 | 8/12 | 73.48 |
+| [2160p60](evidence/rc2/capture/2160p60.json) | 547 | 233 | 95 | 7.44 | 59.23% | −1513 | 7/12 | 288.48 |
+
+**D-018 remains open.** The 1080p60 and both UHD runs lost significant motion. All three displayed low-cadence warnings during recording and a review prompt after saving. The generated canvas uses manual frame requests and exposes no delivered-frame counter, so this matrix exercises warning behaviour without enabling device constraint adaptation. The 2160p60 video ended at 11.114 seconds, above the harness minimum of 11.000 seconds but 1.659 seconds before the recorded project duration. No row establishes sustained nominal frame rate or physical A/V sync. The 2.5 ms deterministic export checks are independent.
+
+## Historical observations on 12 December 2026
 
 These are short smoke checks on one 8 GiB Apple M2 running macOS 27.2.1, Node 22.23.4 and headless Playwright Chromium 160.0.8195.19. Each recording requested 15 seconds at 1280 × 720 and 30 fps, with Opus and VP8. Other workloads were running. The measurements cannot be generalized to an idle desktop or native capture.
 
@@ -76,7 +94,7 @@ The recovery check opened a new library tab immediately after closing the record
 
 The one-hour synchronization trial, two-hour endurance run and physical capture measurements remain open. A calibrated audio and visual marker comparison is required to assess drift. Neither the timestamp span comparison nor a brief playable recording establishes those gates.
 
-## Linux recording checks on 14 December 2026
+## Historical RC1 Linux recording checks on 14 December 2026
 
 [Generated media trials](evidence/recording-comparisons.json) ran in headless Chromium 156.0.8078.79 on a shared Linux machine limited to four CPU cores and 16 GiB. Every trial requested a 1280 × 720 display, 30 fps and a shared audio pulse. The machine also ran builds, exports and browser tests. Load varied across runs. A pass here covers the script’s integrity, duration, replay and tail checks. Evaluate preview drops and encoded losses separately.
 

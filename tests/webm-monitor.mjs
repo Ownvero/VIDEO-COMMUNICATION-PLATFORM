@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { WebmMonitor } from "../src/webmMonitor.ts";
+import { CaptureQuality } from "../src/captureQuality.ts";
 import { element } from "../src/matroska.ts";
 
 // Use the same real Chromium video and live-container transformation as tests/webm.mjs.
@@ -100,4 +101,67 @@ test("Invalid, indexed, finite and laced inputs are never declared safe to trim"
     await assert.rejects(monitor.append(b), /Unsupported streaming WebM/);
     assert.equal(monitor.completeBytes, 0);
   }
+});
+
+test("Sustained encoder pressure reduces rate only when delivered frames outrun saved packets", async () => {
+  // Repeat the three real VP8 blocks at 8 fps for six seconds.
+  const stream = new Blob([
+    ...segment,
+    info,
+    tracks,
+    ...Array.from({ length: 16 }, (_, i) => [
+      ...cluster,
+      element(0xe7, Uint8Array.of((i * 375) >> 8, (i * 375) & 255)),
+      finite.subarray(275, 564),
+    ]).flat(),
+  ]);
+  for (const delivered of [48, 180]) {
+    const track = {
+      stats: { deliveredFrames: 0 },
+      getSettings: () => ({ frameRate: 30 }),
+    };
+    const rates = [];
+    const health = new CaptureQuality(
+      {
+        getVideoTracks: () => [track],
+        getAudioTracks: () => [],
+      },
+      "video/webm;codecs=vp8,opus",
+      30,
+      async (rate) => {
+        rates.push(rate);
+        return rate;
+      },
+    );
+    health.resume(0);
+    track.stats.deliveredFrames = delivered;
+    await health.saved(stream, 6);
+    health.pause();
+    assert.deepEqual(rates, delivered === 48 ? [] : [24]);
+    assert.match(health.status(), /8\.0 fps saved/);
+    if (delivered === 180) {
+      assert.match(health.warning(6), /24 fps/);
+      assert.match(
+        health.warning(6, true),
+        /Fewer frames were saved than supplied/,
+      );
+    } else {
+      // Paused camera frames should never be counted as encoder losses.
+      track.stats.deliveredFrames = 5000;
+      health.resume(6);
+      health.pause();
+      assert.doesNotMatch(health.warning(6, true), /saved than supplied/);
+    }
+  }
+});
+
+test("An unsupported container disables the counter without discarding the recording", async () => {
+  const stream = {
+    getVideoTracks: () => [{ getSettings: () => ({}) }],
+    getAudioTracks: () => [],
+  };
+  const health = new CaptureQuality(stream, "video/webm", 30);
+  await health.saved(new Blob([finite]), 1);
+  assert.match(health.status(), /Frame count unavailable/);
+  assert.equal(health.warning(1, true), "");
 });

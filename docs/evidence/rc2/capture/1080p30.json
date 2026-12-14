@@ -1,0 +1,107 @@
+{
+  "device": {
+    "platform": "linux 6.18.64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "memoryMiB": 18008,
+    "node": "v24.22.3",
+    "chromium": "156.0.8078.79"
+  },
+  "requested": {
+    "seconds": 12,
+    "height": 1080,
+    "fps": 30,
+    "recover": false,
+    "codec": "auto",
+    "software": false,
+    "probe": true
+  },
+  "timing": {
+    "loadMs": 261.64,
+    "recordingUiMs": 146.41,
+    "previewMs": 179.88,
+    "finalizeMs": 459.25,
+    "studioReplayDurationSeconds": 12.07
+  },
+  "recording": {
+    "sourceAudioMs": 11482.666666666666,
+    "requests": 327,
+    "missed": 36,
+    "elapsedMs": 12105.599999999977,
+    "savedStatus": " · VP9 · 24.6 fps saved",
+    "warning": "Fewer frames than requested. If the picture is moving, close other apps.",
+    "totalVideoFrames": 326,
+    "droppedVideoFrames": 2
+  },
+  "saved": {
+    "trailingBytes": 0,
+    "mime": "video/webm;codecs=vp9,opus",
+    "width": 1920,
+    "height": 1080,
+    "seconds": 12.073,
+    "chunks": 12,
+    "bytes": 1146102,
+    "storedBytes": 1146102,
+    "video": {
+      "type": 1,
+      "count": 327,
+      "first": 0,
+      "last": 12008
+    },
+    "audio": {
+      "type": 2,
+      "count": 191,
+      "first": 26,
+      "last": 12014
+    },
+    "endpointDeltaMs": 20
+  },
+  "archive": {
+    "streams": [
+      {
+        "codec_name": "vp9",
+        "codec_type": "video",
+        "width": 1920,
+        "height": 1080,
+        "nb_read_packets": "327"
+      },
+      {
+        "codec_name": "opus",
+        "codec_type": "audio",
+        "nb_read_packets": "191"
+      }
+    ],
+    "decoded": true,
+    "pulses": {
+      "periods": 11,
+      "paired": 11,
+      "unmatchedFlashes": 0,
+      "unmatchedTones": 0,
+      "missingFlash": 0,
+      "missingTone": 0,
+      "firstAudioMinusVideoMs": 31.52,
+      "lastAudioMinusVideoMs": 29.52,
+      "changeMs": -2,
+      "p95AbsoluteMs": 71.48,
+      "maxAbsoluteMs": 71.48
+    }
+  },
+  "resources": {
+    "samples": 3,
+    "chromiumCpuPercentOneCore": 82.74,
+    "peakSampledRssMiB": 964.13,
+    "before": {
+      "freeMiB": 20684.3,
+      "quotaLeftMiB": 10240
+    },
+    "after": {
+      "freeMiB": 20645.52,
+      "quotaLeftMiB": 10240
+    }
+  },
+  "metrics": {
+    "encodedFps": 27.09,
+    "encodedKbps": 759.45,
+    "previewDroppedPercent": 0.61,
+    "requestShortfallPercent": 0
+  }
+}

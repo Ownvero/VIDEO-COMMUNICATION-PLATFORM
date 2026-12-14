@@ -1,0 +1,8 @@
+720p30--recover exit=0
+720p60 exit=0
+1080p30 exit=0
+1080p60 exit=0
+2160p30 exit=0
+2160p60 exit=0
+720p30--software exit=0
+720p30 exit=0
