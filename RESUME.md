@@ -1,33 +1,27 @@
-# Resume State
+# Ownvero recovery and integration
 
-- **Active branch**: `claude/festive-cori-fqhjz4`
-- **Recovery checkpoint tag**: `recovery-checkpoint-c857e26` (pushed to `origin`)
-- **Host**: Ubuntu 24.04 x86_64, 2 vCPU, 7.8 GiB RAM, 85 GiB free disk, Node 22.23.5, Google Chrome 158.0.8127.36 (`/usr/bin/google-chrome`), FFmpeg 6.1.1 / ffprobe, Docker Engine 29.10.0 + Docker Compose v5.8.0, gcc/g++/cmake/make/python3.
-- **Note on prior local worktrees**: `.claude/worktrees/agent-*` referenced in `c1b819b` (removed in `866c689`) were local-only on the prior container and never pushed as remote branches. All six workstreams are defined in `BUILD_PROGRESS.md` and tracked in `WORKSTREAM_STATUS.md`.
+**Use `codex/ownvero-rc` on [kierantrestain/VIDEO-COMMUNICATION-PLATFORM](https://github.com/kierantrestain/VIDEO-COMMUNICATION-PLATFORM).** This is the repository that contains the supplied checkpoint and development history. GitHub did not expose an Ownvero organisation repository under this name. No legacy environment is required.
 
-## Completed in this session
-
-1. Recovered `origin/claude/festive-cori-fqhjz4` (`c857e26`), pushed `recovery-checkpoint-c857e26`.
-2. Verified baseline: 73/73 Node tests pass; 24/25 Playwright E2E pass (extension test requires `npm run package`).
-3. Diagnosed and resolved all five streaming A/V timestamp alignment defects (`D-007`..`D-011`):
-   - Zeroed `OpusHead.pre_skip` in `AudioDecoder.configure()` and preferred `StreamReader` for WebM/MP4 (`src/pcm.ts`).
-   - Placed decoded audio by input packet positions with 2 ms container rounding tolerance, snapping cleanly across pauses/gaps/drift (`src/pcm.ts`).
-   - Parsed MP4 `mvhd` timescale, empty edits (`media_time == -1`), and multi-segment edit lists (`src/demux.ts`).
-   - Added Matroska `CodecDelay` parsing and shared non-zero container origin normalization (`src/demux.ts`).
-   - Fixed `FrameReader.at()` quantization tolerance (`index.tickUs`) eliminating 33% frame drops on 30 fps WebM and cleared `current` on `reset()` (`src/frames.ts`).
-   - Added deterministic RFC 6716 `opusSamples()` packet duration calculation (`src/exporter.ts`).
-
-## Reproduction commands
+## Restore the workspace
 
 ```sh
-export OWNVERO_CHROMIUM=/usr/bin/google-chrome
-npm run build
+git clone --branch codex/ownvero-rc https://github.com/kierantrestain/VIDEO-COMMUNICATION-PLATFORM.git
+cd VIDEO-COMMUNICATION-PLATFORM
+git fetch --all --tags
+git rev-parse recovery-05d134a^{}
+npm ci --ignore-scripts
+npm run package
+node scripts/verify-package.mjs
+export OWNVERO_CHROMIUM=/usr/bin/chromium  # or install Playwright Chromium
 TEST_GIF_BROWSER=1 npm test
-node scripts/verify-sync.mjs
 npm run test:e2e
+node scripts/verify-sync.mjs
+node scripts/bench-export.mjs --only 20s-mp4,20s-webm,20s-wav,1080p,4k,10m-mp4
 ```
 
-## Next active task
+## Recovery boundary on 14 December 2026
 
-- Run comprehensive long-duration export benchmark suite (`scripts/bench-export.mjs`): 20s, 60s, 10m, 30m, 60m, multi-track, pauses/gaps, camera+screen, mic+system, silent, >4 GiB MP4, cancel/interrupt, storage exhaustion, MP4/WebM/WAV.
-- Proceed sequentially through W2 (Audio), W3 (Transcription with real `whisper.cpp`), W4 (Sharing/Compose/S3), W6 (Studio versions/relinking/offsets), W5 (Linux PipeWire/XDG portal), and full release verification.
+- Initial refs were `main` at f1101cc and `claude/festive-cori-fqhjz4` at **05d134a5c632e46c3c798728aa277f01d659b3ec**, six commits ahead. All 52 commits were inspected by subject, the branch diff and the handoff files were reviewed, and no PRs were returned. The existing tag `recovery-checkpoint-c857e26` points to c857e263f4d170beea2663525447f37f5d00e336, the immediate parent of 05d134a.
+- Remote annotated tag `recovery-05d134a` pins the last recovered commit. Verify its peeled ID above before using it. GitHub denied the tag update/deletion ruleset (403). An independent read-only Git bundle was verified and supplied separately. Neither original branch was modified.
+- The sync corrections, streaming engine, jobs and benchmark script were present. The DSP module, audio tests, Studio version tests and corresponding features were absent. The baseline packaged and passed 75/75 Node tests on Node 24.22.3, Debian Chromium 156 and FFmpeg 7.1.5.
+- Follow [workstream status](WORKSTREAM_STATUS.md), [defects](DEFECT_REGISTER.md) and [progress](BUILD_PROGRESS.md). The historical 0.3 report describes an older build.

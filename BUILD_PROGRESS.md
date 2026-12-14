@@ -37,3 +37,7 @@ export OWNVERO_CHROMIUM=/path/to/chrome   # only if Playwright's own build is ab
 TEST_GIF_BROWSER=1 npm test
 npm run test:e2e
 ```
+
+## Codex integration, 14 December 2026
+
+The original entries above are historical. Use [RESUME.md](RESUME.md) for the current branch and recovery instructions. Retrieved both original branch heads and the existing recovery tag, verified ancestry, tagged 05d134a and opened the separate integration branch. The recovered runtime install, type check, package and 75 Node tests passed. The benchmark failed at CDP process enumeration. The recovered sync check only reported measurements and did not assert them. See [defects](DEFECT_REGISTER.md) for reproduction and follow-up.
