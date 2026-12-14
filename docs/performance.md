@@ -75,3 +75,21 @@ The first normal run generated 452 frame requests and missed one generator deadl
 The recovery check opened a new library tab immediately after closing the recorder. One trailing partial byte remained after the last complete WebM element. All three listed recordings reopened and played at both sampled positions. During harness development, an initial recovery assertion rejected partial trailing data. Recovery mode now reports those bytes, requires complete persisted audio and video blocks, and checks tail playback. Standard stop still rejects trailing partial data. Keep the build unchanged during a trial. A separate attempt during a rebuild timed out waiting for the initial page.
 
 The one-hour synchronization trial, two-hour endurance run and physical capture measurements remain open. A calibrated audio and visual marker comparison is required to assess drift. Neither the timestamp span comparison nor a brief playable recording establishes those gates.
+
+## Linux recording checks on 14 December 2026
+
+[Generated media trials](evidence/recording-comparisons.json) ran in headless Chromium 156.0.8078.79 on a shared Linux machine limited to four CPU cores and 16 GiB. Every trial requested a 1280 × 720 display, 30 fps and a shared audio pulse. The machine also ran builds, exports and browser tests. Load varied across runs. A pass here covers the script’s integrity, duration, replay and tail checks. Evaluate preview drops and encoded losses separately.
+
+| Recorder and conditions | Saved duration | Encoded fps | Request shortfall | Preview drops | Video span minus audio span | Harness |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 05d134a, VP8 recovery after 12 s | 10.198 s | 14.41 | — | 65.53% | +97 ms | Passed |
+| 05d134a, VP8, 600 s | 600.827 s | 6.87 | 71.52% | 86.93% | −1,848 ms | Failed |
+| 5a91ca0, VP8, 15 s alongside long capture | 20.215 s | 2.13 | 82.73% | 92.31% | −6,887 ms | Failed |
+| 5a91ca0, VP8, 15 s after long capture | 15.605 s | 5.70 | 76.20% | 83.06% | −868 ms | Passed |
+| 5a91ca0 with preview blur removed, VP8, 15 s | 15.128 s | 7.14 | 72.93% | 1.76% | −1,528 ms | Failed |
+| Same change, VP8 with Chromium GPU disabled, 15 s | 15.218 s | 4.93 | 77.13% | 3.69% | −2,341 ms | Failed |
+| Same change, explicit VP9, 15 s | 15.618 s | 23.69 | 0.54% | 4.59% | +42 ms | Passed |
+
+The original ten-minute VP8 take saved 534 fragments and reopened near both ends. Its video stopped at 598.879 s, below the 599 s minimum. Chromium used 134.17% of one CPU core and peaked at 1,161 MiB sampled RSS. The generator missed 3,528 deadlines in addition to the shortfall between requested and encoded frames. High loss continued on the short VP8 runs. The 15-second VP9 trial saved 370 of 372 requested frames, while the source missed 99 deadlines. Even that trial fell short of 30 fps. These results support offering a codec choice. They cannot establish one preferred encoder across systems.
+
+All five 15-second trials exported real single-source editable projects. FFprobe 7.1.5 matched the encoded packet counts and dimensions. FFmpeg 7.1.5 decoded both tracks even on the trials that failed the tail check. A decodable file can still be missing footage. The application now omits redundant backdrop blur on the opaque recording dialog and exposes a VP9 choice on supported browsers. Automatic keeps the existing preference for VP8. The [recording regression log](evidence/recording-tests.txt) covers four unit tests and eight Chromium journeys on 9590766, including a separate microphone with VP9 and a recovered four-track recording.

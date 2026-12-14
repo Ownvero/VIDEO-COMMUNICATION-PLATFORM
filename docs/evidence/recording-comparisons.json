@@ -1,0 +1,624 @@
+{
+  "date": "2026-12-14",
+  "host": "Linux x86_64, shared cgroup quota 4 CPUs / 16 GiB, no physical capture devices or GPU. Browser and build workloads varied concurrently.",
+  "notes": "Real-time generated 720p30 display + shared audio. The 15-second probes use the editable archive check from 9590766 and FFmpeg / FFprobe 7.1.5. Harness status covers the original duration, replay, integrity and tail assertions, without an automatic frame-loss gate.",
+  "trials": [
+    {
+      "base": "05d134a",
+      "trial": "12s recovery, 0549696 harness",
+      "harness": "passed",
+      "failure": null,
+      "report": {
+        "device": {
+          "platform": "linux 6.18.64",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "memoryMiB": 18008,
+          "node": "v24.22.3",
+          "chromium": "156.0.8078.79"
+        },
+        "requested": {
+          "seconds": 12,
+          "height": 720,
+          "fps": 30,
+          "recover": true
+        },
+        "timing": {
+          "loadMs": 409.3,
+          "recordingUiMs": 194.78,
+          "previewMs": 269.46,
+          "finalizeMs": 666.87,
+          "studioReplayDurationSeconds": 10.2
+        },
+        "recording": {
+          "requests": 352,
+          "missed": 10,
+          "elapsedMs": 12054,
+          "totalVideoFrames": 351,
+          "droppedVideoFrames": 230
+        },
+        "saved": {
+          "trailingBytes": 1,
+          "mime": "video/webm;codecs=vp8,opus",
+          "width": 1280,
+          "height": 720,
+          "seconds": 10.198,
+          "chunks": 11,
+          "bytes": 326247,
+          "video": {
+            "type": 1,
+            "count": 147,
+            "first": 0,
+            "last": 10198
+          },
+          "audio": {
+            "type": 2,
+            "count": 150,
+            "first": 36,
+            "last": 10137
+          },
+          "endpointDeltaMs": 97
+        },
+        "resources": {
+          "samples": 3,
+          "chromiumCpuPercentOneCore": 270.46,
+          "peakSampledRssMiB": 843.3,
+          "before": {
+            "freeMiB": 29876.08,
+            "quotaLeftMiB": 10240
+          },
+          "after": {
+            "freeMiB": 29487.75,
+            "quotaLeftMiB": 10240
+          }
+        },
+        "metrics": {
+          "encodedFps": 14.41,
+          "encodedKbps": 255.93,
+          "previewDroppedPercent": 65.53,
+          "requestShortfallPercent": null
+        }
+      }
+    },
+    {
+      "base": "05d134a",
+      "trial": "600s normal stop, 0549696 harness",
+      "harness": "failed",
+      "failure": "AssertionError [ERR_ASSERTION]: Missing tail of recorded audio or video",
+      "report": {
+        "device": {
+          "platform": "linux 6.18.64",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "memoryMiB": 18008,
+          "node": "v24.22.3",
+          "chromium": "156.0.8078.79"
+        },
+        "requested": {
+          "seconds": 600,
+          "height": 720,
+          "fps": 30,
+          "recover": false
+        },
+        "timing": {
+          "loadMs": 523.08,
+          "recordingUiMs": 246.89,
+          "previewMs": 437.98,
+          "finalizeMs": 2366.84,
+          "studioReplayDurationSeconds": 600.83
+        },
+        "recording": {
+          "requests": 14498,
+          "missed": 3528,
+          "elapsedMs": 600876.3999999999,
+          "totalVideoFrames": 14496,
+          "droppedVideoFrames": 12602
+        },
+        "saved": {
+          "trailingBytes": 0,
+          "mime": "video/webm;codecs=vp8,opus",
+          "width": 1280,
+          "height": 720,
+          "seconds": 600.8272,
+          "chunks": 534,
+          "bytes": 12972916,
+          "video": {
+            "type": 1,
+            "count": 4129,
+            "first": 0,
+            "last": 598879
+          },
+          "audio": {
+            "type": 2,
+            "count": 7957,
+            "first": 39,
+            "last": 600766
+          },
+          "endpointDeltaMs": -1848
+        },
+        "resources": {
+          "samples": 116,
+          "chromiumCpuPercentOneCore": 134.17,
+          "peakSampledRssMiB": 1161.12,
+          "before": {
+            "freeMiB": 28168.67,
+            "quotaLeftMiB": 10240
+          },
+          "after": {
+            "freeMiB": 17978.66,
+            "quotaLeftMiB": 10240
+          }
+        },
+        "metrics": {
+          "encodedFps": 6.87,
+          "encodedKbps": 172.73,
+          "previewDroppedPercent": 86.93,
+          "requestShortfallPercent": 71.52
+        }
+      }
+    },
+    {
+      "base": "5a91ca0",
+      "trial": "15s VP8 while baseline capture was also running",
+      "harness": "failed",
+      "failure": "AssertionError [ERR_ASSERTION]: Missing tail of recorded audio or video",
+      "report": {
+        "device": {
+          "platform": "linux 6.18.64",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "memoryMiB": 18008,
+          "node": "v24.22.3",
+          "chromium": "156.0.8078.79"
+        },
+        "requested": {
+          "seconds": 15,
+          "height": 720,
+          "fps": 30,
+          "recover": false
+        },
+        "timing": {
+          "loadMs": 3069.22,
+          "recordingUiMs": 1309.98,
+          "previewMs": 1815.88,
+          "finalizeMs": 7510.07,
+          "studioReplayDurationSeconds": 20.21
+        },
+        "recording": {
+          "requests": 249,
+          "missed": 365,
+          "elapsedMs": 20639.800000000047,
+          "totalVideoFrames": 247,
+          "droppedVideoFrames": 228
+        },
+        "saved": {
+          "trailingBytes": 0,
+          "mime": "video/webm;codecs=vp8,opus",
+          "width": 1280,
+          "height": 720,
+          "seconds": 20.2145,
+          "chunks": 16,
+          "bytes": 220112,
+          "video": {
+            "type": 1,
+            "count": 43,
+            "first": 0,
+            "last": 13023
+          },
+          "audio": {
+            "type": 2,
+            "count": 230,
+            "first": 54,
+            "last": 19964
+          },
+          "endpointDeltaMs": -6887
+        },
+        "archive": {
+          "streams": [
+            {
+              "codec_name": "vp8",
+              "codec_type": "video",
+              "width": 1280,
+              "height": 720,
+              "nb_read_packets": "43"
+            },
+            {
+              "codec_name": "opus",
+              "codec_type": "audio",
+              "nb_read_packets": "230"
+            }
+          ],
+          "decoded": true
+        },
+        "resources": {
+          "samples": 3,
+          "chromiumCpuPercentOneCore": 109.54,
+          "peakSampledRssMiB": 981.19,
+          "before": {
+            "freeMiB": 18052.29,
+            "quotaLeftMiB": 10240
+          },
+          "after": {
+            "freeMiB": 17976.23,
+            "quotaLeftMiB": 10240
+          }
+        },
+        "metrics": {
+          "encodedFps": 2.13,
+          "encodedKbps": 87.11,
+          "previewDroppedPercent": 92.31,
+          "requestShortfallPercent": 82.73
+        }
+      }
+    },
+    {
+      "base": "5a91ca0",
+      "trial": "15s VP8 after baseline capture ended",
+      "harness": "passed",
+      "failure": null,
+      "report": {
+        "device": {
+          "platform": "linux 6.18.64",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "memoryMiB": 18008,
+          "node": "v24.22.3",
+          "chromium": "156.0.8078.79"
+        },
+        "requested": {
+          "seconds": 15,
+          "height": 720,
+          "fps": 30,
+          "recover": false
+        },
+        "timing": {
+          "loadMs": 1654.02,
+          "recordingUiMs": 1195.14,
+          "previewMs": 1638,
+          "finalizeMs": 2052.53,
+          "studioReplayDurationSeconds": 15.61
+        },
+        "recording": {
+          "requests": 374,
+          "missed": 93,
+          "elapsedMs": 15959.300000000047,
+          "totalVideoFrames": 372,
+          "droppedVideoFrames": 309
+        },
+        "saved": {
+          "trailingBytes": 0,
+          "mime": "video/webm;codecs=vp8,opus",
+          "width": 1280,
+          "height": 720,
+          "seconds": 15.605,
+          "chunks": 15,
+          "bytes": 283204,
+          "video": {
+            "type": 1,
+            "count": 89,
+            "first": 0,
+            "last": 14233
+          },
+          "audio": {
+            "type": 2,
+            "count": 199,
+            "first": 43,
+            "last": 15144
+          },
+          "endpointDeltaMs": -868
+        },
+        "archive": {
+          "streams": [
+            {
+              "codec_name": "vp8",
+              "codec_type": "video",
+              "width": 1280,
+              "height": 720,
+              "nb_read_packets": "89"
+            },
+            {
+              "codec_name": "opus",
+              "codec_type": "audio",
+              "nb_read_packets": "199"
+            }
+          ],
+          "decoded": true
+        },
+        "resources": {
+          "samples": 3,
+          "chromiumCpuPercentOneCore": 147.23,
+          "peakSampledRssMiB": 930.19,
+          "before": {
+            "freeMiB": 17787.78,
+            "quotaLeftMiB": 10240
+          },
+          "after": {
+            "freeMiB": 17462.89,
+            "quotaLeftMiB": 10240
+          }
+        },
+        "metrics": {
+          "encodedFps": 5.7,
+          "encodedKbps": 145.19,
+          "previewDroppedPercent": 83.06,
+          "requestShortfallPercent": 76.2
+        }
+      }
+    },
+    {
+      "base": "5a91ca0",
+      "trial": "15s VP8 with recorder backdrop blur disabled",
+      "harness": "failed",
+      "failure": "AssertionError [ERR_ASSERTION]: Missing tail of recorded audio or video",
+      "report": {
+        "device": {
+          "platform": "linux 6.18.64",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "memoryMiB": 18008,
+          "node": "v24.22.3",
+          "chromium": "156.0.8078.79"
+        },
+        "requested": {
+          "seconds": 15,
+          "height": 720,
+          "fps": 30,
+          "recover": false
+        },
+        "timing": {
+          "loadMs": 1429.73,
+          "recordingUiMs": 487.17,
+          "previewMs": 533.92,
+          "finalizeMs": 1225.83,
+          "studioReplayDurationSeconds": 15.13
+        },
+        "recording": {
+          "requests": 399,
+          "missed": 57,
+          "elapsedMs": 15208.79999999993,
+          "totalVideoFrames": 397,
+          "droppedVideoFrames": 7
+        },
+        "saved": {
+          "trailingBytes": 0,
+          "mime": "video/webm;codecs=vp8,opus",
+          "width": 1280,
+          "height": 720,
+          "seconds": 15.1275,
+          "chunks": 14,
+          "bytes": 317044,
+          "video": {
+            "type": 1,
+            "count": 108,
+            "first": 0,
+            "last": 13470
+          },
+          "audio": {
+            "type": 2,
+            "count": 215,
+            "first": 72,
+            "last": 15070
+          },
+          "endpointDeltaMs": -1528
+        },
+        "archive": {
+          "streams": [
+            {
+              "codec_name": "vp8",
+              "codec_type": "video",
+              "width": 1280,
+              "height": 720,
+              "nb_read_packets": "108"
+            },
+            {
+              "codec_name": "opus",
+              "codec_type": "audio",
+              "nb_read_packets": "215"
+            }
+          ],
+          "decoded": true
+        },
+        "resources": {
+          "samples": 3,
+          "chromiumCpuPercentOneCore": 156.58,
+          "peakSampledRssMiB": 918.61,
+          "before": {
+            "freeMiB": 17247.62,
+            "quotaLeftMiB": 10240
+          },
+          "after": {
+            "freeMiB": 15448.42,
+            "quotaLeftMiB": 10240
+          }
+        },
+        "metrics": {
+          "encodedFps": 7.14,
+          "encodedKbps": 167.66,
+          "previewDroppedPercent": 1.76,
+          "requestShortfallPercent": 72.93
+        }
+      }
+    },
+    {
+      "base": "5a91ca0",
+      "trial": "15s VP8 with recorder backdrop blur disabled, Chromium --disable-gpu",
+      "harness": "failed",
+      "failure": "AssertionError [ERR_ASSERTION]: Missing tail of recorded audio or video",
+      "report": {
+        "device": {
+          "platform": "linux 6.18.64",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "memoryMiB": 18008,
+          "node": "v24.22.3",
+          "chromium": "156.0.8078.79"
+        },
+        "requested": {
+          "seconds": 15,
+          "height": 720,
+          "fps": 30,
+          "recover": false
+        },
+        "timing": {
+          "loadMs": 1121.79,
+          "recordingUiMs": 693.27,
+          "previewMs": 1429.24,
+          "finalizeMs": 2312.76,
+          "studioReplayDurationSeconds": 15.22
+        },
+        "recording": {
+          "requests": 328,
+          "missed": 131,
+          "elapsedMs": 15311.79999999993,
+          "totalVideoFrames": 325,
+          "droppedVideoFrames": 12
+        },
+        "saved": {
+          "trailingBytes": 0,
+          "mime": "video/webm;codecs=vp8,opus",
+          "width": 1280,
+          "height": 720,
+          "seconds": 15.2182,
+          "chunks": 14,
+          "bytes": 253338,
+          "video": {
+            "type": 1,
+            "count": 75,
+            "first": 0,
+            "last": 12778
+          },
+          "audio": {
+            "type": 2,
+            "count": 200,
+            "first": 32,
+            "last": 15151
+          },
+          "endpointDeltaMs": -2341
+        },
+        "archive": {
+          "streams": [
+            {
+              "codec_name": "vp8",
+              "codec_type": "video",
+              "width": 1280,
+              "height": 720,
+              "nb_read_packets": "75"
+            },
+            {
+              "codec_name": "opus",
+              "codec_type": "audio",
+              "nb_read_packets": "200"
+            }
+          ],
+          "decoded": true
+        },
+        "resources": {
+          "samples": 3,
+          "chromiumCpuPercentOneCore": 132.54,
+          "peakSampledRssMiB": 885.22,
+          "before": {
+            "freeMiB": 13876.1,
+            "quotaLeftMiB": 10240
+          },
+          "after": {
+            "freeMiB": 13415.75,
+            "quotaLeftMiB": 10240
+          }
+        },
+        "metrics": {
+          "encodedFps": 4.93,
+          "encodedKbps": 133.18,
+          "previewDroppedPercent": 3.69,
+          "requestShortfallPercent": 77.13
+        }
+      }
+    },
+    {
+      "base": "5a91ca0",
+      "trial": "15s VP9 with recorder backdrop blur disabled, VP9 selected in isolated source build",
+      "harness": "passed",
+      "failure": null,
+      "report": {
+        "device": {
+          "platform": "linux 6.18.64",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "memoryMiB": 18008,
+          "node": "v24.22.3",
+          "chromium": "156.0.8078.79"
+        },
+        "requested": {
+          "seconds": 15,
+          "height": 720,
+          "fps": 30,
+          "recover": false
+        },
+        "timing": {
+          "loadMs": 692.53,
+          "recordingUiMs": 358.6,
+          "previewMs": 441.68,
+          "finalizeMs": 481.35,
+          "studioReplayDurationSeconds": 15.62
+        },
+        "recording": {
+          "requests": 372,
+          "missed": 99,
+          "elapsedMs": 15687.5,
+          "totalVideoFrames": 370,
+          "droppedVideoFrames": 17
+        },
+        "saved": {
+          "trailingBytes": 0,
+          "mime": "video/webm;codecs=vp9,opus",
+          "width": 1280,
+          "height": 720,
+          "seconds": 15.6179,
+          "chunks": 15,
+          "bytes": 1113906,
+          "video": {
+            "type": 1,
+            "count": 370,
+            "first": 0,
+            "last": 15543
+          },
+          "audio": {
+            "type": 2,
+            "count": 205,
+            "first": 38,
+            "last": 15539
+          },
+          "endpointDeltaMs": 42
+        },
+        "archive": {
+          "streams": [
+            {
+              "codec_name": "vp9",
+              "codec_type": "video",
+              "width": 1280,
+              "height": 720,
+              "nb_read_packets": "370"
+            },
+            {
+              "codec_name": "opus",
+              "codec_type": "audio",
+              "nb_read_packets": "205"
+            }
+          ],
+          "decoded": true
+        },
+        "resources": {
+          "samples": 3,
+          "chromiumCpuPercentOneCore": 93.74,
+          "peakSampledRssMiB": 864.93,
+          "before": {
+            "freeMiB": 13393.73,
+            "quotaLeftMiB": 10240
+          },
+          "after": {
+            "freeMiB": 14987.86,
+            "quotaLeftMiB": 10240
+          }
+        },
+        "metrics": {
+          "encodedFps": 23.69,
+          "encodedKbps": 570.58,
+          "previewDroppedPercent": 4.59,
+          "requestShortfallPercent": 0.54
+        }
+      }
+    }
+  ]
+}

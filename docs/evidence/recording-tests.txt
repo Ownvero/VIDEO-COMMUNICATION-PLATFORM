@@ -1,0 +1,26 @@
+Ownvero 0.4.0-rc.1 recorder • 9590766 • 14 December 2026 • Linux x86_64, Node v24.22.3, Chromium 156.0.8078.79
+npm run build passed. Isolated checkout, generated screen and audio, browser-provided fake microphone and webcam.
+node --test tests/capture.mjs
+✔ Reverse drags clamp to frame and crops only include fully selected pixels (6.505852ms)
+✔ Privacy masks round outward and remain anchored to the source when reframed (8.660796ms)
+✔ Camera centres translate into Studio mix coordinates without crossing canvas edges (0.433821ms)
+✔ Fragment recovery groups by take ID and preserves only available links and valid markers (32.034448ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 540.951868
+
+OWNVERO_E2E_PORT=4508 OWNVERO_CHROMIUM=/usr/bin/chromium npx playwright test tests/e2e/recorder.spec.mjs
+  ✓  1 tests/e2e/recorder.spec.mjs:70:1 › Frame, mask and annotate a synthetic screen with independent sound and camera (12.9s)
+  ✓  2 tests/e2e/recorder.spec.mjs:185:1 › Preview cancellation and a late permission grant both release the generated stream (4.3s)
+  ✓  3 tests/e2e/recorder.spec.mjs:227:1 › Audio-only controls mute, pause and save with scrolling notes (4.0s)
+  ✓  4 tests/e2e/recorder.spec.mjs:278:1 › Interrupted screen, camera, mic and shared audio recover together and resist stale discard (11.5s)
+  ✓  5 tests/e2e/recorder.spec.mjs:353:1 › Recording settings reflect hot-plug and preserve an unavailable selection until explicitly changed (2.3s)
+  ✓  6 tests/e2e/recorder.spec.mjs:382:1 › An independently ended screen stops the linked microphone and explains the saved take (6.2s)
+  ✓  7 tests/e2e/recorder.spec.mjs:416:1 › Low storage after startup stops safely and leaves a playable local project (4.9s)
+  ✓  8 tests/e2e/recorder.spec.mjs:442:1 › VP9 is an explicit recording choice and works with separate video and audio (8.7s)
+  8 passed (57.3s)
