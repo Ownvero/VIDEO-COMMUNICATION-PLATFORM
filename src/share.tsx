@@ -57,6 +57,7 @@ import {
   useEscapeError,
 } from "./ui.tsx";
 import { api, HttpError, href } from "./reviewApi.ts";
+import { forgetLive, publishStaged } from "./liveUpload.ts";
 import {
   useRequest,
   ReviewQueue,
@@ -250,12 +251,13 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             download,
             cues: captions ? p.edit.cues : [],
           };
-          const { id } = await api<{ id: string }>(
-            "uploads",
-            "POST",
-            meta,
-            signal,
-          );
+          // A take staged during recording only needs its final header.
+          const staged = original(p)
+            ? await publishStaged(p.sources[0], file, meta, signal)
+            : null;
+          const { id } =
+            staged ??
+            (await api<{ id: string }>("uploads", "POST", meta, signal));
           job = { id, file, title: p.title, updated: p.updated };
           try {
             await put("uploads", p.id, job);
@@ -269,6 +271,8 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
         setStage("Uploading");
         success(await send(p, job, progress, signal));
         queue(undefined);
+        // The staged copy served only this publication.
+        void forgetLive([p.sources[0].id]).catch(() => {});
       } finally {
         setStage("");
       }
