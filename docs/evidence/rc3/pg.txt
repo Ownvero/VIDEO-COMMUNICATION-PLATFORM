@@ -1,0 +1,41 @@
+✔ Publication, project and backup reader preserves 64-bit positions and checks changed inputs (83.679435ms)
+✔ The release manifest only admits a single versioned Windows x64 installer (147.782695ms)
+✔ Release manifest pins only one Linux recorder, alongside Windows (47.507152ms)
+✔ recover after a killed uploader service and restore a stopped SQLite backup (8627.836949ms)
+ℹ {"startupToHealthMs":1705,"initial8MiBMs":568,"restartToOffsetMs":1489,"resumed8MiBAndFinalizeMs":287}
+✔ A second service cannot take a live data directory and a hard kill releases its writer lock (2119.540987ms)
+✔ SQLite upgrade and encrypted rollback preserve access, media and comments (3669.48768ms)
+ℹ {"catalogue":"catalog.sqlite","backupFiles":2,"mediaBytes":1074,"postBackupRevocationReapplied":true}
+✔ PostgreSQL upgrade and encrypted pg_dump rollback into a fresh database (11636.933432ms)
+ℹ {"catalogue":"catalog.dump","backupFiles":2,"mediaBytes":1074,"postBackupRevocationReapplied":true}
+✔ loopback safeguards reject foreign hosts, origins, missing write headers and paths (2818.781952ms)
+✔ restart, stale file tail, concurrent offsets, idempotent completion and ranges (4928.274314ms)
+✔ MP4, disabled counting, expiry, retention and abandoned parts (3174.359298ms)
+✔ password gates metadata, media and threaded review across restarts (19180.167674ms)
+✔ private publishing keys, role scope, workspace isolation and revocation (665.864739ms)
+✔ oversize, malformed container, storage reserve and quota (3394.961958ms)
+✔ Postgres config does not silently choose SQLite or insecure remote connections (1.24086ms)
+✔ connection lost midway through a chunk never advances the cursor (2608.992796ms)
+✔ Durable publication is explicit, isolated, cancellable and resumes only with the original publishing grant (5845.845041ms)
+✔ Invalid media in the publication queue stays private and reports a terminal failure (4406.916077ms)
+✔ Checksums fail closed at receipt and before publication after a restart (4644.198622ms)
+✔ Logout while a PATCH body is in flight leaves the cursor unchanged (3241.612311ms)
+✔ Six simultaneous team uploads enforce workspace quotas and return each actor's exact bytes (5936.626276ms)
+ℹ {"publishers":6,"workspaces":2,"uploadBytes":6291456,"stageAndPublishMs":1721}
+✔ Successful logins preserve the shared failed-attempt budget and rotate stale sessions (2597.752731ms)
+✔ review extensions preserve published data, isolate workspaces and enforce private access (29490.829975ms)
+✔ Staged fragments stay private until an explicit publication (2858.623366ms)
+✔ Discarding or abandoning a take deletes its staged bytes (1795.912976ms)
+✔ Staging binds workspace, actor and account even for owners and retries (812.391238ms)
+✔ Concurrent fragments and normal declarations share a single quota without double charging adoption (413.003951ms)
+✔ Offline encrypted backup restores the committed cursor and finalization survives an interrupted copy (1514.589444ms)
+✔ Sealing and publication each reject changed bytes including a replaced prefix (402.260585ms)
+✔ Digest and adoption span unaligned journal and 4 MiB hash boundaries (570.862822ms)
+ℹ tests 29
+ℹ suites 0
+ℹ pass 29
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 67233.774259

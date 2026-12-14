@@ -1,0 +1,9 @@
+
+> ownvero@0.4.0-rc.3 verify:browsers
+> node scripts/verify-browsers.mjs
+
+BROWSER {"name":"chromium","version":"160.0.8195.19","capabilities":{"displayPicker":true,"recorder":true,"disk":true,"mp4Playback":"probably","webmPlayback":"probably","h264":true,"vp9":true,"aac":false,"opus":true},"plan":"960×540 · H.264 · browser-selected encoder · Opus sound · about 2.6 MB. This browser has no AAC encoder, so the MP4 carries Opus sound. Some older players, including QuickTime on older macOS, cannot play it. Choose WebM, or export on a browser with AAC.","journey":"pass"}
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+BROWSER {"name":"firefox","version":"162.0","capabilities":{"displayPicker":true,"recorder":true,"disk":true,"mp4Playback":"probably","webmPlayback":"probably","h264":true,"vp9":true,"aac":false,"opus":true},"plan":"960×540 · H.264 · browser-selected encoder · Opus sound · about 2.6 MB. This browser has no AAC encoder, so the MP4 carries Opus sound. Some older players, including QuickTime on older macOS, cannot play it. Choose WebM, or export on a browser with AAC.","journey":"pass"}
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+BROWSER {"name":"webkit","version":"27.2","capabilities":{"displayPicker":true,"recorder":false,"disk":true,"mp4Playback":"probably","webmPlayback":"probably","h264":true,"vp9":true,"aac":true,"opus":true},"plan":"960×540 · H.264 · hardware preferred · AAC sound · about 2.6 MB","mp4Lesson":"pass","journey":"pass"}

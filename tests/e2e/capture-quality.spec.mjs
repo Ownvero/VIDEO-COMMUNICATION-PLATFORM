@@ -291,3 +291,39 @@ test("A missing stop event releases the device and leaves the take recoverable",
   expect(rows.projects).toHaveLength(0);
   expect(rows.pending).toHaveLength(1);
 });
+
+test("Normal stop with a partial final WebM packet keeps raw data available and recovers a playable prefix", async ({
+  page,
+}) => {
+  await generated(page);
+  await page.evaluate(() => {
+    window.MediaRecorder = class extends MediaRecorder {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("dataavailable", (e) => {
+          if (this.state !== "inactive") return;
+          const bytes = new Blob([e.data, Uint8Array.of(0xa3, 0x89, 0x81, 0)], {
+            type: e.data.type,
+          });
+          Object.defineProperty(e, "data", { value: bytes });
+        });
+      }
+    };
+  });
+  await button(page, "Start recording").click();
+  await expect
+    .poll(async () => (await state(page)).pending[0]?.source.chunks ?? 0)
+    .toBeGreaterThan(1);
+  await page.keyboard.press("Alt+s");
+  await expect(page.getByText(/ended mid-packet/)).toBeVisible();
+  const before = await state(page);
+  expect(before.projects).toHaveLength(0);
+  await button(page, "Recover").click();
+  await button(page, "Play").click();
+  await expect(button(page, "Pause")).toBeVisible();
+  const { projects, pending } = await state(page);
+  expect(pending).toHaveLength(0);
+  const source = projects[0].sources[0];
+  expect(source.storedBytes).toBe(before.pending[0].source.bytes);
+  expect(source.bytes).toBe(source.storedBytes - 4);
+});

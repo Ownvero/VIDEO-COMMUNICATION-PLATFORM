@@ -851,7 +851,7 @@ export function Recorder({
       const p = await s.done;
       active(undefined);
       const early = s.stopReason();
-      const reason = early || s.qualityWarning();
+      const reason = [early, s.qualityWarning()].filter(Boolean).join(" ");
       if (reason) showSaved({ project: p, reason, early: !!early });
       else complete(p);
     } catch (e) {

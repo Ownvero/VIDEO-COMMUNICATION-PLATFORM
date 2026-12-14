@@ -1,0 +1,43 @@
+src/capture.ts 365ms
+src/captureQuality.ts 90ms
+src/webmMonitor.ts 99ms
+src/recorder.tsx 266ms
+src/exporter.ts 161ms (unchanged)
+tests/webm-monitor.mjs 76ms
+tests/e2e/capture-quality.spec.mjs 35ms
+✔ Automatic recording honours smooth, power-efficient hints and falls back to supported WebM (7.226976ms)
+✔ Bitrate follows the actual camera and scales from 720p30 to UHD60 (0.188594ms)
+✔ Rate changes retain capture source constraints and reject ignored limits (0.553773ms)
+✔ Decoded pulse comparison reports unmatched events, drift and signed offsets (0.354944ms)
+✔ Calibration suggests a lower pixel budget only when one is available (0.321524ms)
+✔ Live WebM block counting survives every byte boundary and matches one-pass parsing (34.05801ms)
+✔ Trimming live audio never cuts a group or counts an incomplete packet (4.277658ms)
+✔ Invalid, indexed, finite and laced inputs are never declared safe to trim (5.795863ms)
+✔ Sustained encoder pressure reduces rate only when delivered frames outrun saved packets (4.487524ms)
+✔ An unsupported container disables the counter without discarding the recording (0.266201ms)
+✔ Firefox's empty index and zero duration allow live counts without authorising recovery edits (0.590188ms)
+✔ Opus timing counts only whole packets and flags cumulative losses even with no large gap (14.979885ms)
+✔ A 28 fps take requested at 30 warns at completion even without input counters (1.286286ms)
+✔ Temporary audio clock jumps remain visible alongside frame loss when the endpoint offset cancels (4.31854ms)
+ℹ tests 14
+ℹ suites 0
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 345.440802
+
+> ownvero@0.4.0-rc.3 build
+> tsc --noEmit && node scripts/build.mjs
+
+[WebServer] (node:196934) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 1 test using 1 worker
+
+(node:197000) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  1 tests/e2e/capture-quality.spec.mjs:295:1 › Normal stop with a partial final WebM packet keeps raw data available and recovers a playable prefix (4.3s)
+
+  1 passed (5.6s)

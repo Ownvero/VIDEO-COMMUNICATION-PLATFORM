@@ -1,0 +1,1 @@
+{"file":"loaded-720p30-600s.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","At least 1% of requested frames missing","Below 99% of nominal fps","Missing or ambiguous decoded pulse pairs","Pulse drift unmeasured or at least 50 ms","Peak pulse offset unmeasured or at least 50 ms"]}

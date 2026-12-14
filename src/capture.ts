@@ -616,11 +616,13 @@ export async function record(
     let remainingRecorders = channels.length;
     let lastFragment = 0;
     const qualityWarning = (final: boolean) => {
-      for (const { label, quality } of channels) {
-        const issue = quality.warning(elapsed(), final);
-        if (issue) return (label ? label + " · " : "") + issue;
-      }
-      return "";
+      const at = elapsed();
+      return channels
+        .flatMap(({ label, quality }) => {
+          const issue = quality.warning(at, final);
+          return issue ? [(label ? label + " · " : "") + issue] : [];
+        })
+        .join(" ");
     };
     const flushed = channels.map(
       ({ recorder: r, source, quality }) =>
@@ -729,7 +731,14 @@ export async function record(
       // up to a second of the timeline and any markers placed in that tail.
       // This is our last chance to compare the stored bytes with the
       // per-fragment checksums before save consumes the recovery journal.
-      for (const { source } of channels) {
+      for (const { source, quality } of channels) {
+        // The incremental monitor only supports known streaming layouts.
+        // A known split packet must remain recoverable. Let the owner save
+        // the original or recover the whole-packet prefix in the library.
+        if (quality.monitor?.incomplete)
+          throw Error(
+            "The recording ended mid-packet. Use Recover in the library to open the intact beginning. Original fragments retained.",
+          );
         const bytes = await verifiedFragments({
           source,
           updated: Date.now(),

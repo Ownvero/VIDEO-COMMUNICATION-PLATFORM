@@ -244,21 +244,34 @@ export class CaptureQuality {
     if (!m) return this.changes;
     if (final && m.incomplete)
       return "The final media fragment may be incomplete. Review the end of this take.";
-    const { video, audio } = m;
-    if (
-      t >= 5 &&
-      this.audio &&
-      (audio.maxGap > 500 || (final && t - audio.last / 1000 > 1))
-    )
-      return "There may be a gap in the recorded sound. Check your audio before sharing.";
-    if (t >= 5 && this.audio && Math.abs(m.audioClockDeltaMs ?? 0) > 250)
-      return "The recorded sound and its timestamps differ by over a quarter second. Check for missing sound or sync changes before sharing.";
-    if (!this.video) return "";
+    // A missing sound interval can coincide with a slow picture. Preserve
+    // both observations, including when separate tracks fail differently.
+    const issues: string[] = [];
+    const { audio } = m;
+    if (t >= 5 && this.audio) {
+      if (audio.maxGap > 500 || (final && t - audio.last / 1000 > 1))
+        issues.push(
+          "There may be a gap in the recorded sound. Check your audio before sharing.",
+        );
+      else if ((m.peakAudioClockDeltaMs ?? 0) > 250)
+        issues.push(
+          "The recorded sound and its timestamps differ by over a quarter second. Check for missing sound or sync changes before sharing.",
+        );
+    }
+    const picture = this.video
+      ? this.pictureWarning(m, t, final)
+      : this.changes;
+    if (picture) issues.push(picture);
+    return issues.join(" ");
+  }
+
+  private pictureWarning(m: WebmMonitor, t: number, final: boolean) {
+    const { video } = m;
     if (t >= 5 && (video.maxGap > 1000 || (final && t - video.last / 1000 > 1)))
       return "Video frames are over a second apart. Check for a still screen or a frozen picture.";
     if (final && t >= 5) {
       const supplied = this.input();
-      const short = supplied - video.count > Math.max(2, supplied * 0.01);
+      const short = supplied - video.count >= Math.max(3, supplied * 0.01);
       if (short || video.count / t < this.originalRate * 0.95)
         return (
           "Saved " +

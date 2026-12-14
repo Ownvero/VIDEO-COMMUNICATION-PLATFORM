@@ -247,3 +247,34 @@ test("A 28 fps take requested at 30 warns at completion even without input count
   await health.saved(media, 6);
   assert.match(health.warning(6, true), /28\.0 fps on average/);
 });
+
+test("Temporary audio clock jumps remain visible alongside frame loss when the endpoint offset cancels", async () => {
+  const health = new CaptureQuality(
+    {
+      getVideoTracks: () => [{ getSettings: () => ({ frameRate: 30 }) }],
+      getAudioTracks: () => [{}],
+    },
+    "video/webm;codecs=vp8,opus",
+    30,
+  );
+  const opus = element(
+    0x1654ae6b,
+    element(0xae, hex("d781038381028686415f4f505553")),
+  );
+  // Two seconds of +3 ms and two seconds of -3 ms drift cancel exactly.
+  const packets = Array.from({ length: 300 }, (_, i) => {
+    const time = i * 20 + Math.max(0, Math.min(i, 200 - i)) * 3;
+    return element(0xa3, [
+      Uint8Array.of(0x83, time >> 8, time & 255, 0x80),
+      hex("f8fffe"),
+    ]);
+  });
+  await health.saved(
+    new Blob([...segment, info, opus, ...cluster, hex("e78100"), ...packets]),
+    6,
+  );
+  assert.equal(health.monitor.audioClockDeltaMs, 0);
+  assert.equal(health.monitor.peakAudioClockDeltaMs, 300);
+  assert.match(health.warning(6, true), /sound and its timestamps/);
+  assert.match(health.warning(6, true), /frozen picture/);
+});

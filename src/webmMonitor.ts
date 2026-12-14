@@ -64,6 +64,8 @@ export class WebmMonitor {
   // before the last complete packet. A matching first and last A/V
   // timestamp can hide hundreds of small gaps between audio packets.
   audioClockDeltaMs?: number;
+  // Preserve a peak even when a later discontinuity cancels the offset.
+  peakAudioClockDeltaMs?: number;
   private tracks = new Map<number, Counts>();
   private stage: "header" | "segment" | "metadata" | "cluster" = "header";
   private scale = 1;
@@ -109,6 +111,10 @@ export class WebmMonitor {
               this.audioClockDeltaMs = track.count
                 ? pts - track.first - this.audioSamples / 48
                 : 0;
+              this.peakAudioClockDeltaMs = Math.max(
+                this.peakAudioClockDeltaMs ?? 0,
+                Math.abs(this.audioClockDeltaMs),
+              );
               this.audioSamples += samples;
             } else {
               // Unknown packet timing must never interfere with storage.
