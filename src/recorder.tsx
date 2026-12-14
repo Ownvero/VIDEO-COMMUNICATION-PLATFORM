@@ -1,3 +1,5 @@
+import { stagingAccount } from "./liveUpload.ts";
+import { nativeStudio } from "./runtime.ts";
 import { useEffect, useRef, useState } from "react";
 import {
   AudioLines,
@@ -36,6 +38,7 @@ import { fmt } from "./model.ts";
 import type { Project } from "./contracts.ts";
 import {
   Icon,
+  extension,
   Modal,
   Notice,
   Slider,
@@ -57,6 +60,25 @@ function Options({
   const { error, run } = useEscapeError();
   const [testing, busy] = useState(false);
   const [calibrating, calibrate] = useState(false);
+  const [checking, check] = useState(false);
+  const accountRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => accountRequest.current?.abort(), []);
+  function stage(enable: boolean) {
+    if (!enable) {
+      change({ stagingOwner: undefined });
+      return;
+    }
+    const request = (accountRequest.current = new AbortController());
+    run(async () => {
+      check(true);
+      try {
+        const owner = await stagingAccount();
+        if (!request.signal.aborted) change({ stagingOwner: owner });
+      } finally {
+        check(false);
+      }
+    });
+  }
   const camera = o.mode.toLowerCase().includes("camera"),
     mic = o.mic || o.mode === "Audio";
   const video = useRef<HTMLVideoElement>(null);
@@ -421,7 +443,34 @@ function Options({
             window to avoid capturing this preview.
           </small>
         )}
-        <button className="primary" onClick={close}>
+        {!extension && !nativeStudio && (
+          <div className="recordFeature">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!o.stagingOwner}
+                disabled={checking || o.separate}
+                onChange={(e) => stage(e.target.checked)}
+              />
+              Upload to this server while recording
+            </label>
+            <small>
+              {checking ? (
+                "Checking account…"
+              ) : o.separate ? (
+                "Combine tracks to use private uploads."
+              ) : (
+                <>
+                  Send the original, including retakes, to{" "}
+                  {o.stagingOwner ?? "your workspace"} for this recording only.
+                  No link is created until you share. Offline fragments upload
+                  when you reconnect.
+                </>
+              )}
+            </small>
+          </div>
+        )}
+        <button className="primary" disabled={checking} onClick={close}>
           Done
         </button>
       </div>
@@ -518,6 +567,7 @@ function Active({ session, script }: { session: Session; script: string }) {
     [stopped, stop] = useState(false),
     [warning, warn] = useState(""),
     [quality, updateQuality] = useState(session.status()),
+    [staging, report] = useState(session.staging?.()),
     [resolution, setResolution] = useState("");
   const video = useRef<HTMLVideoElement>(null),
     notes = useRef<HTMLDivElement>(null);
@@ -547,6 +597,7 @@ function Active({ session, script }: { session: Session; script: string }) {
       show(session.elapsed());
       warn([session.interrupted(), session.warning].filter(Boolean).join(" "));
       updateQuality(session.status());
+      report(session.staging?.());
       if (notes.current && scroll && !paused && !stopped)
         notes.current.scrollTop += speed / 10;
     }, 100);
@@ -629,6 +680,12 @@ function Active({ session, script }: { session: Session; script: string }) {
               {resolution}
               {quality && <span className="captureQuality"> · {quality}</span>}
               {session.separate ? " · Separate tracks" : ""}
+              {staging && (
+                <>
+                  {" "}
+                  · <span>{staging}</span>
+                </>
+              )}
             </small>
           </div>
           {(warning || session.warning) && (
@@ -739,7 +796,12 @@ export function Recorder({
     [setup, prepare] = useState<Preparation>(),
     [error, warn] = useState("");
   const scope = useRef<AbortController | null>(null);
-  const change = (v: Partial<CaptureOptions>) => set({ ...o, ...v });
+  const change = (v: Partial<CaptureOptions>) =>
+    set((old) => ({
+      ...old,
+      ...v,
+      ...((v.separate ?? old.separate) ? { stagingOwner: undefined } : {}),
+    }));
   const display = o.mode.startsWith("Screen");
   const unavailable = !navigator.mediaDevices
     ? "For recording, open Ownvero on HTTPS or localhost. You can still import a file."
@@ -760,6 +822,7 @@ export function Recorder({
     warn("");
     wait("Waiting for permission…");
     const controller = (scope.current = new AbortController());
+    change({ stagingOwner: undefined });
     try {
       const s = await record(
         o,
@@ -868,6 +931,12 @@ export function Recorder({
                 {o.mode !== "Audio" && o.codec === "vp9" && " · VP9"}
                 {o.countdown > 0 && " · " + o.countdown + "s delay"}
                 {o.mode !== "Audio" && o.markup && " · Markup"}
+                {o.stagingOwner && (
+                  <>
+                    {" "}
+                    · <span>Private staging upload</span>
+                  </>
+                )}
               </small>
             </div>
           )}

@@ -1,3 +1,4 @@
+import { resumeLive, forgetLive } from "./liveUpload.ts";
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { Project } from "./contracts.ts";
@@ -52,6 +53,7 @@ async function recover(rows: Pending[]) {
   const latest = rows.reduce((a, b) => (a.updated > b.updated ? a : b));
   const { p, undo } = assembleTake(sources, latest.take);
   await settlePending(rows, p, undo);
+  void resumeLive();
   return p;
 }
 
@@ -169,6 +171,7 @@ export function Recovery({
                 )
                   act(async () => {
                     await settlePending(group);
+                    forgetLive(group.map((r) => r.source.id));
                     refresh();
                   });
               }}

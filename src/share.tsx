@@ -1,3 +1,4 @@
+import { publishStaged, forgetLive } from "./liveUpload.ts";
 import "./review.css";
 import {
   Maximize,
@@ -380,6 +381,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
         const link = await watchPublication(job, signal, report, false);
         await removeUpload(p.id, job.id);
         success(link);
+        forgetLive(p.sources.map((s) => s.id));
         queue(undefined);
       } finally {
         setStage("");
@@ -441,12 +443,12 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             download,
             cues: captions ? p.edit.cues : [],
           };
-          const { id } = await api<{ id: string }>(
-            "uploads",
-            "POST",
-            meta,
-            signal,
-          );
+          const adopted = original(p)
+            ? await publishStaged(p.sources[0], file, meta, signal)
+            : null;
+          const { id } =
+            adopted ??
+            (await api<{ id: string }>("uploads", "POST", meta, signal));
           job = {
             id,
             file,
@@ -488,6 +490,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             report,
           ),
         );
+        forgetLive(p.sources.map((s) => s.id));
         queue(undefined);
       } finally {
         if (temporary) await removeExport(temporary);

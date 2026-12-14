@@ -1,3 +1,4 @@
+import { startLive } from "./liveUpload.ts";
 import { withDuration } from "./webm.ts";
 import { append, inspect, verifiedFragments, save, saveEdit } from "./store.ts";
 import { compositor, type Selection, type Board } from "./captureMarkup.ts";
@@ -16,6 +17,7 @@ export type CaptureOptions = {
   mode: Mode;
   codec: "auto" | "vp9";
   adaptive: boolean;
+  stagingOwner?: string;
   separate: boolean;
   markup: boolean;
   cleanupMic: boolean;
@@ -223,6 +225,7 @@ export type Session = {
   sounds: { name: string; track: MediaStreamTrack; level: () => number }[];
   interrupted: () => string;
   stopReason: () => string;
+  staging?: () => string;
   status: () => string;
   qualityWarning: () => string;
   separate: boolean;
@@ -554,9 +557,12 @@ export async function record(
       throw Error("The selected input stopped before recording began.");
     if (compositionError) throw compositionError;
     const markers: number[] = [];
+    const stagingOwner = !separate ? o.stagingOwner : undefined;
+    const live = stagingOwner ? startLive(main.source) : undefined;
     let takeStart = 0;
     const snapshot = () => ({
       main: main.source.id,
+      stagingOwner,
       tracks: links,
       mix: separate ? mix : undefined,
       markers,
@@ -639,7 +645,10 @@ export async function record(
                 if (failedWrite) return;
                 source.duration = t;
                 await append(source, data, snapshot());
-                if (r === rec) lastFragment = t;
+                if (r === rec) {
+                  lastFragment = t;
+                  live?.push();
+                }
                 await quality.saved(data, t);
                 if (
                   !closing &&
@@ -734,6 +743,7 @@ export async function record(
       );
       if (undo) await saveEdit(p, [undo]);
       else await save(p);
+      live?.finish();
       return p;
     });
     // A paused take may have no new fragments for hours. Browser locks are
@@ -778,6 +788,7 @@ export async function record(
       separate,
       sounds,
       stopReason: () => reason,
+      staging: live?.status,
       status: () => main.quality.status(),
       qualityWarning: () => qualityWarning(true),
       interrupted: () =>

@@ -8,6 +8,7 @@ export async function api<T>(
   signal?: AbortSignal,
   offset?: number,
   background = false,
+  headers?: Record<string, string>,
 ): Promise<T> {
   const blob = body instanceof Blob;
   const checksum =
@@ -23,6 +24,7 @@ export async function api<T>(
   const response = await fetch("/api/" + path, {
     method,
     headers: {
+      ...headers,
       "X-Ownvero": "1",
       "Content-Type": blob ? "application/octet-stream" : "application/json",
       ...(background ? { Prefer: "respond-async" } : {}),

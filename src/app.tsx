@@ -1,3 +1,4 @@
+import { resumeLive, forgetLive } from "./liveUpload.ts";
 import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { ExportJobs } from "./exportJobs.tsx";
@@ -129,6 +130,12 @@ function SearchHits({
 }
 
 function App() {
+  useEffect(() => {
+    if (extension || nativeStudio) return;
+    void resumeLive();
+    window.addEventListener("online", resumeLive);
+    return () => window.removeEventListener("online", resumeLive);
+  }, []);
   const [tour, launch] = useState(false);
   const [projects, set] = useState<Project[]>([]),
     [pending, interrupted] = useState<Pending[]>([]),
@@ -983,6 +990,9 @@ function App() {
                                             )
                                           ) {
                                             await erase(p);
+                                            forgetLive(
+                                              p.sources.map((s) => s.id),
+                                            );
                                             refresh();
                                           }
                                         })
