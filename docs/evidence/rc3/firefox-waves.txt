@@ -1,0 +1,44 @@
+[WebServer] (node:223432) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:223505) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✘  1 tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture (19.0s)
+(node:225226) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  2 tests/e2e/workspace.spec.mjs:56:1 › canvas styles, draw-to-mask, point zoom and editable captions persist across reopen (10.0s)
+  ✓  3 tests/e2e/workspace.spec.mjs:103:1 › multi-import, create folder from selection, archived restoration and keyboard search (8.5s)
+
+
+  1) tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture 
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: locator('.wave svg').first()
+    Expected: visible
+    Timeout: 8000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" locator('.wave svg').first() with timeout 8000ms
+      - waiting for locator('.wave svg').first()
+
+
+      24 |   await page.getByText("Trim and split clips", { exact: true }).click();
+      25 |   await expect(page.locator(".strip img").first()).toBeVisible();
+    > 26 |   await expect(page.locator(".wave svg").first()).toBeVisible();
+         |                                                   ^
+      27 |   const start = page.getByLabel("Trim start", { exact: true }),
+      28 |     end = page.getByLabel("Trim end", { exact: true });
+      29 |   const initial = +(await end.inputValue());
+        at /tmp/rc3-film/tests/e2e/workspace.spec.mjs:26:51
+
+    Error Context: ../rc3-firefox-film/e2e-workspace-offline-less-8c0fe-d-a-single-undo-per-gesture/error-context.md
+
+  1 failed
+    tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture 
+  2 passed (44.4s)

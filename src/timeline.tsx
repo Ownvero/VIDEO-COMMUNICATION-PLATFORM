@@ -8,7 +8,13 @@ import type { Player } from "./render.ts";
 import type { Deck } from "./render.ts";
 import { event, seek } from "./store.ts";
 
-async function frames(player: Player, s: Source, signal: AbortSignal) {
+const filmstripSamples = 12;
+async function frames(
+  player: Player,
+  s: Source,
+  signal: AbortSignal,
+  show: (images: string[]) => void,
+) {
   const v = document.createElement("video"),
     canvas = document.createElement("canvas");
   canvas.width = 144;
@@ -28,9 +34,9 @@ async function frames(player: Player, s: Source, signal: AbortSignal) {
     const scale = Math.max(canvas.width / s.width, canvas.height / s.height);
     const w = s.width * scale,
       h = s.height * scale;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < filmstripSamples; i++) {
       signal.throwIfAborted();
-      const at = ((i + 0.5) / 12) * s.duration;
+      const at = ((i + 0.5) / filmstripSamples) * s.duration;
       if (!reader) await seek(v, at);
       const picture = reader ? await reader.at(at) : v;
       signal.throwIfAborted();
@@ -44,6 +50,9 @@ async function frames(player: Player, s: Source, signal: AbortSignal) {
         );
       else ctx.clearRect(0, 0, canvas.width, canvas.height);
       urls.push(canvas.toDataURL("image/jpeg", 0.69));
+      // A dozen seeks can be slow. Paint early samples in their actual
+      // timeline slots, without stretching them over undecoded pictures.
+      if (i === 1 || i === 5) show(urls.slice());
     }
     return urls;
   } finally {
@@ -111,20 +120,15 @@ const Film = memo(function Film({
         {images &&
           Array.from({ length: count }, (_, i) => {
             const at = c.start + ((i + 0.5) * (c.end - c.start)) / count;
-            return (
-              <img
-                draggable={false}
-                key={i}
-                src={
-                  images[
-                    Math.min(
-                      images.length - 1,
-                      Math.floor((at / s.duration) * images.length),
-                    )
-                  ]
-                }
-                alt=""
-              />
+            const sample = Math.min(
+              filmstripSamples - 1,
+              Math.floor((at / s.duration) * filmstripSamples),
+            );
+            const src = images[sample];
+            return src ? (
+              <img key={i} src={src} alt="" draggable={false} />
+            ) : (
+              <span className="filmSlot" aria-hidden="true" key={i} />
             );
           })}
         <b>
@@ -217,17 +221,33 @@ export function Timeline({
         if (scope.signal.aborted) return;
         const s = get(id),
           v = deck.get(id);
-        if (s.width && v && !strips[id]) {
-          const result = await frames(v, s, scope.signal).catch(() => []);
-          if (scope.signal.aborted) return;
-          images((old) => ({ ...old, [id]: result }));
-        }
+        // An audio overview should not wait for a series of video seeks.
+        // Bound concurrency to this clip's one audio and one video reader.
         const audio = s.tracks?.mic ?? s.tracks?.system ?? id;
-        if (paths[audio] === undefined) {
-          const path = await envelope(get(audio)).catch(() => "");
+        const waveform =
+          paths[audio] === undefined
+            ? envelope(get(audio))
+                .catch(() => "")
+                .then((path) => {
+                  if (!scope.signal.aborted)
+                    wave((old) => ({ ...old, [audio]: path }));
+                })
+            : undefined;
+        if (s.width && v && strips[id]?.length !== filmstripSamples) {
+          const show = (result: string[]) => {
+            if (scope.signal.aborted) return;
+            images((old) =>
+              (old[id]?.length ?? 0) >= result.length
+                ? old
+                : { ...old, [id]: result },
+            );
+          };
+          await frames(v, s, scope.signal, show)
+            .then(show)
+            .catch(() => {});
           if (scope.signal.aborted) return;
-          wave((old) => ({ ...old, [audio]: path }));
         }
+        await waveform;
       }
     })();
     return () => scope.abort();
