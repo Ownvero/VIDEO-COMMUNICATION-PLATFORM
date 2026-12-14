@@ -1,7 +1,8 @@
-import { createReadStream, openAsBlob, readFileSync } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { FileSource } from "./files.mjs";
 import { S3Storage } from "../tools/s3.mjs";
 import { digest, RequestError } from "./auth.mjs";
 
@@ -52,13 +53,14 @@ export class MediaStorage {
     const { committed } = await this.query(
       "SELECT committed FROM remote_media WHERE upload=?",
     ).get(id);
-    const source = await openAsBlob(path);
+    const source = await FileSource.open(path);
+    if (source.size !== size)
+      throw Error("Staged media changed during publication.");
     for (let i = committed; i < parts; i++) {
-      const bytes = Buffer.from(
-        await source.slice(i * block, (i + 1) * block).arrayBuffer(),
+      const bytes = await source.read(
+        i * block,
+        Math.min(block, size - i * block),
       );
-      if (bytes.length !== Math.min(block, size - i * block))
-        throw Error("Staged media changed during publication.");
       const object = key(id, i);
       try {
         await this.remote.put(object, bytes);

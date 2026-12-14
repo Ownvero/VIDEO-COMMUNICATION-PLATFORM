@@ -1,17 +1,17 @@
 // Copy an editable OVR1 project with one ripple cut, preserving every source.
-import { openAsBlob } from "node:fs";
+import { FileSource } from "../server/files.mjs";
 import { open } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { cut, duration } from "../src/model.ts";
 
 export async function copyWithCut(input, output, start, end) {
-  const source = await openAsBlob(input);
-  const prefix = Buffer.from(await source.slice(0, 8).arrayBuffer());
+  const source = await FileSource.open(input);
+  const prefix = await source.read(0, Math.min(source.size, 8));
   if (prefix.length !== 8 || prefix.toString("utf8", 0, 4) !== "OVR1")
     throw Error("Expected an OVR1 project.");
   const length = prefix.readUInt32BE(4);
   if (length > 8e6) throw Error("Project manifest too large.");
-  const project = JSON.parse(await source.slice(8, 8 + length).text());
+  const project = JSON.parse((await source.read(8, length)).toString());
   const { clips, cues } = project.edit;
   if (
     project.version !== 1 ||
@@ -56,10 +56,14 @@ export async function copyWithCut(input, output, start, end) {
   if (header.length > 8e6 || project.edit.clips.length > 10000)
     throw Error("Resulting project exceeds Studio limits.");
   prefix.writeUInt32BE(header.length, 4);
-  const blob = new Blob([prefix, header, source.slice(8 + length)]);
+  async function* edited() {
+    yield prefix;
+    yield header;
+    yield* source.stream(8 + length);
+  }
   const file = await open(output, "wx", 0o600);
   try {
-    await pipeline(blob.stream(), file.createWriteStream());
+    await pipeline(edited(), file.createWriteStream());
   } finally {
     await file.close();
   }

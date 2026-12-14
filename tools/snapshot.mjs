@@ -7,7 +7,7 @@ import {
   hkdfSync,
   randomBytes,
 } from "node:crypto";
-import { openAsBlob } from "node:fs";
+import { FileSource } from "../server/files.mjs";
 import {
   copyFile,
   mkdtemp,
@@ -154,11 +154,10 @@ async function inventory(root, pgDump, live) {
     item.mtime = s.mtimeMs;
   }
   const expected = pgDump ? "PGDMP" : "SQLite format 3\0";
-  const magic = await (
-    await openAsBlob(paths.at(-1).path)
-  )
-    .slice(0, expected.length)
-    .text();
+  const database = await FileSource.open(paths.at(-1).path);
+  const magic = (
+    await database.read(0, Math.min(database.size, expected.length))
+  ).toString();
   if (magic !== expected)
     throw Error("Expected catalog.sqlite or a custom-format pg_dump archive.");
   return paths;
@@ -235,15 +234,13 @@ async function save(storage, master, root, pgDump, live, temp) {
   const paths = live ? await portable(original, live, temp) : original;
   const files = [];
   for (const [index, { path, name, size, remote }] of paths.entries()) {
-    const source = remote ? null : await openAsBlob(path);
+    const source = remote ? null : await FileSource.open(path);
     const hash = createHash("sha256");
     for (let offset = 0; offset < size; offset += block) {
       const length = Math.min(block, size - offset);
       const bytes = remote
         ? await readRemote(live, remote, size, offset, length)
-        : Buffer.from(
-            await source.slice(offset, offset + length).arrayBuffer(),
-          );
+        : await source.read(offset, length);
       if (bytes.length !== length)
         throw Error("Unexpected file size during backup.");
       hash.update(bytes);

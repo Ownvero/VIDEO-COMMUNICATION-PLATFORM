@@ -1,4 +1,5 @@
 // Node 22 client for the same server contract used by Studio.
+import { FileSource } from "../server/files.mjs";
 import { createHash } from "node:crypto";
 const chunkSize = 4 * 1024 * 1024;
 
@@ -128,7 +129,10 @@ export class Ownvero {
   // With a job name, bind the resume key to the actual bytes so a different
   // same-size file cannot append to an earlier interrupted upload.
   async stage(blob, publication, { job, onProgress, signal } = {}) {
-    if (!(blob instanceof Blob)) throw Error("Expected a media Blob.");
+    const file = blob instanceof FileSource;
+    if (!file && !(blob instanceof Blob))
+      throw Error("Expected a media Blob or local file.");
+    if (blob.size > 20 * 2 ** 30) throw Error("Maximum upload size is 20 GiB.");
     const headers = {};
     if (job !== undefined) {
       if (typeof job !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(job))
@@ -159,7 +163,12 @@ export class Ownvero {
     let offset = start;
     while (offset < blob.size) {
       signal?.throwIfAborted();
-      const part = blob.slice(offset, offset + chunkSize);
+      const part = file
+        ? new Blob([
+            await blob.read(offset, Math.min(blob.size - offset, chunkSize)),
+          ])
+        : blob.slice(offset, offset + chunkSize);
+      signal?.throwIfAborted();
       const next = await this.#request(path, "PATCH", part, {
         "Upload-Offset": String(offset),
       });

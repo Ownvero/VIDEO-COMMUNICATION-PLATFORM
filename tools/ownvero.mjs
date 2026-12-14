@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { openAsBlob } from "node:fs";
+import { FileSource } from "../server/files.mjs";
 import { readFile, stat } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -175,7 +175,7 @@ async function main() {
       if (v.captions && (await stat(v.captions)).size > 8e6)
         throw Error("Caption input exceeds 8 MB.");
       const staged = await api.stage(
-        await openAsBlob(arg, { type }),
+        await FileSource.open(arg, type),
         {
           title: v.title ?? basename(arg),
           duration,

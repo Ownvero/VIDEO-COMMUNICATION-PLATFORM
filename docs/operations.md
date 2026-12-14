@@ -124,3 +124,9 @@ OWNVERO_DOWNLOAD_DIR="$PWD/artifacts" npm start
 Every file in this list becomes publicly accessible to anyone who can reach that server. Restrict the evaluation server to the intended audience and do not distribute an untrusted build. The server loads only approved filenames, checks hashes at startup and keeps these files in memory until restart. The 64 MiB cap applies per asset. A checksum mismatch stops startup. Protect the directory and checksum file together and use an independent signature to establish authenticity.
 
 The routes are [Studio ZIP](http://127.0.0.1:4173/downloads/Ownvero-self-hosted.zip), [Chromium ZIP](http://127.0.0.1:4173/downloads/Ownvero-Chromium.zip), [Mac disk image](http://127.0.0.1:4173/downloads/Ownvero-macOS-universal.dmg) when supplied, [runtime inventory](http://127.0.0.1:4173/downloads/Ownvero-runtime.cdx.json) and [checksums](http://127.0.0.1:4173/downloads/SHA256SUMS). Substitute your configured origin if needed.
+
+## Files above 4 GiB
+
+The CLI, S3 uploader, project cutter and encrypted snapshot utility read bounded byte ranges with 64-bit file positions. Each read checks the open file's identity, byte count and change times. Keep input files unchanged until processing completes. A file modified during transfer requires a fresh upload. Use the CLI's `--job` option to tie a resumable staging key to a hash of all input bytes. Leave enough local storage for staging even when S3 serves the finished recordings.
+
+To exercise the large backup path, run `TEST_LARGE_BACKUP=1 node --test tests/server-files.mjs` with at least 9 GiB of free temporary storage. The test writes a sparse file, encrypts a stopped SQLite snapshot, reads back and authenticates every block, restores into a fresh directory and checks a random marker beyond byte 4,294,967,296. This tests file handling independently of media decoding.
