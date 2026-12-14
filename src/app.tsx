@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import type { Project } from "./contracts.ts";
 import { Studio } from "./studio.tsx";
-import { Viewer, Links } from "./share.tsx";
+import { Viewer, Links, Directory } from "./share.tsx";
 import { Recorder } from "./recorder.tsx";
 import {
   Modal,
@@ -105,6 +105,8 @@ function App() {
     [value, entry] = useState(""),
     [activeIndex, highlight] = useState(0);
   const { error, run } = useEscapeError();
+  // Focus and busy-state refreshes must not clear an import failure.
+  const { error: refreshError, run: reload } = useEscapeError();
   const file = useRef<HTMLInputElement>(null),
     palette = useRef<HTMLDivElement>(null);
   const active = projects.filter((p) => !p.trashed && !p.archived);
@@ -121,7 +123,7 @@ function App() {
     show("");
   }
   function refresh() {
-    run(async () => {
+    reload(async () => {
       const [items, dirs, rows] = await Promise.all([
         all<Project>("projects"),
         get<Collection[]>("history", foldersKey),
@@ -567,7 +569,7 @@ function App() {
               ))}
             </select>
           )}
-          {!panel && <Notice error={error} />}
+          {!panel && <Notice error={error || refreshError} />}
           {busy && (
             <p role="status" className="loading">
               {busy}…
@@ -1075,6 +1077,8 @@ document.documentElement.dataset.theme =
 createRoot(document.getElementById("root")!).render(
   token ? (
     <Viewer token={token} />
+  ) : location.pathname === "/public" || location.pathname === "/team" ? (
+    <Directory team={location.pathname === "/team"} />
   ) : (
     <>
       <App />

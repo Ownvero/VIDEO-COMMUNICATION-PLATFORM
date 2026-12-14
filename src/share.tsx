@@ -2231,3 +2231,102 @@ export function Viewer({ token }: { token: string }) {
     </div>
   );
 }
+
+export function Directory({ team }: { team: boolean }) {
+  return (
+    <div className="review">
+      <header className="reviewTop">
+        <Logo />
+        <Theme />
+      </header>
+      <main className="videoDirectory stack">
+        <h1>{team ? "Workspace videos" : "Public videos"}</h1>
+        {team ? (
+          <Gate>
+            <PublishedVideos scope="team" />
+          </Gate>
+        ) : (
+          <PublishedVideos scope="public" />
+        )}
+      </main>
+    </div>
+  );
+}
+
+function PublishedVideos({ scope }: { scope: "team" | "public" }) {
+  type Item = Pick<Review, "token" | "title" | "duration" | "published"> & {
+    brand: string;
+  };
+  const [items, setItems] = useState<Item[]>([]);
+  const [next, setNext] = useState<number | null>(0);
+  const [query, search] = useState("");
+  const [loading, setLoading] = useState(false);
+  const { error, run } = useEscapeError();
+  const load = () =>
+    run(async () => {
+      if (loading || next === null) return;
+      setLoading(true);
+      try {
+        const result = await api<{ items: Item[]; next: number | null }>(
+          "library/" + scope + "?offset=" + next,
+        );
+        setItems((current) =>
+          Array.from(
+            new Map(
+              [...current, ...result.items].map((item) => [item.token, item]),
+            ).values(),
+          ),
+        );
+        setNext(result.next);
+      } finally {
+        setLoading(false);
+      }
+    });
+  useEffect(load, [scope]);
+  const visible = items.filter((item) =>
+    (item.title + " " + item.brand)
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  return (
+    <>
+      <Notice error={error} />
+      {!!items.length && (
+        <label className="reviewSearch">
+          <Search />
+          <input
+            type="search"
+            placeholder="Filter loaded titles and brands"
+            aria-label="Filter loaded videos"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        </label>
+      )}
+      {visible.map((item) => (
+        <a key={item.token} className="directoryVideo" href={href(item.token)}>
+          <Play />
+          <div>
+            <strong>{item.title}</strong>
+            <small>
+              {item.brand && item.brand + " · "}
+              {date(item.published)} · {fmt(item.duration)}
+            </small>
+          </div>
+        </a>
+      ))}
+      {!visible.length && !loading && !error && (
+        <p>
+          {items.length
+            ? "No matching titles."
+            : "No videos have been published here yet."}
+        </p>
+      )}
+      {next !== null && (
+        <button disabled={loading} onClick={load}>
+          {loading ? "Loading…" : error ? "Try again" : "Load more videos"}
+        </button>
+      )}
+    </>
+  );
+}

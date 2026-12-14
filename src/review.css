@@ -1338,3 +1338,31 @@ form.reviewEdit small {
     font-size: 10px;
   }
 }
+
+.videoDirectory {
+  width: min(800px, calc(100% - var(--gutter) * 2));
+  margin: 3rem auto;
+}
+.directoryVideo {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.directoryVideo > svg {
+  padding: 12px;
+  width: 44px;
+  height: 44px;
+  color: var(--accent);
+  background: var(--highlight);
+  border-radius: 50%;
+}
+.directoryVideo strong,
+.directoryVideo small {
+  display: block;
+}
+.directoryVideo strong {
+  font-size: 16px;
+}
