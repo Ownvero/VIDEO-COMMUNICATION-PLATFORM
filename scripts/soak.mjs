@@ -10,6 +10,7 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "@playwright/test";
 import { config } from "../server/auth.mjs";
+import { measurePulses, pulseFilters } from "./capture-pulses.mjs";
 import { start } from "../server/index.mjs";
 
 const { values } = parseArgs({
@@ -30,12 +31,12 @@ if (
   !Number.isSafeInteger(seconds) ||
   seconds < 5 ||
   seconds > 86400 ||
-  ![720, 1080].includes(height) ||
+  ![720, 1080, 1440, 2160].includes(height) ||
   !["auto", "vp9"].includes(values.codec) ||
   ![24, 30, 60].includes(fps)
 ) {
   throw new Error(
-    "Usage: node scripts/soak.mjs --seconds 15 [--recover] [--probe] [--codec auto|vp9] [--software] [--height 720|1080] [--fps 24|30|60]. Duration must be 5–86400 whole seconds.",
+    "Usage: node scripts/soak.mjs --seconds 15 [--recover] [--probe] [--codec auto|vp9] [--software] [--height 720|1080|1440|2160] [--fps 24|30|60]. Duration must be 5–86400 whole seconds.",
   );
 }
 const MiB = 1024 ** 2;
@@ -75,7 +76,8 @@ function synthetic({ height, fps, origin }) {
     source.loop = true;
     source.connect(destination);
     stream.addTrack(destination.stream.getAudioTracks()[0]);
-    source.start();
+    const audioOrigin = audio.currentTime;
+    source.start(audioOrigin);
     state.started = performance.now();
     let next = 0;
     function draw() {
@@ -88,7 +90,11 @@ function synthetic({ height, fps, origin }) {
       if (slot >= next) {
         state.missed += slot - next;
         next = slot + 1;
-        ctx.fillStyle = slot % fps < fps / 10 ? "white" : "#173962";
+        // Request deadlines use an independent wall clock. Derive the
+        // flash from the actual tone source's phase so a throttled Web Audio
+        // graph cannot masquerade as encoder drift.
+        state.audioMs = (audio.currentTime - audioOrigin) * 1000;
+        ctx.fillStyle = state.audioMs % 1000 < 100 ? "white" : "#173962";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.fillStyle = "#ff9933";
         ctx.fillRect((slot * 11) % canvas.width, 0, 80, canvas.height);
@@ -114,9 +120,13 @@ function synthetic({ height, fps, origin }) {
     const { totalVideoFrames, droppedVideoFrames } =
       v.getVideoPlaybackQuality();
     return {
+      sourceAudioMs: state.audioMs,
       requests: state.requests,
       missed: state.missed,
       elapsedMs: performance.now() - state.started,
+      savedStatus: document.querySelector(".activeCapture .captureQuality")
+        ?.textContent,
+      warning: document.querySelector(".activeCapture .hint")?.textContent,
       totalVideoFrames,
       droppedVideoFrames,
     };
@@ -138,7 +148,16 @@ async function capacity(page, dir, initial) {
     navigator.storage.estimate(),
   );
   const headroom = quota - usage;
-  const projected = seconds * 1_100_000;
+  const projected =
+    seconds *
+    Math.max(
+      1_100_000,
+      ((height === 2160 ? 22 : height === 1440 ? 12 : 7) *
+        1e6 *
+        (fps === 60 ? 1.6 : 1) *
+        1.25) /
+        8,
+    );
   if (
     bavail * bsize < 1024 * MiB + (initial ? 2 * projected : 0) ||
     !(headroom > 128 * MiB + (initial ? projected : 0))
@@ -276,10 +295,11 @@ async function inspectSaved(recover) {
       const part = await get(read("chunks").get([s.id, i]));
       if (!part?.size || part.size > 64 * 1024 * 1024)
         throw Error("Missing or oversized persisted chunk");
+      const playable = part.slice(0, Math.max(0, s.bytes - bytes));
       bytes += part.size;
-      const buf = new Uint8Array(carry.length + part.size);
+      const buf = new Uint8Array(carry.length + playable.size);
       buf.set(carry);
-      buf.set(new Uint8Array(await part.arrayBuffer()), carry.length);
+      buf.set(new Uint8Array(await playable.arrayBuffer()), carry.length);
       carry = parse(buf);
     }
   } finally {
@@ -288,16 +308,17 @@ async function inspectSaved(recover) {
   const video = [...tracks.values()].find((t) => t.type === 1),
     audio = [...tracks.values()].find((t) => t.type === 2);
   if (
-    bytes !== s.bytes ||
+    bytes !== (s.storedBytes ?? s.bytes) ||
+    bytes < s.bytes ||
     !video?.count ||
     !audio?.count ||
-    (!recover && carry.length)
+    ((!recover || s.storedBytes != null) && carry.length)
   )
     throw Error(
       "Incomplete recording: " +
         JSON.stringify({
           bytes,
-          expected: s.bytes,
+          expected: s.storedBytes ?? s.bytes,
           video,
           audio,
           trailingBytes: carry.length,
@@ -310,7 +331,8 @@ async function inspectSaved(recover) {
     height: s.height,
     seconds: s.duration,
     chunks: s.chunks,
-    bytes,
+    bytes: s.bytes,
+    storedBytes: bytes,
     video,
     audio,
     endpointDeltaMs: video.last - video.first - (audio.last - audio.first),
@@ -346,7 +368,7 @@ async function verifyStudio(page) {
 
 // Ask Studio for its real editable archive. This harness records exactly one
 // source, so FFmpeg can read the entire WebM directly after the OVR1 manifest.
-async function probeArchive(page, saved, signal) {
+async function probeArchive(page, saved, signal, dir) {
   await button(page, "Export").click();
   const downloading = page.waitForEvent("download", { timeout: 120000 });
   await button(page, "Editable project").click();
@@ -405,13 +427,15 @@ async function probeArchive(page, saved, signal) {
       "0:v",
       "-map",
       "0:a",
+      ...pulseFilters,
       "-f",
       "null",
       "-",
     ],
-    { signal },
+    { signal, cwd: dir },
   );
-  return { streams, decoded: true };
+  const pulses = await measurePulses(dir, saved.seconds);
+  return { streams, decoded: true, pulses };
 }
 
 async function measure(dir, origin, context, signal) {
@@ -498,6 +522,14 @@ async function measure(dir, origin, context, signal) {
   } else {
     await page.getByRole("button", { name: /^Stop/ }).click();
     recording = await page.evaluate(() => window.soak.stopped);
+    const quality = page.getByRole("dialog", {
+      name: "Check recording quality",
+    });
+    await quality.or(button(page, "Play")).first().waitFor({ timeout: 120000 });
+    if (await quality.isVisible()) {
+      recording.finalWarning = await quality.locator("p").first().textContent();
+      await button(page, "Open in Studio").click();
+    }
   }
   await studio.waitForFunction(
     () => !!document.querySelector("button.play:not(:disabled)"),
@@ -514,7 +546,7 @@ async function measure(dir, origin, context, signal) {
   const replaySeconds = await verifyStudio(studio);
   const after = await capacity(studio, dir, false);
   const archive = values.probe
-    ? await probeArchive(studio, saved, signal)
+    ? await probeArchive(studio, saved, signal, dir)
     : undefined;
   assert.deepEqual(errors, []);
   const report = {

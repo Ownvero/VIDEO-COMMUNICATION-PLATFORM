@@ -229,7 +229,7 @@ export function compositor(
         ? visible
         : frame.canvas.captureStream(fps)
       : undefined;
-  const timer = window.setInterval(() => {
+  function paint() {
     try {
       draw();
     } catch {
@@ -237,9 +237,15 @@ export function compositor(
         Error("Video composition was interrupted. Review the saved recording."),
       );
     }
-  }, 1000 / fps);
+  }
+  let timer = window.setInterval(paint, 1000 / fps);
   return {
     board,
+    limit: async (rate: number) => {
+      clearInterval(timer);
+      timer = window.setInterval(paint, 1000 / rate);
+      return rate;
+    },
     visible,
     screen,
     close: () => {

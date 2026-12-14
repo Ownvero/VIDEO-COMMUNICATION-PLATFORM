@@ -194,7 +194,7 @@ function Options({
                 >
                   {[720, 1080, 1440, 2160].map((n) => (
                     <option key={n} value={n}>
-                      Up to {n}p
+                      Up to {n}p{n === 2160 ? " (4K)" : ""}
                     </option>
                   ))}
                 </select>
@@ -246,8 +246,24 @@ function Options({
               </select>
             </label>
             <small id="codecHelp">
-              If recording skips frames, try VP9 or lower the resolution. CPU
-              use varies by device. Check a short take before a long session.
+              Automatic checks browser support and power efficiency. Test a
+              short take before a long recording.
+            </small>
+          </div>
+        )}
+        {o.mode !== "Audio" && (
+          <div className="recordFeature">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={o.adaptive}
+                onChange={(e) => change({ adaptive: e.target.checked })}
+              />
+              Reduce fps under load
+            </label>
+            <small>
+              Allow a lower frame rate when the encoder falls behind. Resolution
+              stays the same.
             </small>
           </div>
         )}
@@ -489,6 +505,7 @@ function Active({ session, script }: { session: Session; script: string }) {
     [speed, rate] = useState(20),
     [stopped, stop] = useState(false),
     [warning, warn] = useState(""),
+    [quality, updateQuality] = useState(session.status()),
     [resolution, setResolution] = useState("");
   const video = useRef<HTMLVideoElement>(null),
     notes = useRef<HTMLDivElement>(null);
@@ -516,7 +533,8 @@ function Active({ session, script }: { session: Session; script: string }) {
   useEffect(() => {
     const interval = window.setInterval(() => {
       show(session.elapsed());
-      warn(session.interrupted());
+      warn([session.interrupted(), session.warning].filter(Boolean).join(" "));
+      updateQuality(session.status());
       if (notes.current && scroll && !paused && !stopped)
         notes.current.scrollTop += speed / 10;
     }, 100);
@@ -597,6 +615,7 @@ function Active({ session, script }: { session: Session; script: string }) {
             </div>
             <small>
               {resolution}
+              {quality && <span className="captureQuality"> · {quality}</span>}
               {session.separate ? " · Separate tracks" : ""}
             </small>
           </div>
@@ -700,7 +719,11 @@ export function Recorder({
     [settings, open] = useState(false),
     [busy, wait] = useState(""),
     [session, active] = useState<Session>(),
-    [saved, showSaved] = useState<{ project: Project; reason: string }>(),
+    [saved, showSaved] = useState<{
+      project: Project;
+      reason: string;
+      early: boolean;
+    }>(),
     [setup, prepare] = useState<Preparation>(),
     [error, warn] = useState("");
   const scope = useRef<AbortController | null>(null);
@@ -752,8 +775,9 @@ export function Recorder({
       wait("");
       const p = await s.done;
       active(undefined);
-      const reason = s.stopReason();
-      if (reason) showSaved({ project: p, reason });
+      const early = s.stopReason();
+      const reason = early || s.qualityWarning();
+      if (reason) showSaved({ project: p, reason, early: !!early });
       else complete(p);
     } catch (e) {
       if (!controller.signal.aborted) warn(errorText(e));
@@ -872,7 +896,9 @@ export function Recorder({
       {session && <Active session={session} script={o.script} />}
       {saved && (
         <Modal
-          title="Recording saved early"
+          title={
+            saved.early ? "Recording saved early" : "Check recording quality"
+          }
           close={() => {
             showSaved(undefined);
             refresh();
@@ -880,7 +906,8 @@ export function Recorder({
         >
           <p>{saved.reason}</p>
           <p>
-            Your recording is in the library. Review the end before sharing.
+            Your recording is in the library.
+            {saved.early && " Review the end before sharing."}
           </p>
           <button className="primary" onClick={() => complete(saved.project)}>
             Open in Studio

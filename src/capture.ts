@@ -1,12 +1,20 @@
 import { append, inspect, playable, save, saveEdit } from "./store.ts";
 import { compositor, type Selection, type Board } from "./captureMarkup.ts";
 import { id } from "./model.ts";
+import {
+  automaticFormats,
+  CaptureQuality,
+  limitRate,
+  videoProfile,
+  vp9,
+} from "./captureQuality.ts";
 import { assembleTake } from "./take.ts";
 import type { Project, Source, Tracks } from "./contracts.ts";
 export type Mode = "Screen" | "Screen + camera" | "Camera" | "Audio";
 export type CaptureOptions = {
   mode: Mode;
   codec: "auto" | "vp9";
+  adaptive: boolean;
   separate: boolean;
   markup: boolean;
   cleanupMic: boolean;
@@ -25,6 +33,7 @@ export type CaptureOptions = {
 export const initial: CaptureOptions = {
   mode: "Screen",
   codec: "auto",
+  adaptive: true,
   separate: false,
   markup: false,
   cleanupMic: true,
@@ -50,10 +59,9 @@ export function mimeFor(audio = false, mp4 = false) {
           "video/mp4;codecs=avc1,mp4a.40.2",
           "video/mp4",
         ]
-      : ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
+      : ["video/webm;codecs=vp8,opus", vp9, "video/webm", "video/mp4"];
   return options.find((option) => MediaRecorder.isTypeSupported(option)) ?? "";
 }
-const vp9 = "video/webm;codecs=vp9,opus";
 export function supportsVp9() {
   return (
     typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(vp9)
@@ -145,6 +153,8 @@ export type Session = {
   sounds: { name: string; track: MediaStreamTrack; level: () => number }[];
   interrupted: () => string;
   stopReason: () => string;
+  status: () => string;
+  qualityWarning: () => string;
   separate: boolean;
   pause: () => void;
   resume: () => void;
@@ -183,7 +193,9 @@ export async function record(
   let context: AudioContext | undefined;
   let composed: ReturnType<typeof compositor> | undefined;
   const feeds: HTMLVideoElement[] = [];
+  let detach = () => {};
   const cleanup = () => {
+    detach();
     streams.forEach(release);
     feeds.forEach((v) => {
       v.pause();
@@ -261,7 +273,7 @@ export async function record(
               video: webcam
                 ? {
                     deviceId: o.cameraId ? { exact: o.cameraId } : undefined,
-                    height: { ideal: display ? 480 : o.height },
+                    height: { ideal: display ? 480 : o.height, max: o.height },
                     frameRate,
                   }
                 : false,
@@ -335,7 +347,13 @@ export async function record(
     if (microphone || shared) {
       const ctx = (context = new AudioContext());
       await ctx.resume();
-      const dest = ctx.createMediaStreamDestination();
+      // A single track already has the right media clock. Routing it
+      // through a second AudioContext can add buffering, resampling and
+      // drift under CPU load. Keep the analyser as a side branch.
+      const dest =
+        microphone && shared && !separate
+          ? ctx.createMediaStreamDestination()
+          : null;
       for (const [track, name] of [
         [microphone, "Microphone"],
         [shared, "Shared audio"],
@@ -345,7 +363,7 @@ export async function record(
         meter.fftSize = 512;
         const samples = new Float32Array(meter.fftSize);
         ctx.createMediaStreamSource(new MediaStream([track])).connect(meter);
-        meter.connect(dest);
+        if (dest) meter.connect(dest);
         sounds.push({
           name,
           track,
@@ -358,7 +376,10 @@ export async function record(
         });
       }
       level = () => Math.max(...sounds.map((s) => s.level()));
-      output.addTrack(dest.stream.getAudioTracks()[0]);
+      if (!separate)
+        output.addTrack(
+          dest?.stream.getAudioTracks()[0] ?? microphone ?? shared!,
+        );
     }
     const remaining = async () => {
       const s = await navigator.storage?.estimate?.().catch(() => null);
@@ -384,26 +405,64 @@ export async function record(
         dateStyle: "medium",
         timeStyle: "short",
       });
-    function channel(stream: MediaStream, name: string) {
-      const format = stream.getVideoTracks().length ? mime : mimeFor(true);
-      if (!format)
-        throw Error("Separate audio recording is unavailable in this browser.");
-      // Frequent seek points keep visual analysis and scrubbing responsive.
-      // Older browsers can ignore or reject the interval hint.
-      const options = {
-        mimeType: format,
-        videoBitsPerSecond:
-          o.height >= 2160 ? 18000000 : o.height >= 1440 ? 10000000 : 6000000,
-      };
-      let recorder: MediaRecorder;
-      if (stream.getVideoTracks().length) {
-        const indexed = { ...options, videoKeyFrameIntervalDuration: 1000 };
+    const notices: string[] = [];
+    if (display && o.system && !shared)
+      notices.push("No shared audio was supplied by this source.");
+    async function channel(stream: MediaStream, name: string, label = "") {
+      const video = stream.getVideoTracks()[0];
+      const profile =
+        video && videoProfile(video.getSettings(), o.height, o.fps);
+      const formats = !video
+        ? [mimeFor(true)].filter(Boolean)
+        : o.codec === "vp9"
+          ? [vp9]
+          : await automaticFormats(
+              profile,
+              (format) => MediaRecorder.isTypeSupported(format),
+              navigator.mediaCapabilities?.encodingInfo?.bind(
+                navigator.mediaCapabilities,
+              ),
+            );
+      signal.throwIfAborted();
+      if (!formats.length)
+        throw Error("This browser cannot record the selected tracks.");
+      // A supported codec may still reject an actual resolution or keyframe
+      // hint. Retry before starting. Never splice codecs in a live stream.
+      let recorder: MediaRecorder | undefined;
+      let format = "";
+      for (const candidate of formats) {
+        const options = {
+          mimeType: candidate,
+          videoBitsPerSecond: profile?.bitrate,
+        };
         try {
-          recorder = new MediaRecorder(stream, indexed);
+          if (video) {
+            const indexed = { ...options, videoKeyFrameIntervalDuration: 1000 };
+            try {
+              recorder = new MediaRecorder(stream, indexed);
+            } catch {
+              recorder = new MediaRecorder(stream, options);
+            }
+          } else recorder = new MediaRecorder(stream, options);
+          format = candidate;
+          break;
         } catch {
-          recorder = new MediaRecorder(stream, options);
+          // Continue to another supported container only in automatic mode.
         }
-      } else recorder = new MediaRecorder(stream, options);
+      }
+      if (!recorder)
+        throw Error(
+          "The video or audio encoder could not start. Choose Automatic or a lower resolution.",
+        );
+      if (format !== formats[0])
+        notices.push("Using a fallback encoder for this take.");
+      if (video && profile.framerate < o.fps * 0.95)
+        notices.push(
+          (label || "Source") +
+            " offers up to " +
+            Math.round(profile.framerate) +
+            " fps.",
+        );
       const source: Source = {
         id: id(),
         name,
@@ -414,29 +473,60 @@ export async function record(
         duration: 0,
         bytes: 0,
       };
-      return { recorder, source };
+      // Canvas streams have no delivered-frame counter. Their draw clock
+      // is under our control. Never throttle an unmetered display just
+      // because a static slide produced a sparse sequence of frames.
+      const limit =
+        !o.adaptive || !video
+          ? undefined
+          : !inputs.includes(video) && composed
+            ? composed.limit
+            : "stats" in video && video.stats
+              ? (rate: number) => limitRate(video, rate)
+              : undefined;
+      const quality = new CaptureQuality(stream, format, o.fps, limit);
+      return { recorder, source, label, quality };
     }
-    const main = channel(
+    const main = await channel(
       separate ? new MediaStream([baseTrack!]) : output,
       title,
     );
     const channels = [main],
       links: Tracks = {};
-    function attach(
-      key: keyof Tracks,
-      track: MediaStreamTrack | undefined,
-      label: string,
-    ) {
-      if (!track) return;
-      const input = channel(new MediaStream([track]), label + " · " + title);
-      links[key] = input.source.id;
-      channels.push(input);
-    }
     if (separate) {
-      if (screen) attach("camera", devices?.getVideoTracks()[0], "Camera");
-      attach("mic", devices?.getAudioTracks()[0], "Microphone");
-      attach("system", shared, "Shared audio");
+      for (const [key, track, label] of [
+        ["camera", screen && cameraTrack, "Camera"],
+        ["mic", microphone, "Microphone"],
+        ["system", shared, "Shared audio"],
+      ] as const) {
+        if (!track) continue;
+        const input = await channel(
+          new MediaStream([track]),
+          label + " · " + title,
+          label,
+        );
+        links[key] = input.source.id;
+        channels.push(input);
+      }
     }
+    // Reserve at least four seconds of estimated output for writes and
+    // encoder flushes at high resolutions, including separate tracks.
+    const reserve = Math.max(
+      16 * 1024 * 1024,
+      channels.reduce(
+        (sum, { recorder: r }) =>
+          sum + (r.videoBitsPerSecond || 0) + (r.audioBitsPerSecond || 0),
+        0,
+      ) / 2,
+    );
+    if ((await remaining()) < reserve)
+      throw Error(
+        "Insufficient browser space for this quality. Free space or lower the resolution.",
+      );
+    signal.throwIfAborted();
+    if (inputs.some((t) => t.readyState === "ended"))
+      throw Error("The selected input stopped before recording began.");
+    if (compositionError) throw compositionError;
     const markers: number[] = [];
     let takeStart = 0;
     const snapshot = () => ({
@@ -462,7 +552,8 @@ export async function record(
       closing = true;
       previous = elapsed();
       running = false;
-      channels.forEach(({ recorder: r }) => {
+      channels.forEach(({ recorder: r, quality }) => {
+        quality.pause();
         if (r.state !== "inactive") r.stop();
       });
     };
@@ -476,12 +567,21 @@ export async function record(
         "A recording input stopped. Check the selected devices or shared window before recording again.",
       );
     let remainingRecorders = channels.length;
+    let lastFragment = 0;
+    const qualityWarning = (final: boolean) => {
+      for (const { label, quality } of channels) {
+        const issue = quality.warning(elapsed(), final);
+        if (issue) return (label ? label + " · " : "") + issue;
+      }
+      return "";
+    };
     const flushed = channels.map(
-      ({ recorder: r, source }) =>
+      ({ recorder: r, source, quality }) =>
         new Promise<void>((resolve, reject) => {
           let writes = Promise.resolve();
+          let failedWrite = false;
           r.ondataavailable = (e) => {
-            if (!e.data.size || failure) return;
+            if (!e.data.size || failedWrite) return;
             const t = elapsed();
             const { data } = e;
             queuedBytes += data.size;
@@ -495,21 +595,26 @@ export async function record(
               );
             writes = writes
               .then(async () => {
-                if (failure) return;
+                if (failedWrite) return;
                 source.duration = t;
                 await append(source, data, snapshot());
+                if (r === rec) lastFragment = t;
+                await quality.saved(data, t);
                 if (
                   !closing &&
                   r === rec &&
                   source.chunks % 2 === 0 &&
-                  (await remaining()) < 16 * 1024 * 1024
+                  (await remaining()) < reserve
                 )
                   stopEarly(
                     "Browser storage is almost full. Free space before recording again.",
                   );
               })
               .catch((e) => {
-                failure =
+                // This channel cannot safely append across a missing block.
+                // Other channels and final encoder buffers are independent.
+                failedWrite = true;
+                failure ??=
                   e?.name === "QuotaExceededError"
                     ? Error(
                         "Browser storage is full. Free space and recover the saved fragments in the library.",
@@ -523,7 +628,7 @@ export async function record(
               });
           };
           r.onerror = () => {
-            failure = Error(
+            failure ??= Error(
               "Recording failed. Check the library for recoverable tracks.",
             );
             stop();
@@ -550,7 +655,10 @@ export async function record(
       t.addEventListener("ended", lostInput, { once: true }),
     );
     try {
-      channels.forEach(({ recorder: r }) => r.start(1000));
+      channels.forEach(({ recorder: r, quality }) => {
+        quality.resume(0);
+        r.start(1000);
+      });
     } catch (e) {
       stop();
       void Promise.allSettled(flushed);
@@ -584,6 +692,28 @@ export async function record(
         )
         .catch(() => {});
     }
+    function flush() {
+      for (const { recorder: r } of channels) {
+        if (r.state === "recording") {
+          try {
+            r.requestData();
+          } catch {
+            /* Regular timeslice remains active. */
+          }
+        }
+      }
+    }
+    const hide = () => {
+      if (document.hidden) flush();
+    };
+    document.addEventListener("visibilitychange", hide);
+    detach = () => {
+      document.removeEventListener("visibilitychange", hide);
+      inputs.forEach((track) => track.removeEventListener("ended", lostInput));
+      signal.removeEventListener("abort", stop);
+      signal.removeEventListener("abort", cleanup);
+    };
+    signal.removeEventListener("abort", cleanup);
     signal.addEventListener("abort", stop, { once: true });
     started = performance.now();
     return {
@@ -592,11 +722,15 @@ export async function record(
       separate,
       sounds,
       stopReason: () => reason,
+      status: () => main.quality.status(),
+      qualityWarning: () => qualityWarning(true),
       interrupted: () =>
         reason ||
         (inputs.some((t) => t.muted)
           ? "An input is temporarily unavailable. Check the selected source."
-          : ""),
+          : running && elapsed() - lastFragment > 5
+            ? "No new fragment saved for five seconds. Check your source and storage."
+            : qualityWarning(false)),
 
       level,
       elapsed,
@@ -620,7 +754,9 @@ export async function record(
         if (rec.state === "recording") {
           previous = elapsed();
           running = false;
-          channels.forEach(({ recorder: r }) => {
+          flush();
+          channels.forEach(({ recorder: r, quality }) => {
+            quality.pause();
             if (r.state === "recording") r.pause();
           });
         }
@@ -629,15 +765,13 @@ export async function record(
         if (rec.state === "paused") {
           started = performance.now();
           running = true;
-          channels.forEach(({ recorder: r }) => {
+          channels.forEach(({ recorder: r, quality }) => {
+            quality.resume(previous);
             if (r.state === "paused") r.resume();
           });
         }
       },
-      warning:
-        display && o.system && !screen?.getAudioTracks().length
-          ? "No shared audio was supplied by this source."
-          : "",
+      warning: notices.join(" "),
     };
   } catch (e) {
     cleanup();
