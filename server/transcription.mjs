@@ -145,7 +145,7 @@ async function recognise({ cli, model, language }, audio, signal) {
     let detail;
     try {
       detail = parseWhisperJson(await read(prefix + ".json", maxJson), {
-        maxCues: 3000,
+        maxCues: 3001,
       });
     } catch (error) {
       if (signal.aborted) throw error;
@@ -155,7 +155,8 @@ async function recognise({ cli, model, language }, audio, signal) {
     return {
       captions,
       ...(detail.language ? { language: detail.language } : {}),
-      cues: detail.cues,
+      // Never send a truncated list. Studio rejects more than 3000 cues.
+      ...(detail.cues.length <= 3000 ? { cues: detail.cues } : {}),
     };
   } finally {
     await rm(dir, { recursive: true, force: true });
