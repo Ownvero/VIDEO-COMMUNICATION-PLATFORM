@@ -1,0 +1,2 @@
+Verified both input tags, common ancestor, 111/28 independent commits and all 49 shared paths.
+Verified 28 commit decisions, 39 secondary historical files and all primary evidence against original Git blobs.

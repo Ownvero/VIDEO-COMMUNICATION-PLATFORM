@@ -1,5 +1,7 @@
 # Design and data flow
 
+[RC3 integration decisions](reconciliation.md) cover the two development lines. One local fragment journal feeds optional server staging. A sealed journal enters the existing publication queue only after Share. The packet readers and file sinks use [bounded windows](rc3-memory.md). One project schema handles current role delays and migrated per-file offsets.
+
 ## Client boundaries
 
 The native Mac app uses SwiftUI, AppKit, ScreenCaptureKit and AVFoundation. The current Mac source requires an Apple SDK for both CPU targets. Only its portable parts have run on Linux. Swift gives direct access to the system picker, recording output delegate and menu bar. The [decision register](references.md) describes the Tauri evaluation. A cross-platform shell would still need native capture adapters, codec qualification and permissions on every platform.

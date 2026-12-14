@@ -1,5 +1,7 @@
 # Upstream inspection and licence compatibility register
 
+See [integration decisions](reconciliation.md) for the provenance of secondary workflows, [Linux recorder notices](../native/linux/README.md) for the pinned Go modules and external GStreamer codecs, and [transcription](transcription.md) for the verified local model sources.
+
 Reviewed on 12 December 2026. The links pin the source files and terms inspected outside the product checkout. No upstream app code, artwork, model weights or submodules were imported. This register covers design references. Check the release SBOM and actual distribution separately, including build tools that package runtime code.
 
 | Source and pinned terms | Relevant implementation and limits | Ownvero decision |

@@ -2,7 +2,9 @@
 
 Turn one recording into a short video, an illustrated guide and a review link. Compare suggested cuts on your device, keep the changes you want and publish only the material you choose. The browser app works without an account on loopback. The macOS recorder and the Chromium extension work independently. No paid API or subscription is needed.
 
-**0.4.0-rc.2 for internal testing.** The [release report and remaining actions](docs/rc2.md) cover the [feature register](BUILD_STATUS.md), [media compatibility](docs/media-compatibility.md) and [open defects](DEFECT_REGISTER.md). Sustained capture under load still fails D-018. Test the selected quality, check the saved video and keep independent backups.
+**0.4.0-rc.3 for internal testing.** The [release report and remaining actions](docs/rc3.md) cover the [feature register](BUILD_STATUS.md), [media compatibility](docs/media-compatibility.md) and [open defects](DEFECT_REGISTER.md). Sustained capture under load still fails D-018. Test the selected quality, check the saved video and keep independent backups.
+
+The [integration register](docs/reconciliation.md) tracks all 28 secondary commits and the 49 shared paths. For this build, read the [private upload](docs/rc3-staging.md), [audio](docs/rc3-audio.md), [image and caption export](docs/rc3-exports.md), [speech](docs/rc3-speech.md) and [Linux recorder](docs/linux.md) notes. Use disposable media for testing.
 
 Start with the [offline installer](docs/install.md) or [team deployment guide](docs/operations.md). The [Windows recorder](docs/windows.md) is unsigned and has only been cross-built. The [Mac recorder](docs/macos.md) requires an Apple build and device testing.
 
@@ -41,6 +43,7 @@ Choose **Try Smart edit**. The bundled walkthrough includes a few long pauses. S
 ## Where the files live
 
 - **Browser** stores projects under the current origin and profile in IndexedDB. The app shell works offline after installation. Clearing site storage, losing the profile or browser eviction can remove recordings. Export private project archives regularly. Keep a tab visible when compositing or rendering.
+- **Linux** has an experimental Wayland recorder for x64. Check [portal and codec requirements](native/linux/README.md) before trying a disposable capture.
 - **Windows** saves local MP4s under the user profile. See [Windows prerequisites and recovery](docs/windows.md) before testing the unsigned recorder.
 - **Mac** uses a local SQLite catalogue and MP4 files in Application Support. Choose **Edit in Studio** in the native library to work offline. The app can import MP4s and export edited H.264 movies up to five minutes at up to 1080p and 24 fps. For larger edits, move the private `.ownvero` project to browser Studio. See [installation and recovery](docs/macos.md).
 - **Extension** opens a dedicated recorder tab with a separate local library. Extract the Chromium ZIP, open `chrome://extensions`, enable Developer mode and load the unpacked directory. Move an editable archive or rendered video into the web app to publish. Back up before uninstalling.

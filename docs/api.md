@@ -1,5 +1,7 @@
 # Publishing API v1
 
+Use the [private recording API](rc3-staging.md) for opted-in combined captures. A successful seal has no playback URL. Only an explicit publish followed by the existing upload completion step can create a review link. See [model management](rc3-speech.md) for the optional local speech workflow.
+
 [TypeScript payloads](../src/contracts.ts) and the [wire contract](protocol.md) define the current format. Serve the browser and API from the same origin. Local HTTP is limited to the loopback interface. Network installations use an HTTPS reverse proxy. Browser mutations require `X-Ownvero: 1`. JSON requests use `Content-Type: application/json`. Send cookies with requests. Keep keys, tokens and cookies out of logs. No CORS endpoints exist.
 
 Successful JSON operations normally return HTTP 200. Pending asynchronous finalization returns HTTP 202. Errors return `{"error":"…"}`. Handle 400 for invalid data, 401 for missing access, 403 for denied actions or origin failures, 404 for missing, expired or inaccessible records, 409 for conflicts, 413 for size limits, 415 for unsupported media or content types, 416 for ranges, 429 for rate limits, 503 for saturated password workers and 507 for storage limits. Retry only transient failures. The per-minute limits per socket peer are 12 logins, 15 password attempts, 60 upload starts and 60 discussion writes. Behind a reverse proxy these limits are shared by its users.

@@ -1,11 +1,14 @@
 # Ownvero feature and functionality register
 
-**0.4.0-rc.2 · 14 December 2026** · [Readiness and remaining actions](docs/rc2.md) · [Compatibility](docs/media-compatibility.md) · [Known defects](DEFECT_REGISTER.md)
+**0.4.0-rc.3 · 14 December 2026** · [Readiness and remaining actions](docs/rc3.md) · [Compatibility](docs/media-compatibility.md) · [Known defects](DEFECT_REGISTER.md)
 
 The supported evaluation path is a current desktop Chromium browser, local storage and one self-hosted service. The evidence column describes the exercised subset. A real OS picker, device or codec can change what the user can record and play.
 
 | Area | Working features | Evidence and limits |
 | --- | --- | --- |
+| [Private recording uploads](docs/rc3-staging.md) | Explicit opt-in for one combined take, checksummed local-first staging, account binding, offline retry and verified adoption. | Chromium and service checks include lost acknowledgements, changed accounts, deletion and restart. Secondary legacy S3 media needs the offline importer. |
+| [Delivery choices](docs/rc3-exports.md) | Still sequences, cover frames, ZIP64 caption packages and [voice profiles](docs/rc3-audio.md). | Chromium checks cover output bytes, cancellation, privacy and lock races. [Memory measurements](docs/rc3-memory.md) cover generated fixtures. |
+| [Linux x64](docs/linux.md) | Experimental portal recorder and recovery CLI. | Synthetic headless rig only. Real Wayland desktops, devices and distribution checks remain open. |
 | [Capture](docs/recording.md) | Screen, window or tab via system picker, camera, audio, combined or separate tracks. Optional shared sound, microphone cleanup, device checks, countdown, speaker notes, hotkeys, framing, fixed masks, live annotation, pause, resume, retake and chapter marks. | Generated streams, codec selection, late permission, device changes and early stop exercised. Local calibration, codec hints, fallback, live and final warnings. [Loaded VP9](docs/performance.md) reached 27.99 fps in the first RC2 ten-minute run. D-018 remains open. No physical source, native picker or sustained 30 fps qualification. |
 | Local recovery | Hashed fragments, strict writes where available, WebM prefix salvage, linked take restoration, discard checks across tabs, storage preflight, bounded pending writes and early-stop warnings. | Four-track interruption, changed bytes, interrupted packets and induced low storage exercised. A closed tab can lose its unsaved tail. Export private OVR1 backups before clearing site storage. |
 | [Media engine](docs/export-benchmarks.md) | WebCodecs, indexed packet reads, variable frame times, reordered B-frames, edit offsets, Opus delay, MP4 and WebM writers, WAV, GIF, background export progress, cancellation, retry and readback checks. | FFmpeg and FFprobe verification includes intentional offsets, cuts, discontinuities and multi-track sound. Export runs in the tab. Retry after interruption starts again from the saved cut. Disk-backed output depends on browser storage. Tested fallback after a rejected hardware preference. The selected silicon remains unverified. |

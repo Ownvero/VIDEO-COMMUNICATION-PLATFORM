@@ -1,4 +1,4 @@
-# Ownvero for Windows 0.4.0-rc.2
+# Ownvero for Windows 0.4.0-rc.3
 
 **Unsigned engineering build for Windows 11 x64.** Cross-compiled on Linux. The app, installer and device paths still require Windows execution. Keep independent copies of important material and use disposable test recordings for qualification.
 
@@ -6,8 +6,8 @@
 
 The prerequisites are .NET Framework 4.8 or later, the current [Visual C++ v14 x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) and Windows Media Foundation. Windows N editions need the Media Feature Pack. No Node, FFmpeg, cloud account or subscription is needed at runtime.
 
-1. Verify the installer against the checksum from a trusted source. In PowerShell run `Get-FileHash .\Ownvero-0.4.0-rc.2-windows-x64-setup.exe -Algorithm SHA256`. The unsigned test build described here has SHA-256 `988aacc7595cb6fc51bcb05465bc88bf5fe336bd65ad78906691500659a71e3a`. Signing changes the hash. Follow your device's security policy. Do not bypass warnings.
-2. Close any earlier version and back up `%LOCALAPPDATA%\Ownvero\Recordings`. Run the reviewed installer. It installs per user under `%LOCALAPPDATA%\Programs\Ownvero\0.4.0-rc.2` and creates **Ownvero 0.4.0-rc.2** in Start.
+1. Verify the installer against the checksum from a trusted source. In PowerShell run `Get-FileHash .\Ownvero-0.4.0-rc.3-windows-x64-setup.exe -Algorithm SHA256`. The unsigned test build described here has SHA-256 `988aacc7595cb6fc51bcb05465bc88bf5fe336bd65ad78906691500659a71e3a`. Signing changes the hash. Follow your device's security policy. Do not bypass warnings.
+2. Close any earlier version and back up `%LOCALAPPDATA%\Ownvero\Recordings`. Run the reviewed installer. It installs per user under `%LOCALAPPDATA%\Programs\Ownvero\0.4.0-rc.3` and creates **Ownvero 0.4.0-rc.3** in Start.
 3. For an upgrade, install the next verified version beside this one, then launch it from Start. Versions share the recording folder and take an exclusive lock. To roll back, close the new app and open the previous one. Remove an unwanted version through **Settings → Apps → Installed apps**. The uninstaller targets only that version's program files, shortcut and registration. Recording files remain separate.
 
 ## Recording and recovery
@@ -33,7 +33,7 @@ native/windows/test.sh
 native/windows/package.sh
 ```
 
-On Windows, run `dotnet restore native/windows/Ownvero.csproj --locked-mode`, then `dotnet build native/windows/Ownvero.csproj -c Release --no-restore`. The app and its dependencies are in `native\windows\bin\x64\Release\net48`. Run the app from that folder. Build the installer with NSIS from `native\windows` after creating the repository's artifacts directory, using `makensis /WX /DVERSION=0.4.0-rc.2 installer.nsi`.
+On Windows, run `dotnet restore native/windows/Ownvero.csproj --locked-mode`, then `dotnet build native/windows/Ownvero.csproj -c Release --no-restore`. The app and its dependencies are in `native\windows\bin\x64\Release\net48`. Run the app from that folder. Build the installer with NSIS from `native\windows` after creating the repository's artifacts directory, using `makensis /WX /DVERSION=0.4.0-rc.3 installer.nsi`.
 
 ## Evidence and remaining gates
 

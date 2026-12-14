@@ -1,6 +1,6 @@
 # Ownvero for macOS
 
-The 0.4.0-rc.2 source targets macOS 15 or later (bundle version 0.4.0, build 4). The recorder and embedded Studio work locally by design. The most recent tested universal application was **0.3.0**, signed ad hoc on Apple Silicon. The new source requires an Apple SDK build and execution on both Apple Silicon and Intel. No new Mac binary, trusted signature or notarization was produced in this Linux session.
+The 0.4.0-rc.3 source targets macOS 15 or later (bundle version 0.4.0, build 5). The recorder and embedded Studio work locally by design. The most recent tested universal application was **0.3.0**, signed ad hoc on Apple Silicon. The new source requires an Apple SDK build and execution on both Apple Silicon and Intel. No new Mac binary, trusted signature or notarization was produced in this Linux session.
 
 ## Install or build
 

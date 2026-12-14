@@ -1,0 +1,73 @@
+[WebServer] (node:216465) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 32 tests using 1 worker
+
+(node:216539) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 tests/e2e/capture-quality.spec.mjs:50:1 › Automatic falls back to VP8 when the preferred encoder rejects the track before startup (3.3s)
+  ✓   2 tests/e2e/capture-quality.spec.mjs:81:1 › An undersupplied 60 fps take reports saved cadence and opens without discarding media (8.2s)
+  ✓   3 tests/e2e/capture-quality.spec.mjs:110:1 › An encoder error still journals the final buffers from its linked audio and video (6.4s)
+  ✓   4 tests/e2e/capture-quality.spec.mjs:148:1 › Quality test encodes real canvas frames without permissions or library writes and applies a lighter profile only on request (7.8s)
+  ✓   5 tests/e2e/capture-quality.spec.mjs:204:1 › Cancelling, changing profile and closing settings release calibration tracks (3.0s)
+  ✓   6 tests/e2e/capture-quality.spec.mjs:230:1 › A same-size damaged fragment blocks finalisation and retains the complete journal (3.8s)
+  ✓   7 tests/e2e/capture-quality.spec.mjs:266:1 › A missing stop event releases the device and leaves the take recoverable (17.6s)
+  ✓   8 tests/e2e/capture-quality.spec.mjs:295:1 › Normal stop with a partial final WebM packet keeps raw data available and recovers a playable prefix (5.2s)
+  ✓   9 tests/e2e/extension.spec.mjs:4:1 › MV3 opens isolated offline recorder, captures synthetic camera and exports (6.9s)
+  ✓  10 tests/e2e/extension.spec.mjs:49:1 › MV3 badge follows the active recording through pause, resume and save (4.6s)
+  ✓  11 tests/e2e/floating.spec.mjs:3:1 › detached controls share the recorder and close safely without losing a take (5.3s)
+  ✓  12 tests/e2e/floating.spec.mjs:44:3 › Document Picture-in-Picture operates the live take and releases the child on stop (4.7s)
+  ✓  13 tests/e2e/journal.spec.mjs:37:1 › corrupt fragment stops recovery, preserves the journal and exports only the verified beginning (7.5s)
+  ✓  14 tests/e2e/journal.spec.mjs:91:1 › interrupted legacy WebM with a split final packet opens without modifying stored fragments (8.8s)
+  ✓  15 tests/e2e/live-upload.spec.mjs:77:1 › Staging during a recording survives a network loss and publishes only on request (15.9s)
+  ✓  16 tests/e2e/live-upload.spec.mjs:204:1 › Discarding a staged take deletes it from the server (8.0s)
+  ✓  17 tests/e2e/live-upload.spec.mjs:238:1 › A lost PATCH acknowledgement and an offline stop resume from the journal after reload (10.7s)
+  ✓  18 tests/e2e/live-upload.spec.mjs:291:1 › Default recording leaves the server untouched and separate tracks disable private uploads (5.6s)
+  ✓  19 tests/e2e/live-upload.spec.mjs:322:1 › An account change blocks both staged publication and ordinary upload fallback (6.3s)
+  ✘  20 tests/e2e/recorder.spec.mjs:70:1 › Frame, mask and annotate a synthetic screen with independent sound and camera (34.6s)
+(node:229480) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  21 tests/e2e/recorder.spec.mjs:185:1 › Preview cancellation and a late permission grant both release the generated stream (3.7s)
+  ✓  22 tests/e2e/recorder.spec.mjs:227:1 › Audio-only controls mute, pause and save with scrolling notes (5.5s)
+  ✓  23 tests/e2e/recorder.spec.mjs:278:1 › Interrupted screen, camera, mic and shared audio recover together and resist stale discard (5.0s)
+  ✓  24 tests/e2e/recorder.spec.mjs:353:1 › Recording settings reflect hot-plug and preserve an unavailable selection until explicitly changed (415ms)
+  ✓  25 tests/e2e/recorder.spec.mjs:382:1 › An independently ended screen stops the linked microphone and explains the saved take (4.5s)
+  ✓  26 tests/e2e/recorder.spec.mjs:416:1 › Low storage after startup stops safely and leaves a playable local project (5.0s)
+  ✓  27 tests/e2e/recorder.spec.mjs:442:1 › VP9 is an explicit recording choice and works with separate video and audio (3.7s)
+Still vs movie mean RGB difference {"same":0.8658680555555556,"other":154.06427662037038}
+  ✓  28 tests/e2e/stills.spec.mjs:65:1 › still images match the precise movie, and the bundle carries the exact movie and captions (1.6s)
+  ✓  29 tests/e2e/stills.spec.mjs:174:1 › a second tab leaves a running export alone and keeps its file (8.6s)
+
+  ✓  30 tests/e2e/stills.spec.mjs:282:1 › chapter JPEGs skip hidden pictures and bundles omit private guide text (3.1s)
+  ✓  31 tests/e2e/stills.spec.mjs:362:1 › cancelling an image sequence discards the staged archive before a retry (1.0s)
+  ✓  32 tests/e2e/stills.spec.mjs:416:1 › a reduced storage allowance after rendering discards the ZIP and releases its lock (4.9s)
+
+
+  1) tests/e2e/recorder.spec.mjs:70:1 › Frame, mask and annotate a synthetic screen with independent sound and camera
+
+    Error: expect(locator).toBeEnabled() failed
+
+    Locator: getByRole('button', { name: 'Play', exact: true })
+    Expected: enabled
+    Timeout: 16000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeEnabled" getByRole('button', { name: 'Play', exact: true }) with timeout 16000ms
+      - waiting for getByRole('button', { name: 'Play', exact: true })
+
+
+      123 |   await page.waitForTimeout(900);
+      124 |   await page.getByRole("button", { name: /^Stop/ }).click();
+    > 125 |   await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
+          |                                      ^
+      126 |   await click(page, "Export");
+      127 |   const download = page.waitForEvent("download");
+      128 |   await click(page, "Editable project");
+        at /tmp/rc3-app/tests/e2e/recorder.spec.mjs:125:38
+
+    Error Context: ../rc3-affected-results/e2e-recorder-Frame-mask-an-7097d-ndependent-sound-and-camera/error-context.md
+
+  1 failed
+    tests/e2e/recorder.spec.mjs:70:1 › Frame, mask and annotate a synthetic screen with independent sound and camera
+  31 passed (3.8m)

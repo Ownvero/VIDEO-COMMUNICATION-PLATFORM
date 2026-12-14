@@ -2,6 +2,30 @@
 
 Open and resolved defects found while completing V1. Each entry names the observed behaviour, the evidence and the state. "Environment" marks an issue of the test host rather than the product. Severity: **S1** data loss or false success, **S2** broken workflow, **S3** degraded behaviour, **S4** cosmetic or tooling.
 
+## RC3 disposition
+
+Release is on hold. The original Codex identifiers remain stable. **C-** refers to the same-numbered D entry from the [secondary snapshot](docs/evidence/rc3/secondary-942b3ba.zip). Entries D-001 through D-011 predate the divergence and retain their shared numbers. The [RC3 report](docs/rc3.md) and [remaining action register](docs/remaining-actions.md) define current scope.
+
+| ID | Scope | Result and remaining action |
+|---|---|---|
+| D-018 | Browser recording under load | **Open.** The [loaded ten-minute capture](docs/evidence/rc3/capture/loaded-720p30-600s.json) produced complete decodable packets and 600.196 s replay, but 24.28 fps and 475 of 599 matched pulses. Source scheduling missed 2,505 deadlines, then 937 fewer video packets were saved than requested. The source audio clock reached 480.979 s. Review the [unchanged gates](docs/evidence/rc3/capture/loaded-gate.jsonl). R1 requires independent source and device tests before any profile claim. |
+| D-031, D-032, D-035 | Journal and finalisation | Earlier fixes retained. RC3 rechecks every fragment hash before commit. Missing encoder stop events release devices after 15 seconds while existing writes drain. A known split packet remains recoverable. Audio drift peaks and concurrent picture losses are now reported together. The [guard tests](docs/evidence/rc3/guard.txt) cover temporary clock jumps and split final packets. Destructive device qualification remains R2. |
+| C-012, C-013 | Frame paint and benchmark | Resolved in the integrated engine. Progress does not shadow paint. Process sampling uses browser CDP, and source checks run alongside the [2.5 ms suite](docs/evidence/rc3/sync.txt). |
+| C-014, C-015, C-016 | Speech model quality | **Open model limitations.** Short language detection, omissions and confidence calibration require representative human review. Preserve manual language choice, drafts, word review and explicit corrections. R5 covers these checks. |
+| C-017 | Speech management | Consolidated download cancellation, panel retry and file-change validation. [Speech evidence](docs/evidence/rc3/speech.txt) includes the timeout seen during contention. Public mirror operation and acoustic quality remain unqualified. |
+| C-018 | Concurrent development suites | Removed fixed-port collisions by selecting a loopback port and isolated data directory per test suite. Explicit overrides remain available. |
+| C-019 | Docker S3 transport | Runtime includes the allowlisted S3 module. The [service evidence](docs/evidence/rc3/storage-integration.txt) includes TLS, Compose and a cold restore. |
+| C-020 | Stationary speech filter input | **Open signal limitation.** Opt-in noise reduction can attenuate held notes. Default to Studio mix for music. Compare real microphones and speech on qualified devices. |
+| C-021 | Export memory growth | Per-packet reads reproduced the renderer growth. RC3 retains windowed readers and packs diskless batches. [Controlled profiles](docs/rc3-memory.md) isolate both changes. Allocator variation, containers and the index still require resource budgets on supported machines under R9. |
+| C-022, C-023 | Linux capture | Source names are restricted and the archive has a tested installer. Stock portals and physical devices remain **open**. The [Linux notes](docs/linux.md) separate rig patches and failed trials from application fixes. |
+| C-024 | Inspector width | Retained the existing Codex version editor and its resize behaviour. Legacy snapshots migrate into it. See [versions](docs/versions.md). Recheck at supported desktop zoom factors before release. |
+| C-025 | Cross-tab export loss | Corrected the race between reading a job and probing the lock. Recheck state after acquiring the lock and protect active files from dismissal. See [archive checks](docs/evidence/rc3/archive-checks.txt). |
+| D-037 | Private recording account change | Fixed in RC3. Check the owner on each private request and on regular publication fallback. Tests cover an account change for sealed and incomplete stages. Old unbound queues never send automatically. |
+| D-038 | Linux journal and clipped tail | GStreamer fragment events with extra fields could escape the journal. Packet-only verification also missed a clipped final picture. Parse those events, validate journal continuity, verify decoded counts and retain video after short FLAC tails. Stock desktop sync and recovery remain subject to R8. |
+| D-039 | Alternate project migration | Legacy same-name versions and source-keyed delays risked rejection or silent timing changes. Normalize on read, preserve timing through relinking, map source identifiers on import and keep undo. Verified against both an OVR1 archive and an existing browser database. |
+
+## Original register and prior evidence
+
 | ID | Severity | Area | Observed | Evidence | State |
 | --- | --- | --- | --- | --- | --- |
 | D-001 | S4 · Environment | Tests | Playwright 1.66.0 expects Chromium build 1259. Hosts with another preinstalled build fail every browser test before running. | `tests/gif.mjs` failed with a missing executable on Linux. | Resolved: `OWNVERO_CHROMIUM` selects a local browser for the config, GIF test, extension test and capture scripts. |

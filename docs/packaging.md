@@ -1,6 +1,8 @@
 # Packaging and verification
 
-Ownvero 0.4.0-rc.2 packages the same browser bundle for web and Chromium. The Mac app has its own build. Use a clean source checkout and a dedicated build account. The Linux RC check used Node 24.22.3, npm 11.19.1, Info-ZIP zip and unzip. Review changes to the lockfile, runtime notices and generated assets before sharing binaries. Configure trusted release signing separately.
+The internal kit combines the offline Studio installation, its extension, verified Linux and unsigned Windows assets, the dependency inventory, engineering source and test evidence. Run the platform builders, then use `OWNVERO_INCLUDE_WINDOWS=1 OWNVERO_INCLUDE_LINUX=1 npm run package`, `node scripts/verify-package.mjs` and `python3 scripts/internal-kit.py` on the clean release commit. The kit builder verifies checksums and the offline inventory. Only include signed macOS media after Apple qualification. Never add customer files or credentials.
+
+Ownvero 0.4.0-rc.3 packages the same browser bundle for web and Chromium. The Mac app has its own build. Use a clean source checkout and a dedicated build account. The Linux RC check used Node 24.22.3, npm 11.19.1, Info-ZIP zip and unzip. Review changes to the lockfile, runtime notices and generated assets before sharing binaries. Configure trusted release signing separately.
 
 ```sh
 npm ci
@@ -19,7 +21,8 @@ Build and verify the [native Mac disk image](macos.md) first if required. The of
 | Ownvero-Chromium.zip | Unpacked Manifest V3 distribution. Extract locally and use Load unpacked in Chromium developer mode. It registers a toolbar launcher and keeps local media in the extension profile. Back up projects before removing the extension. |
 | extension/ | Unzipped Chromium test input, regenerated on each packaging run |
 | Ownvero-runtime.cdx.json | [CycloneDX inventory from npm](https://docs.npmjs.com/cli/v10/commands/npm-sbom/) of production JavaScript dependencies, including the optional database driver. The browser bundle is a subset. |
-| Ownvero-0.4.0-rc.2-windows-x64-setup.exe | Optional unsigned Windows 11 x64 evaluation recorder. Cross-built and inspected on Linux only. |
+| Ownvero-0.4.0-rc.3-linux-x64.tar.gz | Experimental Wayland recorder. [System dependencies and verification](linux.md). |
+| Ownvero-0.4.0-rc.3-windows-x64-setup.exe | Optional unsigned Windows 11 x64 evaluation recorder. Cross-built and inspected on Linux only. |
 | SHA256SUMS | SHA-256 digests for both archives, runtime inventory and included native packages |
 
 Run `shasum -a 256 -c SHA256SUMS` inside the artifacts directory to check an unchanged distribution against a trusted checksum file. A hash alone cannot establish who published a file. Sign releases and distribute checksums over an authenticated channel. Do not publish an ad hoc signed build as a notarized application.

@@ -1,11 +1,11 @@
 # Ownvero recovery and integration
 
-**Use `codex/ownvero-1.0` on [kierantrestain/VIDEO-COMMUNICATION-PLATFORM](https://github.com/kierantrestain/VIDEO-COMMUNICATION-PLATFORM).** This is the repository that contains the supplied checkpoint and development history. GitHub did not expose an Ownvero organisation repository under this name. No legacy environment is required.
+**Use `codex/ownvero-consolidated` on [kierantrestain/VIDEO-COMMUNICATION-PLATFORM](https://github.com/kierantrestain/VIDEO-COMMUNICATION-PLATFORM).** This is the repository that contains the supplied checkpoint and development history. GitHub did not expose an Ownvero organisation repository under this name. No legacy environment is required.
 
 ## Restore the workspace
 
 ```sh
-git clone --branch codex/ownvero-1.0 https://github.com/kierantrestain/VIDEO-COMMUNICATION-PLATFORM.git
+git clone --branch codex/ownvero-consolidated https://github.com/kierantrestain/VIDEO-COMMUNICATION-PLATFORM.git
 cd VIDEO-COMMUNICATION-PLATFORM
 git fetch --all --tags
 git rev-parse recovery-e660df4^{}
@@ -20,7 +20,11 @@ node scripts/verify-sync.mjs
 node scripts/bench-export.mjs  # all cases including 4 GiB, 10, 30 and 60 minutes
 ```
 
-## Current handover for 0.4.0-rc.2
+## Current handover for 0.4.0-rc.3
+
+Read the [release report](docs/rc3.md), [commit decisions](docs/reconciliation.md), [active defects](DEFECT_REGISTER.md) and [remaining gate owners](docs/remaining-actions.md). Inspect the two recovery tags and their peeled targets before any archaeology. Keep working on this integration line. Both earlier branch heads are preserved. Use the [offline storage migration](docs/rc3-staging.md) before starting a secondary preview database. Use the existing capture measurements for regression comparison, including the failed loaded run. Repeat the complete capture protocol with physical devices before approving any recording profile.
+
+## Historical handover for 0.4.0-rc.2
 
 - The supplied `codex/ownvero-rc` boundary and peeled remote `recovery-e660df4` tag are **e660df4fb74ba6c4cc3101d2984a171da86553be**. The original branch was left intact. The development branch is `codex/ownvero-1.0`. The candidate application and distribution inputs are at `97a66f9d9879861a04bec3b9760f72c02c9ce3e0`. Later commits collect evidence, qualification tools and handover information.
 - The GitHub integration received HTTP 403 when creating the update and deletion ruleset. An administrator still needs to protect `refs/tags/recovery-e660df4`. An independent, verified read-only bundle contains both refs and the complete history. Its SHA-256 is `7f20e9ed5a654180f094cec1252c34c092ecfb038d97582a5afdfe1152542908`. Keep a separate immutable copy.

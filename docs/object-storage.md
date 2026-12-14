@@ -1,5 +1,7 @@
 # Live object storage and encrypted backups
 
+Before using a database from the alternate preview, read the [offline object migration instructions](rc3-staging.md). Preserve the original bucket, keys and service data until a test restore and byte comparison pass. The worker and browser share the same publication catalogue.
+
 Studio keeps source recordings in the browser. By default the service saves explicitly published files to its local volume. Operators can keep new publications in a private S3-compatible bucket. Backup destinations are independent of the live service.
 
 ## Serve published recordings from S3

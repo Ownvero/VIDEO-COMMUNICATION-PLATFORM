@@ -1,6 +1,6 @@
 # Platform coverage and remaining release work
 
-Ownvero 0.4.0-rc.2 · Reviewed 14 December 2026. The Mac library opens recordings directly in its bundled offline Studio. It exchanges originals as MP4 and edits as private `.ownvero` archives with browser Studio. The new Windows recorder is a cross-compiled engineering build. Neither native target has passed physical-device qualification.
+Ownvero 0.4.0-rc.3 · Reviewed 14 December 2026. The Mac library opens recordings directly in its bundled offline Studio. It exchanges originals as MP4 and edits as private `.ownvero` archives with browser Studio. The new Windows recorder is a cross-compiled engineering build. Neither native target has passed physical-device qualification.
 
 | Target | Current evidence | Remaining work before a platform claim |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ Ownvero 0.4.0-rc.2 · Reviewed 14 December 2026. The Mac library opens recording
 | Chromium Manifest V3 | The [manifest](../extension/manifest.json) and [action](../extension/launch.js) open a dedicated local tab. No host permissions or content scripts are declared. | Validate install, update, permission refusal, local recording and recovery on each targeted Chromium distribution. Review store permissions and signing. |
 | Mobile web | Chromium checks cover [viewer](../src/share.tsx) and review dashboard widths from 320 to 1,380 pixels, including pin placement after resizing. | Test actual iPhone, iPad and Android devices for protected playback, codec compatibility, touch interactions, fullscreen, captions, keyboard access and screen readers. |
 | Windows 11 x64 | [Native recorder and installer](windows.md) cross-built and extracted on Linux. Portable .NET tests and independent FFmpeg decoding passed on truncated fMP4 fixtures. | Execute on Windows. Test live devices, pause, recovery of real output, audio, presets, upgrades and removal. Obtain trusted signatures. |
-| Linux | Browser application. | Implement and test the native path below. |
+| Linux x64 | [Experimental Wayland CLI](linux.md), native journal, installer and isolated portal rig. | Stock GNOME and KDE, physical audio, real devices, codec distribution and interruption testing. |
 | iOS, iPadOS and Android | No native companion or mobile package. | Implement device-specific capture, interruptions, local review and explicit transfer. Validate release builds on physical devices. |
 
 ## Editing and sharing by installation
@@ -45,7 +45,7 @@ Test multi-monitor scaling, display removal, audio route changes, protected cont
 
 ### Linux
 
-Use the [XDG ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) to create a session, select permitted sources, start and open the restricted PipeWire connection. Read the advertised source types and cursor modes. Use the PipeWire stream serial where available. End the session on revocation or ambiguous source changes. Request audio separately and check whether a monitor source is available.
+The experimental recorder uses the [XDG ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) to create a session, select permitted sources, start and open the restricted PipeWire connection. Read the advertised source types and cursor modes. Use the PipeWire stream serial where available. End the session on revocation or ambiguous source changes. Request audio separately and check whether a monitor source is available.
 
 Validate supported Wayland compositors and portal backends individually. Start with GNOME and KDE. Exercise picker cancellation, monitor hotplug, source resizing, cursor modes, suspend, tray controls and local file permissions. Publish a tested distribution and package matrix before naming supported Linux environments.
 

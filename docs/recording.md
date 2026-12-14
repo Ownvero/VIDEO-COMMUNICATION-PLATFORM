@@ -1,5 +1,7 @@
 # Recording a walkthrough in the browser
 
+Local storage remains the default. On the web recorder, enable **Upload to this server while recording** for one combined take only. See [private upload and recovery](rc3-staging.md) before enabling this on a shared machine. If a take ends mid-packet, keep the raw fragments and choose **Recover** in the library. Review the recovered tail and timing before sharing.
+
 ## Prepare
 
 Choose **Screen**, **Screen + camera**, **Camera** or **Audio** in the library. Open **Recording settings** to choose devices, request shared audio, set a countdown and add speaker notes. **Test selected devices** lets you check a camera preview and microphone meter. This opens the selected devices until you stop previewing or leave settings. Noise reduction, automatic gain and echo cancellation are requests to the browser. Resolution and frame rate depend on the source, browser and available processing power.

@@ -1,0 +1,13 @@
+✔ Publication, project and backup reader preserves 64-bit positions and checks changed inputs (17.100696ms)
+✔ Encrypted snapshot restores a complete file beyond 4 GiB (45411.427553ms)
+ℹ {"verifiedFileBytes":4294969408,"markerOffset":4294969344}
+✔ The release manifest only admits a single versioned Windows x64 installer (42.930567ms)
+✔ Release manifest pins only one Linux recorder, alongside Windows (24.226233ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 45628.780553

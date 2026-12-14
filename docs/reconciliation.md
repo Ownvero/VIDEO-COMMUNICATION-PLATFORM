@@ -10,6 +10,8 @@ The release line is `codex/ownvero-consolidated`. It starts at the RC2 tip. Inte
 
 Both tags were pushed. Access control on those refs is a separate repository administrator setting. The pre-integration Git bundle was verified by restoring into a fresh repository and running `git fsck --full`. Its SHA-256 is `1f45317b54ec565c8c4a6a2bc3533d7d81ba1a830c68a935c91e260a428dd366`. RC2 reports remain under [evidence](evidence/rc2/). The [secondary historical evidence](evidence/rc3/secondary-942b3ba.zip) contains the original documentation, screenshots, reports, registers, screenshot program and handover at the recorded commit. Historical measurements, version labels and branch instructions apply only to their original snapshots.
 
+Run `node scripts/verify-consolidation.mjs` in a full clone with both tags and unzip installed. The [input verification](evidence/rc3/inputs.txt) compares historical files with Git blob IDs and checks coverage of commits and overlapping paths.
+
 ## Commit review
 
 The 25 changes and three merges below cover the full secondary-only history. The last column describes the decision and how to locate or check it. Independent executions belong to the RC3 evidence, even where an input reported a pass.

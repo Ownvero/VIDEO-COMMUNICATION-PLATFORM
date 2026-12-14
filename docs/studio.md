@@ -1,5 +1,7 @@
 # A first edit in Ownvero Studio
 
+Export one frame, a sequence or a movie with SRT, VTT and chapter files using [archive exports](rc3-exports.md). Check the [sound choices](rc3-audio.md) before rendering. Project timing and undo history from earlier Studio builds are handled by [version migration](versions.md).
+
 ## Shorten a take
 
 Start with **Try Smart edit** in the web or extension recorder. This opens a local copy of a 16-second recording of Studio with four timed captions. No screen or microphone permission is needed. On your own project, review any captions first. The optional [local speech engine](transcription.md) can draft them from your edited audio.
