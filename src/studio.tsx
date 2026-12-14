@@ -6,6 +6,7 @@ import { PreciseExport } from "./exportJobs.tsx";
 import { nativeExport } from "./nativeExport.ts";
 import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
+import { AudioProcessing } from "./audioProcessing.tsx";
 import { Looks, Draw, type Tool } from "./canvasTools.tsx";
 import "./editor.css";
 import { useState, useEffect, useRef } from "react";
@@ -424,6 +425,9 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             value={l.fade ?? 0}
             change={(fade) => layout({ fade })}
           />
+          {!nativeStudio && (
+            <AudioProcessing p={p} apply={(effects) => layout({ effects })} />
+          )}
           <details>
             <summary>Zoom keyframes</summary>
             <div className="stack tight">
