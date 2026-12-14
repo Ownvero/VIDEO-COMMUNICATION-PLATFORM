@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState, useId } from "react";
 import { ChevronLeft, ChevronRight, ListVideo, X } from "lucide-react";
 import { Icon } from "./ui.tsx";
 import type { Chapter, Discussion } from "./contracts.ts";
@@ -31,10 +31,13 @@ export function ChapterBar({
   const current = chapters.findLastIndex((c) => c.time <= time);
   const next = chapterSkip(chapters, time, 1);
   const previous = chapterSkip(chapters, time, -1);
+  const title = chapters[current]?.title ?? "Chapters";
+  const count = (current >= 0 ? current + 1 + " / " : "") + chapters.length;
   return (
     <nav className="chapterBar" aria-label="Video chapters">
       <Icon
         label="Previous chapter"
+        aria-keyshortcuts="["
         onClick={() => jump(previous ?? 0)}
         disabled={current <= 0 && time <= 0}
       >
@@ -43,17 +46,15 @@ export function ChapterBar({
       <button
         className="chapterListButton"
         onClick={reveal}
-        aria-label="Show chapter list"
+        title="Show chapter list"
       >
         <ListVideo />
-        <span>{chapters[current]?.title ?? "Chapters"}</span>
-        <small>
-          {current >= 0 && <>{current + 1} / </>}
-          {chapters.length}
-        </small>
+        <span aria-live="polite">{title}</span>
+        <small>{count}</small>
       </button>
       <Icon
         label="Next chapter"
+        aria-keyshortcuts="]"
         onClick={() => jump(next ?? 0)}
         disabled={next === undefined}
       >
@@ -116,7 +117,9 @@ export function PinLayer({
   select: (note: Annotated) => void;
 }) {
   const bounds = usePicture(video);
+  const prompt = useId();
   const surface = useRef<HTMLButtonElement>(null);
+  const [keyboard, announce] = useState(false);
   const [cursor, move] = useState<Mark>({ x: 0.5, y: 0.5 });
   useEffect(() => {
     if (editing && surface.current) {
@@ -140,11 +143,16 @@ export function PinLayer({
           <button
             className="pinSurface"
             aria-label="Place video pin"
+            aria-describedby={prompt}
             type="button"
             ref={surface}
-            onPointerMove={(e) => move(point(e))}
+            onPointerMove={(e) => {
+              announce(false);
+              move(point(e));
+            }}
             onClick={(e) => place(e.detail === 0 ? cursor : point(e))}
             onKeyDown={(e) => {
+              if (e.key.startsWith("Arrow")) announce(true);
               const step = e.shiftKey ? 0.1 : 0.01;
               switch (e.key) {
                 case "ArrowUp":
@@ -171,7 +179,16 @@ export function PinLayer({
           >
             <span className="placeCursor" style={position(cursor)} />
           </button>
-          <div className="pinPrompt">Point to a spot or use the arrow keys</div>
+          <div id={prompt} className="pinPrompt">
+            Tap a spot or use the arrows and Enter
+            <span
+              className="pinPosition"
+              aria-live={keyboard ? "polite" : "off"}
+            >
+              {Math.round(cursor.x * 100)}% across, {Math.round(cursor.y * 100)}
+              % down
+            </span>
+          </div>
           <Icon label="Cancel video pin" onClick={cancel}>
             <X />
           </Icon>

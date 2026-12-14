@@ -1397,3 +1397,80 @@ form.reviewEdit small {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.review .pinLayer .pinPosition {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+.review .reviewStage:fullscreen {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.review .reviewStage:fullscreen .reviewTransport {
+  flex-shrink: 0;
+}
+@media (max-width: 790px), (pointer: coarse) {
+  .review .controlStrip button.icon,
+  .review .chapterBar button.icon,
+  .review .chapterBar .chapterListButton,
+  .review .controlStrip select {
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+  .review .controlStrip button.icon,
+  .review .chapterBar button.icon {
+    width: 44px;
+  }
+  .review .controlStrip select {
+    flex-shrink: 0;
+  }
+  .review .controlStrip time {
+    padding-inline: 3px;
+  }
+  .review .reviewSeek {
+    height: 42px;
+  }
+  .review .reviewSeek input[type="range"] {
+    top: 0;
+    height: 42px;
+    touch-action: pan-y;
+  }
+  .review .seekLine {
+    top: 19px;
+  }
+  .review .reviewSeek i {
+    top: 17px;
+  }
+  .review .reviewSeek input::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+  }
+  .review .reviewSeek input::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+  }
+  .review .reviewSeek:has(button) {
+    height: 52px;
+  }
+  .review .reviewSeek button {
+    width: 24px;
+    height: 24px;
+    top: 27px;
+  }
+  .review .reviewRail input:not([type="checkbox"]),
+  .review .reviewRail textarea {
+    font-size: 16px;
+  }
+  .review .reviewPane .pinTime,
+  .review .reviewComposer .pinAction,
+  .review .reviewComposer button.primary {
+    min-height: 40px;
+  }
+  .review .reviewComposer .pinAction {
+    width: 40px;
+  }
+}
