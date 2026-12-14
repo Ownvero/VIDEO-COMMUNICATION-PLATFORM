@@ -4,7 +4,7 @@ import { safeFileName } from "./filename.ts";
 import { nativeStudio } from "./runtime.ts";
 import { webkitSeek } from "./webkit.ts";
 import { withDuration } from "./webm.ts";
-import type { Edit, Project, Source } from "./contracts.ts";
+import type { Edit, Mix, Project, Source, Tracks } from "./contracts.ts";
 import { id, project, defaults, duration, validChapters } from "./model.ts";
 
 const tables = [
@@ -53,8 +53,17 @@ export const remove = (name: Store, key: string) =>
   transaction([name], true, (t) => t(name).delete(key));
 const range = (key: string) =>
   IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]);
-export type Pending = { source: Source; updated: number };
-export async function append(source: Source, blob: Blob) {
+// A copy travels with each source so out-of-order fragment writes and an
+// interrupted first write on the main track cannot orphan the other tracks.
+export type Take = {
+  main: string;
+  tracks: Tracks;
+  mix?: Mix;
+  markers: number[];
+  takeStart: number;
+};
+export type Pending = { source: Source; updated: number; take?: Take };
+export async function append(source: Source, blob: Blob, take?: Take) {
   const next = {
     ...source,
     chunks: source.chunks + 1,
@@ -62,7 +71,10 @@ export async function append(source: Source, blob: Blob) {
   };
   await transaction(["chunks", "pending"], true, (t) => {
     t("chunks").add(blob, [next.id, source.chunks]);
-    return t("pending").put({ source: next, updated: Date.now() }, next.id);
+    return t("pending").put(
+      { source: next, updated: Date.now(), take },
+      next.id,
+    );
   });
   Object.assign(source, next);
 }
@@ -76,6 +88,53 @@ export async function media(s: Source) {
 }
 export async function playable(s: Source) {
   return withDuration(await media(s), s.duration);
+}
+// A second tab can still display "Discard" after the first tab has recovered
+// this take. Check ownership *inside* the same transaction as every change.
+// A stale action must never delete chunks now referenced by a saved project.
+export async function settlePending(
+  rows: Pending[],
+  project?: Project,
+  undo?: Edit,
+) {
+  let stale = false;
+  try {
+    await transaction(
+      ["pending", "projects", "chunks", "posters", "history"],
+      true,
+      (t) => {
+        const pending = t("pending");
+        for (const { source, updated } of rows) {
+          const check = pending.get(source.id);
+          check.onsuccess = () => {
+            const current: Pending | undefined = check.result;
+            if (
+              current?.updated !== updated ||
+              current.source.chunks !== source.chunks
+            ) {
+              stale = true;
+              pending.transaction.abort();
+            }
+          };
+          pending.delete(source.id);
+          if (!project) {
+            t("chunks").delete(range(source.id));
+            t("posters").delete(source.id);
+          }
+        }
+        if (project && undo) t("history").put([undo], project.id);
+        return project
+          ? t("projects").add(project, project.id)
+          : pending.count();
+      },
+    );
+  } catch (error) {
+    if (stale)
+      throw Error(
+        "These fragments changed in another tab. Reload the library to see the latest recording.",
+      );
+    throw error;
+  }
 }
 export async function discard(s: Source) {
   await transaction(["chunks", "pending", "posters"], true, (t) => {
