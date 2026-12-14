@@ -171,3 +171,16 @@ For an already staged file, run `node tools/ownvero.mjs complete UPLOAD_ID --bac
 The database stores the approval fingerprint and retry deadline. A single worker revalidates the approving account, role and credential on restart and resumes from committed S3 parts. A key change, account removal or role change invalidates that approval. Logging out ends the session and leaves intentionally queued work in place. Failed media validation stops retries. Storage retries use exponential backoff from five seconds to five minutes, with at most ten attempts. The worker removes the queue row in the transaction that publishes the token. Unpublished jobs follow the seven-day abandoned upload policy.
 
 Set `PUBLICATION_WORKER=0` to pause dispatch, including before bringing up a restored backup. Review the audit events `publication.queued`, `publication.failed` and `share.published`, reconcile pending work, revoked links and credential changes, and keep the instance isolated until the restore is approved. Restart with `PUBLICATION_WORKER=1` to resume processing.
+
+## Test an upgrade and rollback
+
+Use a trusted checkout of the candidate with its dependencies installed. To exercise the previous release, prepare a clean copy with its matching dependencies in a separate private path. The following drill uses disposable local data. It starts the old service, publishes a team-only video and review, verifies an encrypted cold snapshot, starts the new service on that data, checks the original link and revokes it. It then runs the old build on a fresh restore, proves the earlier link is live again, and reapplies revocation.
+
+```sh
+previous="$(mktemp -d)"
+git archive e660df4fb74ba6c4cc3101d2984a171da86553be | tar -xf - -C "$previous"
+(cd "$previous" && npm ci --ignore-scripts)
+TEST_UPGRADE_FROM="$previous" node --test tests/server-recovery.mjs
+```
+
+To additionally run the PostgreSQL drill, set `OWNVERO_TEST_POSTGRES` to a **disposable** local administrator URL and `OWNVERO_TEST_POSTGRES_CONTAINER` to the exact PostgreSQL container serving that URL. The SQL user must be able to create test databases and run `pg_dump` and `pg_restore` over the container's local socket. The drill creates and drops only its own randomly named test databases. It restores the encrypted custom-format dump into an empty database and checks role boundaries, comments, link bytes and revocation. Neither drill measures recovery time for a production-sized library. Repeat on isolated copies of the actual deployment before upgrading.
