@@ -134,8 +134,10 @@ export function PreciseExport({
                 : result.video.codec.startsWith("vp8")
                   ? "VP8"
                   : "VP9") +
-              (result.hardware ? " hardware" : " software") +
-              " encoder · " +
+              (result.hardware
+                ? " · hardware preferred"
+                : " · browser-selected encoder") +
+              " · " +
               (result.sound === "aac"
                 ? "AAC sound"
                 : result.sound === "opus"

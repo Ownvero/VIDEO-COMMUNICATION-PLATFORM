@@ -1,3 +1,4 @@
+import { flushCodec, startVideo } from "./encoderStartup.ts";
 import { trackTime } from "./trackTime.ts";
 // Frame-by-frame export without a duration limit.
 //
@@ -283,19 +284,25 @@ export async function measureDelay(
     },
     error: (e) => (failure = e),
   });
-  enc.configure(config);
-  const frame = new AudioData({
-    format: "f32-planar",
-    sampleRate: rate,
-    numberOfChannels: 2,
-    numberOfFrames: pulse.length,
-    timestamp: 0,
-    data: Float32Array.from([...pulse, ...pulse]),
-  });
-  enc.encode(frame);
-  frame.close();
-  await enc.flush();
-  enc.close();
+  try {
+    enc.configure(config);
+    const frame = new AudioData({
+      format: "f32-planar",
+      sampleRate: rate,
+      numberOfChannels: 2,
+      numberOfFrames: pulse.length,
+      timestamp: 0,
+      data: Float32Array.from([...pulse, ...pulse]),
+    });
+    try {
+      enc.encode(frame);
+    } finally {
+      frame.close();
+    }
+    await flushCodec(enc, signal);
+  } finally {
+    if (enc.state !== "closed") enc.close();
+  }
   if (failure) throw failure;
   signal.throwIfAborted();
   let peak = 0,
@@ -303,29 +310,35 @@ export async function measureDelay(
     total = 0;
   const dec = new AudioDecoder({
     output: (d) => {
-      const v = new Float32Array(d.numberOfFrames);
-      d.copyTo(v, { planeIndex: 0, format: "f32-planar" });
-      for (let i = 0; i < v.length; i++)
-        if (Math.abs(v[i]) > peak) {
-          peak = Math.abs(v[i]);
-          index = total + i;
-        }
-      total += v.length;
-      d.close();
+      try {
+        const v = new Float32Array(d.numberOfFrames);
+        d.copyTo(v, { planeIndex: 0, format: "f32-planar" });
+        for (let i = 0; i < v.length; i++)
+          if (Math.abs(v[i]) > peak) {
+            peak = Math.abs(v[i]);
+            index = total + i;
+          }
+        total += v.length;
+      } finally {
+        d.close();
+      }
     },
     error: (e) => (failure = e),
   });
   // Raw AAC packets need the encoder's AudioSpecificConfig. Opus needs
   // a zero pre-skip here so the calibration impulse measures the full delay.
-  dec.configure({
-    codec: config.codec,
-    sampleRate: rate,
-    numberOfChannels: 2,
-    description: config.codec === "opus" ? opusHead(0) : description,
-  });
-  for (const p of packets) dec.decode(p);
-  await dec.flush();
-  dec.close();
+  try {
+    dec.configure({
+      codec: config.codec,
+      sampleRate: rate,
+      numberOfChannels: 2,
+      description: config.codec === "opus" ? opusHead(0) : description,
+    });
+    for (const p of packets) dec.decode(p);
+    await flushCodec(dec, signal);
+  } finally {
+    if (dec.state !== "closed") dec.close();
+  }
   if (failure) throw failure;
   const offset = index - 6000;
   if (peak < 0.05 || offset < 0 || offset > 8192)
@@ -469,7 +482,8 @@ export async function exportMovie(
         mux(k);
       }
     };
-    videoEncoder = new VideoEncoder({
+    let preference = "";
+    const videoCallbacks: VideoEncoderInit = {
       output: (chunk, meta) => {
         try {
           const desc = bytesOf(meta?.decoderConfig?.description);
@@ -494,8 +508,7 @@ export async function exportMovie(
         }
       },
       error: (e) => (failure = e),
-    });
-    videoEncoder.configure(job.video);
+    };
     if (mix) {
       audioEncoder = new AudioEncoder({
         output: (chunk, meta) => {
@@ -611,7 +624,7 @@ export async function exportMovie(
       if (failure) throw failure;
       // Keep the sound about one second ahead of the pictures.
       await encodeAudio(Math.round(((i + fps) * rate) / fps));
-      await settle(videoEncoder, 4, signal);
+      if (videoEncoder) await settle(videoEncoder, 4, signal);
       await picture(i / fps);
       const stamp = Math.round((i * 1e6) / fps);
       const end = Math.round(
@@ -622,7 +635,16 @@ export async function exportMovie(
         duration: end - stamp,
       });
       try {
-        videoEncoder.encode(frame, { keyFrame: i % gop === 0 });
+        if (!videoEncoder) {
+          const started = await startVideo(
+            job.video,
+            frame,
+            videoCallbacks,
+            signal,
+          );
+          videoEncoder = started.encoder;
+          preference = started.preference;
+        } else videoEncoder.encode(frame, { keyFrame: i % gop === 0 });
       } finally {
         frame.close();
       }
@@ -631,8 +653,9 @@ export async function exportMovie(
       progress((i + 1) / count);
     }
     await encodeAudio(ticks);
-    await videoEncoder.flush();
-    if (audioEncoder) await audioEncoder.flush();
+    if (!videoEncoder) throw Error("The timeline is too short to export.");
+    await flushCodec(videoEncoder, signal);
+    if (audioEncoder) await flushCodec(audioEncoder, signal);
     audioDone = true;
     lastVideo = Infinity;
     if (failure) throw failure;
@@ -679,7 +702,9 @@ export async function exportMovie(
         elapsed: (performance.now() - started) / 1000,
         video:
           job.video.codec +
-          (job.hardware ? " (hardware)" : " (software)") +
+          " (" +
+          preference +
+          ")" +
           (sequential ? ", sequential decode" : ", seek decode"),
         audio: sound === "none" ? "none" : job.audio!.codec,
         disk: sink.disk,
