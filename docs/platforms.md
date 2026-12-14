@@ -9,7 +9,8 @@ Ownvero 0.3.0 · Reviewed 12 December 2026. The Mac library opens recordings dir
 | Browser recorder and Studio | [Capture](../src/capture.ts), [local storage](../src/store.ts), [renderer](../src/render.ts) and [browser tests](../tests/e2e/studio.spec.mjs) cover the browser path. The suite uses generated input, including a [Mac fixture](../tests/native-fixture.md). The [review workflow](../tests/e2e/review.spec.mjs) exercises optional chapter publication, a video pin, a change request and a second-round approval. | Test real display, tab, camera and microphone selection in each browser and OS combination. Measure long-session stability, background throttling, codec support and quota behaviour. |
 | Chromium Manifest V3 | The [manifest](../extension/manifest.json) and [action](../extension/launch.js) open a dedicated local tab. No host permissions or content scripts are declared. | Validate install, update, permission refusal, local recording and recovery on each targeted Chromium distribution. Review store permissions and signing. |
 | Mobile web | Chromium checks cover [viewer](../src/share.tsx) and review dashboard widths from 320 to 1,380 pixels, including pin placement after resizing. | Test actual iPhone, iPad and Android devices for protected playback, codec compatibility, touch interactions, fullscreen, captions, keyboard access and screen readers. |
-| Windows and Linux | No native recorder or installer for either OS. | Implement and test the platform capture paths below. Build, sign and validate installation, upgrades and removal on each supported environment. |
+| Windows | No native recorder or installer. | Implement and test the platform capture path below. Build, sign and validate installation, upgrades and removal on each supported environment. |
+| Linux (Wayland) | A command-line [portal recorder](../native/linux/README.md) built and run only on a headless test rig (sway 1.9, patched xdg-desktop-portal-wlr 0.7.1, xdg-desktop-portal 1.18.4, PipeWire 1.0.5, Ubuntu 24.04, no GPU). See [Linux capture](linux.md). | Run it on GNOME and KDE with real hardware, the picker, hardware encoders and window capture. Add a GUI, packaging and installer. No Linux desktop is supported yet. |
 | iOS, iPadOS and Android | No native companion or mobile package. | Implement device-specific capture, interruptions, local review and explicit transfer. Validate release builds on physical devices. |
 
 ## Editing and sharing by installation
@@ -46,6 +47,12 @@ Test multi-monitor scaling, display removal, audio route changes, protected cont
 Use the [XDG ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) to create a session, select permitted sources, start and open the restricted PipeWire connection. Read the advertised source types and cursor modes. Use the PipeWire stream serial where available. End the session on revocation or ambiguous source changes. Request audio separately and check whether a monitor source is available.
 
 Validate supported Wayland compositors and portal backends individually. Start with GNOME and KDE. Exercise picker cancellation, monitor hotplug, source resizing, cursor modes, suspend, tray controls and local file permissions. Publish a tested distribution and package matrix before naming supported Linux environments.
+
+The [native/linux](../native/linux/README.md) recorder implements this path with GStreamer subprocesses: segments, a journal, a verified join, recovery, pause and resume, disk-space guards and revocation handling. [Linux capture](linux.md) separates what was built, what ran on the headless sway and xdg-desktop-portal-wlr rig, and what remains untested.
+
+- The rig backend offers monitor capture only, emits no `Closed` signal and needed a test patch to work without a GPU. Window capture, the `Closed` path against a real backend, hardware encoders and picker cancellation are untested.
+- The recorder uses the portal's node id on the restricted PipeWire remote. It does not yet read a PipeWire stream serial.
+- Nothing has run on GNOME, KDE, real GPUs, HiDPI or multi-monitor setups, Flatpak or with a person at the picker. Treat GNOME and KDE as the next validation targets, not as supported environments.
 
 ### iPhone and iPad
 
