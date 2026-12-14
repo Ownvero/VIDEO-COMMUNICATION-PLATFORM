@@ -302,6 +302,7 @@ export function quietSpans(
   rate: number,
   from: number,
   to: number,
+  delays: number[] = [], // samples per channel
 ) {
   const result: { start: number; end: number }[] = [];
   const stride = Math.ceil(rate * 0.02);
@@ -313,11 +314,12 @@ export function quietSpans(
   };
   const limit = Math.min(
     Math.floor(to * rate),
-    ...channels.map((a) => a.length),
+    ...channels.map((a, i) => a.length + (delays[i] ?? 0)),
   );
   for (let i = Math.ceil(from * rate); i + stride <= limit; i += stride) {
-    const quiet = channels.every((samples) => {
-      for (let k = i; k < i + stride; k++)
+    const quiet = channels.every((samples, channel) => {
+      const from = i - (delays[channel] ?? 0);
+      for (let k = Math.max(0, from); k < from + stride; k++)
         if (Math.abs(samples[k]) > 0.00795) return false;
       return true;
     });

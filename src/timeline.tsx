@@ -1,3 +1,4 @@
+import { delay } from "./trackTime.ts";
 import { useRef, useState, useEffect, memo } from "react";
 import type { PointerEvent } from "react";
 import type { Source, Clip, Edit } from "./contracts.ts";
@@ -68,11 +69,15 @@ const Film = memo(function Film({
   s,
   images,
   path,
+  trackDuration,
+  trackDelay,
 }: {
   clip: Clip;
   s: Source;
   images?: string[];
   path?: string;
+  trackDuration: number;
+  trackDelay: number;
 }) {
   const [count, set] = useState(1);
   const strip = useRef<HTMLDivElement>(null);
@@ -114,9 +119,9 @@ const Film = memo(function Film({
           <svg
             preserveAspectRatio="none"
             viewBox={
-              (640 * c.start) / s.duration +
+              (640 * (c.start - trackDelay)) / trackDuration +
               " 0 " +
-              (640 * (c.end - c.start)) / s.duration +
+              (640 * (c.end - c.start)) / trackDuration +
               " 20"
             }
           >
@@ -169,6 +174,17 @@ export function Timeline({
     [drag, trim] = useState<Drag>(),
     [over, mark] = useState(-1);
   const get = (id: string) => sources.find((s) => s.id === id)!;
+  function waveform(s: Source) {
+    const role = s.tracks?.mic
+      ? "mic"
+      : s.tracks?.system
+        ? "system"
+        : undefined;
+    return {
+      trackDuration: role ? get(s.tracks![role]!).duration : s.duration,
+      trackDelay: role ? delay(edit.layout.mix, role) : 0,
+    };
+  }
   const visible = [...new Set(clips.map((c) => c.source))].sort().join(",");
   useEffect(() => {
     if (!deck) return;
@@ -327,6 +343,7 @@ export function Timeline({
                   s={get(c.source)}
                   images={strips[c.source]}
                   path={paths[c.source]}
+                  {...waveform(get(c.source))}
                 />
               </button>
               {i === index &&

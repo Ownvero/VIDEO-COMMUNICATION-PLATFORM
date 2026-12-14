@@ -1,3 +1,4 @@
+import { roles, maximumDelay, delay } from "./trackTime.ts";
 import { Versions } from "./versionsPanel.tsx";
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
@@ -228,11 +229,15 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
       try {
         const src = p.sources.find((s) => s.id === part.source)!;
         const tracks = src.tracks
-          ? [src.tracks.mic, src.tracks.system].filter(Boolean)
-          : [src.id];
+          ? (["mic", "system"] as const).flatMap((key) =>
+              src.tracks?.[key]
+                ? [{ id: src.tracks[key], delay: delay(l.mix, key) }]
+                : [],
+            )
+          : [{ id: src.id, delay: 0 }];
         if (!tracks.length) throw Error("No audio track to analyse.");
         const inputs = await Promise.all(
-          tracks.map((k) => decoded(p.sources.find((s) => s.id === k)!)),
+          tracks.map(({ id }) => decoded(p.sources.find((s) => s.id === id)!)),
         );
         const samples = inputs.flatMap((b) =>
           Array.from({ length: b.numberOfChannels }, (_, i) =>
@@ -241,7 +246,17 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
         );
         setAnalysis({
           clip: part,
-          gaps: quietSpans(samples, inputs[0].sampleRate, part.start, part.end),
+          gaps: quietSpans(
+            samples,
+            inputs[0].sampleRate,
+            part.start,
+            part.end,
+            inputs.flatMap((b, i) =>
+              Array(b.numberOfChannels).fill(
+                Math.round(tracks[i].delay * b.sampleRate),
+              ),
+            ),
+          ),
         });
       } finally {
         check(false);
@@ -346,6 +361,56 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             <>
               <hr />
               <strong>Linked tracks</strong>
+              <details>
+                <summary>Track timing</summary>
+                <div className="stack tight">
+                  <small>
+                    Positive values delay a track. Negative values bring it
+                    forward. Review every cut after adjusting sync.
+                  </small>
+                  {roles.map(
+                    (key, i) =>
+                      p.sources.some((s) => s.tracks?.[key]) && (
+                        <label key={key}>
+                          {["Microphone", "Shared audio", "Camera"][i]} offset
+                          (ms)
+                          <input
+                            type="number"
+                            min={-maximumDelay}
+                            max={maximumDelay}
+                            step={1}
+                            key={l.mix?.offsets?.[key] ?? 0}
+                            defaultValue={l.mix?.offsets?.[key] ?? 0}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur();
+                            }}
+                            onBlur={(e) => {
+                              const v = Math.max(
+                                -maximumDelay,
+                                Math.min(
+                                  maximumDelay,
+                                  Math.round(+e.target.value),
+                                ),
+                              );
+                              e.target.value = String(v);
+                              if (v === (l.mix?.offsets?.[key] ?? 0)) return;
+                              setAnalysis(undefined);
+                              layout({
+                                mix: {
+                                  ...(l.mix ?? defaultMix),
+                                  offsets: { ...l.mix?.offsets, [key]: v },
+                                },
+                              });
+                            }}
+                          />
+                        </label>
+                      ),
+                  )}
+                  <small>
+                    Enter up to ±{maximumDelay} ms. Press Enter to apply.
+                  </small>
+                </div>
+              </details>
               {(["mic", "system"] as const).map(
                 (key) =>
                   p.sources.some((s) => s.tracks?.[key]) && (

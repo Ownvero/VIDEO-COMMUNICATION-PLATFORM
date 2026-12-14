@@ -1,3 +1,4 @@
+import { delay, roles, trackTime } from "./trackTime.ts";
 import { geometry } from "./framing.ts";
 import { withDuration } from "./webm.ts";
 import { GIFEncoder, quantize, applyPalette } from "./gif.ts";
@@ -9,7 +10,7 @@ import {
   focusAt,
   fadeGain,
 } from "./model.ts";
-import type { Project, Source, Edit } from "./contracts.ts";
+import type { Project, Source, Edit, Mix } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
 import { mixer } from "./mixer.ts";
 import { preview, disposePreview, pausePreview, route } from "./liveAudio.ts";
@@ -30,14 +31,19 @@ export type Frame = CanvasImageSource & {
   layers?: Player["layers"];
 };
 export type Deck = Map<string, Player>;
-const group = (v: Player) => [
-  v,
-  ...Object.values(v.layers ?? {}).filter((x): x is HTMLVideoElement => !!x),
-];
-async function position(v: Player, t: number) {
-  await Promise.all(
-    group(v).map((x) => seek(x, Math.min(t, Math.max(0, x.duration - 0.001)))),
-  );
+const linked = (v: Player) =>
+  roles.flatMap((role) => {
+    const player = v.layers?.[role];
+    return player ? [{ role, player }] : [];
+  });
+async function position(v: Player, t: number, mix?: Mix) {
+  function move(x: HTMLVideoElement, when: number) {
+    return seek(x, Math.max(0, Math.min(when, x.duration - 0.001)));
+  }
+  await Promise.all([
+    move(v, t),
+    ...linked(v).map(({ role, player }) => move(player, t - delay(mix, role))),
+  ]);
 }
 export async function load(sources: Source[], signal: AbortSignal) {
   const deck: Deck = new Map();
@@ -133,7 +139,13 @@ export function draw(
     ctx.drawImage(v, dx, dy, dw, dh);
     const cam = v.layers?.camera,
       mix = l.mix ?? defaultMix;
-    if (cam?.videoWidth && cam.readyState >= 2 && mix.size > 0) {
+    if (
+      cam?.videoWidth &&
+      cam.readyState >= 2 &&
+      mix.size > 0 &&
+      (!(cam instanceof HTMLVideoElement) ||
+        trackTime(mix, "camera", at, cam.duration) !== undefined)
+    ) {
       const d = (Math.min(sw, sh) * mix.size) / 100,
         left = x + ((sw - d) * mix.x) / 100,
         top = y + ((sh - d) * mix.y) / 100;
@@ -233,7 +245,11 @@ export async function paint(
 ) {
   const { clip, at } = locate(edit.clips, t),
     v = deck.get(clip.source)!;
-  await position(v, Math.max(clip.start, Math.min(at, clip.end - 0.01)));
+  await position(
+    v,
+    Math.max(clip.start, Math.min(at, clip.end - 0.01)),
+    edit.layout.mix,
+  );
   signal.throwIfAborted();
   draw(ctx, v, edit, t);
 }
@@ -271,20 +287,32 @@ export async function play(
             outputGain.context.currentTime,
             0.004,
           );
-        else v.volume = n;
+        v.volume = outputGain ? 1 : n;
         if (v.layers?.mic) v.layers.mic.volume = mix.mic * (outputGain ? 1 : n);
         if (v.layers?.system)
           v.layers.system.volume = mix.system * (outputGain ? 1 : n);
       };
       const mix = edit.layout.mix ?? defaultMix;
       setGain(Math.max(base, start));
-      await position(v, c.start + Math.max(0, start - base));
+      const sourceStart = c.start + Math.max(0, start - base);
+      const layers = linked(v);
+      // Match offline mixdown: only microphone and system contribute audio
+      // for a linked recording. A replacement camera may have its own sound.
+      v.muted = !!v.layers;
+      for (const { role, player } of layers) player.muted = role === "camera";
+      await position(v, sourceStart, mix);
       signal.throwIfAborted();
       draw(ctx, v, edit, Math.max(start, base));
       if (rec?.state === "inactive") rec.start(1000);
       else if (rec?.state === "paused") rec.resume();
-      const layers = group(v);
-      await Promise.all(layers.map((x) => x.play()));
+      await Promise.all([
+        v.play(),
+        ...layers.map(({ role, player }) =>
+          trackTime(mix, role, sourceStart, player.duration) === undefined
+            ? undefined
+            : player.play(),
+        ),
+      ]);
       await new Promise<void>((resolve, reject) => {
         let raf = 0,
           last = performance.now(),
@@ -292,7 +320,8 @@ export async function play(
         const finish = (error?: Error) => {
           cancelAnimationFrame(raf);
           signal.removeEventListener("abort", abort);
-          layers.forEach((x) => x.pause());
+          v.pause();
+          layers.forEach(({ player }) => player.pause());
           if (rec?.state === "recording") rec.pause();
           if (error) reject(error);
           else resolve();
@@ -310,15 +339,15 @@ export async function play(
             tick(end);
             return finish();
           }
-          for (const x of layers) {
-            if (
-              x !== v &&
-              !x.ended &&
-              !x.seeking &&
-              at < x.duration &&
-              Math.abs(at - x.currentTime) > 0.12
-            )
-              x.currentTime = at;
+          for (const { role, player: x } of layers) {
+            const target = trackTime(mix, role, at, x.duration);
+            if (target === undefined) {
+              if (!x.paused) x.pause();
+            } else if (!x.ended && !x.seeking) {
+              if (Math.abs(target - x.currentTime) > (x.paused ? 0.001 : 0.08))
+                x.currentTime = target;
+              if (x.paused) void x.play().catch(finish);
+            }
           }
           const t = base + at - c.start;
           if (edit.layout.fade) setGain(t);

@@ -1,3 +1,4 @@
+import { validOffsets } from "./trackTime.ts";
 import { validEffects } from "./audio.ts";
 import { validateVersions, manifest } from "./versions.ts";
 import { safeFileName } from "./filename.ts";
@@ -287,6 +288,7 @@ function validateEdit(edit: Edit) {
         ![l.mix.mic, l.mix.system].every(
           (v) => Number.isFinite(v) && v >= 0 && v <= 1,
         ) ||
+        (l.mix.offsets !== undefined && !validOffsets(l.mix.offsets)) ||
         typeof l.mix.square !== "boolean")) ||
     typeof l.captions !== "boolean" ||
     l.padding > 35 ||

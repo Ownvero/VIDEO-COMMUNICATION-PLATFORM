@@ -1,4 +1,4 @@
-// All times use seconds. A clip is a half-open interval of a source.
+// Times use seconds except explicit millisecond adjustments. A clip is a half-open interval of a source.
 export type Cue = { start: number; end: number; text: string };
 export type Focus = { at: number; scale: number; x: number; y: number };
 export type Clip = {
@@ -11,6 +11,7 @@ export type Clip = {
 export type Box = { x: number; y: number; w: number; h: number }; // normalized to source
 export type Tracks = { camera?: string; mic?: string; system?: string };
 export type Mix = {
+  offsets?: Partial<Record<keyof Tracks, number>>; // signed milliseconds
   mic: number;
   system: number;
   x: number;

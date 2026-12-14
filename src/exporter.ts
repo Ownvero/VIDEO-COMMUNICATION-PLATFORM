@@ -1,3 +1,4 @@
+import { trackTime } from "./trackTime.ts";
 // Frame-by-frame export without a duration limit.
 //
 // Each timeline position is painted with the preview's draw path and encoded
@@ -537,7 +538,13 @@ export async function exportMovie(
       const main = await readers.get(clip.source)!.at(target);
       const camera = p.sources.find((s) => s.id === clip.source)?.tracks
         ?.camera;
-      const layer = camera ? await readers.get(camera)!.at(target) : undefined;
+      const when = camera
+        ? trackTime(p.edit.layout.mix, "camera", target,
+            p.sources.find((s) => s.id === camera)!.duration)
+        : undefined;
+      const layer = camera && when !== undefined
+        ? await readers.get(camera)!.at(when)
+        : undefined;
       const frame = main
         ? Object.assign(main, {
             layers: { camera: layer as unknown as HTMLVideoElement },

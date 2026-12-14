@@ -1,3 +1,4 @@
+import { delay } from "./trackTime.ts";
 // Sequential timeline mixdown in fixed windows. Memory depends on the window
 // and the open readers, not on the timeline length. Mirrors the established
 // WAV semantics: linked microphone and system tracks with their mix gains,
@@ -13,7 +14,7 @@ type Span = {
   from: number; // timeline samples, inclusive
   to: number; // exclusive
   skip: number; // source sample index = timeline index + skip
-  inputs: { source: Source; gain: number }[];
+  inputs: { source: Source; gain: number; delay: number }[];
 };
 
 export function audioInputs(p: Project, src: Source) {
@@ -26,9 +27,9 @@ export function audioInputs(p: Project, src: Source) {
         ] as const
       ).flatMap(([role, gain]) => {
         const s = p.sources.find((s) => s.id === src.tracks![role]);
-        return s ? [{ source: s, gain }] : [];
+        return s ? [{ source: s, gain, delay: delay(mix, role) }] : [];
       })
-    : [{ source: src, gain: 1 }];
+    : [{ source: src, gain: 1, delay: 0 }];
 }
 
 export function spans(p: Project, rate: number): Span[] {
@@ -128,14 +129,20 @@ export function mixer(
         2,
       );
       for (const span of active) {
-        const from = Math.max(span.from, at),
-          to = Math.min(span.to, at + count);
-        for (const { source, gain } of span.inputs) {
+        for (const { source, gain, delay } of span.inputs) {
+          const skip = span.skip - Math.round(delay * rate);
+          // Keep seek requests in range. Zero-filled output covers the
+          // uncovered leading and trailing parts of a shifted track.
+          const from = Math.max(span.from, at, -skip);
+          const to = Math.min(
+            span.to,
+            at + count,
+            delay ? Math.round(source.duration * rate) - skip : Infinity,
+          );
+          if (from >= to) continue;
           let pcm: Float32Array[];
           try {
-            pcm = await (
-              await reader(source)
-            ).read(from + span.skip, to - from);
+            pcm = await (await reader(source)).read(from + skip, to - from);
           } catch (e) {
             throw Error(
               "Cannot decode audio from " +
