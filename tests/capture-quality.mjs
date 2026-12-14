@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   automaticFormats,
   videoProfile,
+  suggestProfile,
   reducedRate,
   limitRate,
   vp9,
@@ -85,4 +86,12 @@ test("Decoded pulse comparison reports unmatched events, drift and signed offset
       maxAbsoluteMs: 20,
     },
   );
+});
+
+test("Calibration suggests a lower pixel budget only when one is available", () => {
+  assert.deepEqual(suggestProfile(2160, 60, 45), { height: 2160, fps: 30 });
+  assert.deepEqual(suggestProfile(2160, 60, 10), { height: 1080, fps: 30 });
+  assert.deepEqual(suggestProfile(1080, 30, 17), { height: 720, fps: 30 });
+  assert.deepEqual(suggestProfile(720, 30, 12), { height: 720, fps: 24 });
+  assert.equal(suggestProfile(720, 24, 10), undefined);
 });

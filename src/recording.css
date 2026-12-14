@@ -359,3 +359,17 @@ dialog.recordSession .recordSpace > video {
     font-size: 11px;
   }
 }
+.profileCheck canvas {
+  width: min(100%, 248px);
+  justify-self: center;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+}
+.profileCheck [role="status"]:empty {
+  display: none;
+}
+.profileCheck [role="status"] strong {
+  display: block;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}

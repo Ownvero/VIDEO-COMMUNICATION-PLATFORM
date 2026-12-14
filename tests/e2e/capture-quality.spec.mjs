@@ -142,3 +142,81 @@ test("An encoder error still journals the final buffers from its linked audio an
   await button(page, "Recover").click();
   await expect(button(page, "Play")).toBeEnabled();
 });
+
+test("Quality test encodes real canvas frames without permissions or library writes and applies a lighter profile only on request", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    window.grants = 0;
+    navigator.mediaDevices.getUserMedia =
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        window.grants++;
+        throw Error("No device access permitted");
+      };
+    const capture = HTMLCanvasElement.prototype.captureStream;
+    HTMLCanvasElement.prototype.captureStream = function (...args) {
+      const stream = capture.apply(this, args);
+      const [track] = stream.getVideoTracks();
+      window.probeTrack = track;
+      // Deliberately undersupply this test source. MediaRecorder, the
+      // generated picture, parser, measurements and recommendations are real.
+      let n = 0;
+      const request = track.requestFrame.bind(track);
+      track.requestFrame = () => {
+        if (n++ % 3 === 0) request();
+      };
+      return stream;
+    };
+  });
+  await button(page, "Recording settings").click();
+  await page.getByLabel("Resolution").selectOption("720");
+  await page.getByLabel("Frame rate").selectOption("60");
+  await button(page, "Test recording quality").click();
+  await expect(page.locator(".profileCheck canvas")).toHaveAttribute(
+    "width",
+    "1280",
+  );
+  await expect(page.locator(".profileCheck [role=status]")).toContainText(
+    "fps encoded",
+    { timeout: 16000 },
+  );
+  await expect(page.getByLabel("Frame rate")).toHaveValue("60");
+  await expect(button(page, "Use 720p at 24 fps")).toBeVisible();
+  expect(
+    await page.evaluate(() => [window.grants, window.probeTrack.readyState]),
+  ).toEqual([0, "ended"]);
+  expect(await state(page)).toEqual({ projects: [], pending: [] });
+  await page.screenshot({ path: "output/playwright/quality-check.png" });
+  await button(page, "Use 720p at 24 fps").click();
+  await expect(page.getByLabel("Frame rate")).toHaveValue("24");
+  await expect(page.getByText(/fps encoded/)).toHaveCount(0);
+  await button(page, "Done").click();
+  await expect(page.getByText("720p · 24 fps")).toBeVisible();
+});
+
+test("Cancelling, changing profile and closing settings release calibration tracks", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    window.probes = [];
+    const capture = HTMLCanvasElement.prototype.captureStream;
+    HTMLCanvasElement.prototype.captureStream = function (...args) {
+      const stream = capture.apply(this, args);
+      window.probes.push(stream.getVideoTracks()[0]);
+      return stream;
+    };
+  });
+  await button(page, "Recording settings").click();
+  await button(page, "Test recording quality").click();
+  await button(page, "Cancel quality test").click();
+  await button(page, "Test recording quality").click();
+  await page.getByLabel("Resolution").selectOption("720");
+  await button(page, "Test recording quality").click();
+  await button(page, "Done").click();
+  await expect
+    .poll(() => page.evaluate(() => window.probes.map((t) => t.readyState)))
+    .toEqual(["ended", "ended", "ended"]);
+  expect(await state(page)).toEqual({ projects: [], pending: [] });
+});

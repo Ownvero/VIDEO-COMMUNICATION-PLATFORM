@@ -27,6 +27,7 @@ import {
   permissionError,
   type Preparation,
 } from "./capture.ts";
+import { CaptureProbe } from "./captureProbe.tsx";
 import { FloatingControls } from "./floating.tsx";
 import { PrepareFrame, LiveTools } from "./recordingTools.tsx";
 import "./recording.css";
@@ -55,6 +56,7 @@ function Options({
     [stream, preview] = useState<MediaStream>();
   const { error, run } = useEscapeError();
   const [testing, busy] = useState(false);
+  const [calibrating, calibrate] = useState(false);
   const camera = o.mode.toLowerCase().includes("camera"),
     mic = o.mic || o.mode === "Audio";
   const video = useRef<HTMLVideoElement>(null);
@@ -252,6 +254,16 @@ function Options({
           </div>
         )}
         {o.mode !== "Audio" && (
+          <CaptureProbe
+            key={[o.height, o.fps, o.codec].join("-")}
+            profile={o}
+            change={change}
+            disabled={testing || !!stream}
+            running={calibrating}
+            busy={calibrate}
+          />
+        )}
+        {o.mode !== "Audio" && (
           <div className="recordFeature">
             <label className="check">
               <input
@@ -316,7 +328,7 @@ function Options({
           </label>
         )}
         {!!(camera || mic) && (
-          <button onClick={test} disabled={testing}>
+          <button onClick={test} disabled={testing || calibrating}>
             {testing
               ? "Waiting for permission…"
               : stream

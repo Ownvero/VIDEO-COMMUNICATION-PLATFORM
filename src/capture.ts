@@ -62,6 +62,59 @@ export function mimeFor(audio = false, mp4 = false) {
       : ["video/webm;codecs=vp8,opus", vp9, "video/webm", "video/mp4"];
   return options.find((option) => MediaRecorder.isTypeSupported(option)) ?? "";
 }
+// The calibration and recording paths must exercise identical codec,
+// bitrate, availability and constructor fallback decisions.
+export async function createEncoder(
+  stream: MediaStream,
+  o: Pick<CaptureOptions, "codec" | "height" | "fps">,
+  signal: AbortSignal,
+) {
+  const video = stream.getVideoTracks()[0];
+  const profile = video && videoProfile(video.getSettings(), o.height, o.fps);
+  const formats = !video
+    ? [mimeFor(true)].filter(Boolean)
+    : o.codec === "vp9"
+      ? [vp9]
+      : await automaticFormats(
+          profile,
+          (format) => MediaRecorder.isTypeSupported(format),
+          navigator.mediaCapabilities?.encodingInfo?.bind(
+            navigator.mediaCapabilities,
+          ),
+        );
+  signal.throwIfAborted();
+  if (!formats.length)
+    throw Error("This browser cannot record the selected tracks.");
+  // A supported codec may still reject an actual resolution or keyframe
+  // hint. Retry before starting. Never splice codecs in a live stream.
+  let recorder: MediaRecorder | undefined;
+  let format = "";
+  for (const candidate of formats) {
+    const options = {
+      mimeType: candidate,
+      videoBitsPerSecond: profile?.bitrate,
+    };
+    try {
+      if (video) {
+        const indexed = { ...options, videoKeyFrameIntervalDuration: 1000 };
+        try {
+          recorder = new MediaRecorder(stream, indexed);
+        } catch {
+          recorder = new MediaRecorder(stream, options);
+        }
+      } else recorder = new MediaRecorder(stream, options);
+      format = candidate;
+      break;
+    } catch {
+      // Continue to another supported container only in automatic mode.
+    }
+  }
+  if (!recorder)
+    throw Error(
+      "The video or audio encoder could not start. Choose Automatic or a lower resolution.",
+    );
+  return { recorder, format, profile, video, fallback: format !== formats[0] };
+}
 export function supportsVp9() {
   return (
     typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(vp9)
@@ -409,53 +462,9 @@ export async function record(
     if (display && o.system && !shared)
       notices.push("No shared audio was supplied by this source.");
     async function channel(stream: MediaStream, name: string, label = "") {
-      const video = stream.getVideoTracks()[0];
-      const profile =
-        video && videoProfile(video.getSettings(), o.height, o.fps);
-      const formats = !video
-        ? [mimeFor(true)].filter(Boolean)
-        : o.codec === "vp9"
-          ? [vp9]
-          : await automaticFormats(
-              profile,
-              (format) => MediaRecorder.isTypeSupported(format),
-              navigator.mediaCapabilities?.encodingInfo?.bind(
-                navigator.mediaCapabilities,
-              ),
-            );
-      signal.throwIfAborted();
-      if (!formats.length)
-        throw Error("This browser cannot record the selected tracks.");
-      // A supported codec may still reject an actual resolution or keyframe
-      // hint. Retry before starting. Never splice codecs in a live stream.
-      let recorder: MediaRecorder | undefined;
-      let format = "";
-      for (const candidate of formats) {
-        const options = {
-          mimeType: candidate,
-          videoBitsPerSecond: profile?.bitrate,
-        };
-        try {
-          if (video) {
-            const indexed = { ...options, videoKeyFrameIntervalDuration: 1000 };
-            try {
-              recorder = new MediaRecorder(stream, indexed);
-            } catch {
-              recorder = new MediaRecorder(stream, options);
-            }
-          } else recorder = new MediaRecorder(stream, options);
-          format = candidate;
-          break;
-        } catch {
-          // Continue to another supported container only in automatic mode.
-        }
-      }
-      if (!recorder)
-        throw Error(
-          "The video or audio encoder could not start. Choose Automatic or a lower resolution.",
-        );
-      if (format !== formats[0])
-        notices.push("Using a fallback encoder for this take.");
+      const { recorder, format, profile, video, fallback } =
+        await createEncoder(stream, o, signal);
+      if (fallback) notices.push("Using a fallback encoder for this take.");
       if (video && profile.framerate < o.fps * 0.95)
         notices.push(
           (label || "Source") +

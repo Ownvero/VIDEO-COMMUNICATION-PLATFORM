@@ -276,3 +276,15 @@ export class CaptureQuality {
     return "";
   }
 }
+
+// A lower setting is a suggestion to re-test. Estimate a pixel budget
+// from this machine's observed output, leaving 10% for other activity.
+export function suggestProfile(height: number, fps: number, measured: number) {
+  const budget = height * height * measured * 0.9;
+  const reducedFps = Math.min(30, fps);
+  for (const h of [2160, 1440, 1080, 720]) {
+    if (h > height || (h === height && fps === reducedFps)) continue;
+    if (h * h * reducedFps <= budget) return { height: h, fps: reducedFps };
+  }
+  if (height > 720 || fps > 24) return { height: 720, fps: 24 };
+}
