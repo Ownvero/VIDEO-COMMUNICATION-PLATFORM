@@ -7,8 +7,8 @@
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Ownvero.ico</ApplicationIcon>
-    <Version>0.4.0-rc.2</Version>
-    <FileVersion>0.4.0.2</FileVersion>
+    <Version>0.4.0-rc.3</Version>
+    <FileVersion>0.4.0.3</FileVersion>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <PathMap>$(MSBuildProjectDirectory)=/_/native/windows</PathMap>

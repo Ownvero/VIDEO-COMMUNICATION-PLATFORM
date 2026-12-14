@@ -1,0 +1,31 @@
+Swift version 6.2.3 (swift-6.2.3-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS  start, pause, restart, audio intent, missing tail and salvage prefix
+PASS  missing middle, linked file, corrupt journal, legacy library and original bytes
+10.0.405
+PASS  30/60 fps bounds, 720p–UHD, portrait, disk reserve and cadence warning
+PASS  av complete 120, recovered 90, originals preserved
+PASS  silent complete 120, recovered 90, originals preserved
+PASS  independent source silence warnings and clock rollover
+PASS  av recovery decoded in FFmpeg, FFprobe counted 90 frames
+PASS  silent recovery decoded in FFmpeg, FFprobe counted 90 frames
+  Determining projects to restore...
+  Restored /workspace/VIDEO-COMMUNICATION-PLATFORM/native/windows/Ownvero.csproj (in 1.09 sec).
+  Ownvero -> /workspace/VIDEO-COMMUNICATION-PLATFORM/native/windows/bin/x64/Release/net48/Ownvero.exe
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:01.93
+PASS  extracted Windows payload matches x64 build and notices
+0398876a8f22492944c1f7ec9b3605639611aecaddd59d482c19565e6627573a  Ownvero-0.4.0-rc.3-windows-x64-setup.exe
+✔ Count distinct decoded pictures and reject footage loss and audio errors (11749.060242ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11905.857581
