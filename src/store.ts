@@ -136,6 +136,7 @@ export type Take = {
   mix?: Mix;
   markers: number[];
   takeStart: number;
+  stagingOwner?: string;
 };
 export type Pending = {
   source: Source;
@@ -175,6 +176,68 @@ function consume(t: (name: Store) => IDBObjectStore, source: Source) {
   t("history").delete(hashes(source.id));
 }
 
+// Only staging metadata is scanned on startup. The same store may contain
+// multi-gigabyte upload payloads, including ArrayBuffers on WebKit.
+export type LiveRecord = {
+  live: true;
+  source: string;
+  owner: string;
+  mime: string;
+  id: string;
+  offset: number;
+  sent: number;
+  within: number;
+  sealed: boolean;
+  discarded?: boolean;
+};
+export const liveKey = (id: string) => "live:" + id;
+export const liveRecords = () =>
+  transaction<LiveRecord[]>(["uploads"], false, (t) =>
+    t("uploads").getAll(IDBKeyRange.bound("live:", "live:\uffff")),
+  );
+export async function fragment(id: string, index: number) {
+  const value = await transaction<Part | undefined>(["chunks"], false, (t) =>
+    t("chunks").get([id, index]),
+  );
+  if (!value) throw Error("Recording fragment unavailable.");
+  const expected = await transaction<string | undefined>(
+    ["history"],
+    false,
+    (t) => t("history").get(hashKey(id, index)),
+  );
+  if (expected && (await digest(value)) !== expected)
+    throw Error("Recording fragment damaged.");
+  return value instanceof Blob ? value : new Blob([value]);
+}
+
+// Keep a durable deletion request even if the tab closes before the server
+// replies. A delayed network response cannot undo a concurrent deletion.
+function markDiscarded(store: IDBObjectStore, id: string) {
+  const req = store.get(liveKey(id));
+  req.onsuccess = () => {
+    if (req.result?.live)
+      store.put({ ...req.result, discarded: true }, liveKey(id));
+  };
+}
+export const discardLive = (id: string) =>
+  transaction(["uploads"], true, (t) => {
+    markDiscarded(t("uploads"), id);
+    return t("uploads").count(liveKey(id));
+  });
+export const updateLive = (row: LiveRecord) =>
+  transaction(["uploads"], true, (t) => {
+    const store = t("uploads"),
+      key = liveKey(row.source);
+    const req = store.get(key);
+    req.onsuccess = () => {
+      const current: LiveRecord | undefined = req.result;
+      if (!current || current.owner !== row.owner) return;
+      if (current.discarded) row.discarded = true;
+      store.put(row, key);
+    };
+    return req;
+  });
+
 export async function append(source: Source, blob: Blob, take?: Take) {
   for await (const part of journalParts(blob, !!take)) {
     const sha =
@@ -184,7 +247,26 @@ export async function append(source: Source, blob: Blob, take?: Take) {
       chunks: source.chunks + 1,
       bytes: source.bytes + partBytes(part),
     };
-    await transaction(["chunks", "pending", "history"], true, (t) => {
+    const owner =
+      !source.chunks && take?.main === source.id && take.stagingOwner;
+    const stores: Store[] = ["chunks", "pending", "history"];
+    if (owner) stores.push("uploads");
+    await transaction(stores, true, (t) => {
+      if (owner)
+        t("uploads").add(
+          {
+            live: true,
+            source: source.id,
+            owner,
+            mime: source.mime,
+            id: "",
+            offset: 0,
+            sent: 0,
+            within: 0,
+            sealed: false,
+          } satisfies LiveRecord,
+          liveKey(source.id),
+        );
       if (source.chunks) requirePending(t("pending"), source);
       if (sha) t("history").add(sha, hashKey(next.id, source.chunks));
       t("chunks").add(part, [next.id, source.chunks]);
@@ -273,7 +355,7 @@ export async function settlePending(
   let stale = false;
   try {
     await transaction(
-      ["pending", "projects", "chunks", "posters", "history"],
+      ["pending", "projects", "chunks", "posters", "history", "uploads"],
       true,
       (t) => {
         const pending = t("pending");
@@ -293,6 +375,7 @@ export async function settlePending(
           pending.delete(source.id);
           t("history").delete(hashes(source.id));
           if (!project) {
+            markDiscarded(t("uploads"), source.id);
             t("chunks").delete(range(source.id));
             t("posters").delete(source.id);
           }
@@ -326,6 +409,7 @@ export async function erase(p: Project) {
     true,
     (t) => {
       for (const s of p.sources) {
+        markDiscarded(t("uploads"), s.id);
         t("chunks").delete(range(s.id));
         t("posters").delete(s.id);
       }
