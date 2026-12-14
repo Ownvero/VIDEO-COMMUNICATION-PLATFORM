@@ -603,6 +603,10 @@ export async function mp4Audio(
     const sz = dv(stsz),
       fixed = sz.getUint32(4),
       count = sz.getUint32(8);
+    // Validate the declared packet count before allocating a composition
+    // offset for every sample or expanding a fixed-size run.
+    if (fixed ? fixed * count > blob.size : 12 + count * 4 > stsz.length)
+      throw Error("Invalid sample count.");
     const list = new Growable();
     const stss = table("stss");
     const syncs = stss ? new Set<number>() : undefined;
@@ -675,6 +679,13 @@ function matroska(head: Uint8Array) {
     head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3
   );
 }
+// A picture reader needs only the video index. Avoid scanning a large
+// WebM a second time, or allocating an unused table for its audio packets.
+export async function videoIndex(blob: Blob) {
+  const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+  return matroska(head) ? matroskaAudio(blob, 1) : mp4Audio(blob, "vide");
+}
+
 // Packet tables of both tracks, for checking a finished export.
 export async function packetCounts(blob: Blob) {
   const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());

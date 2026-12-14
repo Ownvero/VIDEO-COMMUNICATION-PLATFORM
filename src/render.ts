@@ -13,13 +13,13 @@ import {
 import type { Project, Source, Edit, Mix } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
 import { indexedPreview, type IndexedPreview } from "./indexedPreview.ts";
-import { previewMedia } from "./previewMedia.ts";
+import { indexedCapture, previewMedia } from "./previewMedia.ts";
 import { mixer } from "./mixer.ts";
 import { preview, disposePreview, pausePreview, route } from "./liveAudio.ts";
 import { openSink } from "./sink.ts";
 import { mimeFor, release } from "./capture.ts";
 
-type Player = HTMLVideoElement & {
+export type Player = HTMLVideoElement & {
   indexed?: IndexedPreview;
   opaquePreview?: boolean;
   layers?: {
@@ -73,11 +73,26 @@ export async function load(sources: Source[], signal: AbortSignal) {
         );
       });
       signal.throwIfAborted();
-      const b = await previewMedia(original);
-      signal.throwIfAborted();
       const v: Player = document.createElement("video");
-      v.opaquePreview = b !== original;
       deck.set(s.id, v);
+      const standalone =
+        !s.tracks &&
+        !sources.some(
+          (x) => x.tracks && Object.values(x.tracks).includes(s.id),
+        );
+      if (standalone && (await indexedCapture(original))) {
+        v.opaquePreview = true;
+        v.indexed = await indexedPreview(original, s, s.duration);
+        signal.throwIfAborted();
+        if (!v.indexed)
+          throw Error(
+            "Cannot preview this VP8 recording. Try Chrome or Firefox.",
+          );
+        continue;
+      }
+      const b = standalone ? original : await previewMedia(original);
+      v.opaquePreview = b !== original;
+      signal.throwIfAborted();
       v.playsInline = true;
       v.preload = "auto";
       v.src = URL.createObjectURL(b);
@@ -86,10 +101,7 @@ export async function load(sources: Source[], signal: AbortSignal) {
         await seek(v, 1e7);
         await seek(v, 0);
       }
-      if (
-        !sources.some((x) => x.tracks && Object.values(x.tracks).includes(s.id))
-      )
-        v.indexed = await indexedPreview(b, s, v.duration);
+      if (standalone) v.indexed = await indexedPreview(b, s, v.duration);
       signal.throwIfAborted();
     }
     for (const s of sources) {
@@ -293,6 +305,7 @@ export async function paint(
   draw(ctx, v, edit, t);
 }
 // Both preview and recording use the decoded media clock. Pause the encoder at cuts.
+const transports = new WeakMap<Deck, AbortSignal>();
 export async function play(
   deck: Deck,
   ctx: CanvasRenderingContext2D,
@@ -305,7 +318,11 @@ export async function play(
 ) {
   const total = duration(edit.clips);
   let base = 0;
-  const stop = () => deck.forEach((v) => v.pause());
+  signal.throwIfAborted();
+  transports.set(deck, signal);
+  const stop = () => {
+    if (transports.get(deck) === signal) deck.forEach((v) => v.pause());
+  };
   signal.addEventListener("abort", stop, { once: true });
   try {
     if (!outputGain)
@@ -440,6 +457,7 @@ export async function play(
   } finally {
     signal.removeEventListener("abort", stop);
     stop();
+    if (transports.get(deck) === signal) transports.delete(deck);
     pausePreview(deck, signal);
   }
 }

@@ -4,10 +4,11 @@ import type { PointerEvent } from "react";
 import type { Source, Clip, Edit } from "./contracts.ts";
 import { arrange, duration, fmt, locate } from "./model.ts";
 import { decoded } from "./render.ts";
+import type { Player } from "./render.ts";
 import type { Deck } from "./render.ts";
 import { event, seek } from "./store.ts";
 
-async function frames(src: string, s: Source, signal: AbortSignal) {
+async function frames(player: Player, s: Source, signal: AbortSignal) {
   const v = document.createElement("video"),
     canvas = document.createElement("canvas");
   canvas.width = 144;
@@ -17,26 +18,40 @@ async function frames(src: string, s: Source, signal: AbortSignal) {
   v.muted = true;
   v.playsInline = true;
   v.preload = "auto";
-  // Borrow the already-open object URL. Never seek the playback element here.
-  v.src = src;
+  // Never seek the playback element or disturb its sequential decoder.
+  const reader = player.indexed?.thumbnails();
   try {
-    await event(v, "loadeddata");
-    const scale = Math.max(
-      canvas.width / v.videoWidth,
-      canvas.height / v.videoHeight,
-    );
-    const w = v.videoWidth * scale,
-      h = v.videoHeight * scale;
+    if (!reader) {
+      v.src = player.src;
+      await event(v, "loadeddata");
+    }
+    const scale = Math.max(canvas.width / s.width, canvas.height / s.height);
+    const w = s.width * scale,
+      h = s.height * scale;
     for (let i = 0; i < 12; i++) {
       signal.throwIfAborted();
-      await seek(v, ((i + 0.5) / 12) * s.duration);
-      ctx.drawImage(v, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      const at = ((i + 0.5) / 12) * s.duration;
+      if (!reader) await seek(v, at);
+      const picture = reader ? await reader.at(at) : v;
+      signal.throwIfAborted();
+      if (picture)
+        ctx.drawImage(
+          picture,
+          (canvas.width - w) / 2,
+          (canvas.height - h) / 2,
+          w,
+          h,
+        );
+      else ctx.clearRect(0, 0, canvas.width, canvas.height);
       urls.push(canvas.toDataURL("image/jpeg", 0.69));
     }
     return urls;
   } finally {
-    v.removeAttribute("src");
-    v.load();
+    if (reader) reader.close();
+    else {
+      v.removeAttribute("src");
+      v.load();
+    }
   }
 }
 async function envelope(s: Source) {
@@ -203,7 +218,7 @@ export function Timeline({
         const s = get(id),
           v = deck.get(id);
         if (s.width && v && !strips[id]) {
-          const result = await frames(v.src, s, scope.signal).catch(() => []);
+          const result = await frames(v, s, scope.signal).catch(() => []);
           if (scope.signal.aborted) return;
           images((old) => ({ ...old, [id]: result }));
         }

@@ -1,20 +1,56 @@
 import { alphaCapture, BlobReader, packetCounts } from "./demux.ts";
 import { WebmWriter } from "./matroska.ts";
+import { FrameReader } from "./frames.ts";
+import type { Source } from "./contracts.ts";
 import { smallSource } from "./pcm.ts";
 
 // Playback-only WebKit with GStreamer cannot safely probe VP8+alpha captures.
 // Use the same opaque colour stream as precise export. This temporary view is
 // never stored, shared or returned as an original. Avoid buffering big inputs.
-export async function previewMedia(blob: Blob) {
-  if (globalThis.MediaRecorder || !/^video\/webm\b/i.test(blob.type))
-    return blob;
+export async function indexedCapture(blob: Blob) {
+  if (globalThis.MediaRecorder) return;
   const info = await alphaCapture(blob).catch(() => undefined);
-  if (!info) return blob;
+  if (!info) return;
   if (blob.size > smallSource.bytes || info.ms > smallSource.seconds * 1000)
     throw Error(
       "Open large VP8 recordings with transparency in Chrome or Firefox.",
     );
-  return opaquePreview(blob, info);
+  return info;
+}
+
+// Keep these captures away from the native media demuxer, including the
+// initial poster. GStreamer can also reject a perfectly valid composite
+// blob while seeking. Read a real picture directly from its packet index.
+export async function indexedPoster(blob: Blob, source: Source) {
+  const info = await indexedCapture(blob);
+  if (!info) return;
+  const reader = await FrameReader.open(blob);
+  try {
+    const picture = await reader?.at(Math.min(0.7, info.ms * 0.00015));
+    if (!picture)
+      throw Error("Cannot decode this VP8 picture. Try Chrome or Firefox.");
+    source.width = picture.videoWidth;
+    source.height = picture.videoHeight;
+    source.duration = info.ms / 1000;
+    const canvas = document.createElement("canvas");
+    canvas.width = 480;
+    canvas.height = Math.max(
+      1,
+      Math.round((480 * source.height) / source.width),
+    );
+    canvas
+      .getContext("2d")!
+      .drawImage(picture, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.8);
+  } finally {
+    reader?.close();
+  }
+}
+
+// The waveform decoder and linked media still need a whole container.
+export async function previewMedia(blob: Blob) {
+  const info = await indexedCapture(blob);
+  return info ? opaquePreview(blob, info) : blob;
 }
 
 export async function opaquePreview(

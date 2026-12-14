@@ -120,7 +120,7 @@ export async function inspectTimeline(
     const t = (total * i) / count,
       { clip, at } = locate(edit.clips, t);
     const v = deck.get(clip.source)!;
-    if (v.videoWidth) {
+    if (v.videoWidth || v.indexed) {
       await sampleFrame(v, at, ctx, signal);
       const now = ctx.getImageData(0, 0, w, h).data;
       if (previous && last === clip.id) {

@@ -60,6 +60,9 @@ export class IndexedPreview {
     this.tail = next.catch(() => {});
     return next;
   }
+  thumbnails() {
+    return this.video.fork();
+  }
   close() {
     this.closed = true;
     this.video.close();
@@ -118,9 +121,17 @@ export class IndexedPreview {
       signal.throwIfAborted();
       start();
       const origin = context.currentTime;
+      let previous = 0;
+      let last = performance.now();
       while (!signal.aborted) {
         const now = context.currentTime - origin;
-        if (now >= to - from) return;
+        if (now !== previous) {
+          previous = now;
+          last = performance.now();
+        }
+        if (performance.now() - last > 10000)
+          throw Error("Audio playback stalled. Check your output device.");
+        if (now >= to - from && queued >= samples) return;
         if (queued < samples && queued / rate <= now + 0.25) {
           if (queued) next = await chunk();
           signal.throwIfAborted();
@@ -141,7 +152,17 @@ export class IndexedPreview {
         }
         const at = from + context.currentTime - origin;
         if (at < to) await this.paint(at, signal, (frame) => draw(frame, at));
-        await new Promise<void>((done) => requestAnimationFrame(() => done()));
+        await new Promise<void>((done) => {
+          const id = requestAnimationFrame(() => {
+            signal.removeEventListener("abort", cancel);
+            done();
+          });
+          const cancel = () => {
+            cancelAnimationFrame(id);
+            done();
+          };
+          signal.addEventListener("abort", cancel, { once: true });
+        });
       }
       signal.throwIfAborted();
     } finally {

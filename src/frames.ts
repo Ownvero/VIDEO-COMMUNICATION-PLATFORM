@@ -1,7 +1,7 @@
 // Sequential picture access for export. Decoding forward with WebCodecs
 // avoids the media element's per-seek decode from the previous keyframe, and
 // presentation timestamps select exactly the picture shown at each time.
-import { BlobReader, packetCounts, type AudioIndex } from "./demux.ts";
+import { BlobReader, videoIndex, type AudioIndex } from "./demux.ts";
 import { drainDecodeQueue, tick } from "./pcm.ts";
 
 export type Picture = VideoFrame & {
@@ -27,9 +27,7 @@ export class FrameReader {
   }
   static async open(blob: Blob) {
     if (!globalThis.VideoDecoder) return;
-    const { video } = await packetCounts(blob).catch(() => ({
-      video: undefined,
-    }));
+    const video = await videoIndex(blob).catch(() => undefined);
     if (!video?.count || !video.keys[0]) return;
     const config: VideoDecoderConfig = {
       codec: video.codec,
@@ -42,6 +40,11 @@ export class FrameReader {
       supported: false,
     }));
     return ok.supported ? new FrameReader(blob, video, config) : undefined;
+  }
+  // Share immutable packet metadata with the filmstrip. The decoder, byte
+  // window and current frame stay private to each consumer.
+  fork() {
+    return new FrameReader(this.packets.blob, this.index, this.config);
   }
   private reset(time: number) {
     if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
@@ -67,7 +70,9 @@ export class FrameReader {
         while (i > 0 && this.frames[i - 1].timestamp > f.timestamp) i--;
         this.frames.splice(i, 0, f);
       },
-      error: (e) => (this.failure = e),
+      error: (e) => {
+        if (this.decoder === decoder) this.failure = e;
+      },
     });
     decoder.configure(this.config);
     this.decoder = decoder;
@@ -122,6 +127,9 @@ export class FrameReader {
       )
     ) {
       if (this.failure) throw this.failure;
+      // During a long seek, only the latest picture up to the target is
+      // needed. Retaining a full decoded UHD GOP can exhaust GPU memory.
+      while (this.frames.length > 1) this.frames.shift()!.close();
       const before = this.frames.length;
       await this.feed();
       if (this.frames.length !== before) idle = 0;
