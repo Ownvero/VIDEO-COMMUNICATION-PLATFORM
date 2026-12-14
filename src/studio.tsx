@@ -1,7 +1,7 @@
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
 import { Transcription } from "./transcription.tsx";
-import { canRenderPrecisely, preciseMovie } from "./precise.ts";
+import { PreciseExport } from "./exportJobs.tsx";
 import { nativeExport } from "./nativeExport.ts";
 import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
@@ -95,17 +95,6 @@ function Export({ p, close }: { p: Project; close: () => void }) {
   const scope = useRef(new AbortController());
   const { error, run } = useEscapeError();
   useEffect(() => () => scope.current.abort(), []);
-  const [precise, offer] = useState(false);
-  useEffect(() => {
-    if (nativeStudio) return;
-    let alive = true;
-    void canRenderPrecisely(p).then((available) => {
-      if (alive) offer(available);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [p.edit]);
   const formats: Format[] = [];
   if (nativeStudio) {
     formats.push("MP4");
@@ -121,22 +110,7 @@ function Export({ p, close }: { p: Project; close: () => void }) {
       choose(f);
       try {
         let blob: Blob;
-        if (f === "Precise MP4") {
-          try {
-            blob = await preciseMovie(
-              p,
-              scope.current.signal,
-              () =>
-                confirm(
-                  "One or more clips have missing or unreadable sound. Export the entire movie without audio? Cancel to keep the mix and try a standard export.",
-                ),
-              update,
-            );
-          } catch (e) {
-            if (scope.current.signal.aborted) throw e;
-            throw Error(errorText(e) + " Try a standard video export instead.");
-          }
-        } else if (f === "ownvero") blob = await pack(p);
+        if (f === "ownvero") blob = await pack(p);
         else if (f === "SRT" || f === "VTT")
           blob = new Blob([subtitles(p.edit.cues, f === "SRT")], {
             type: "text/plain",
@@ -147,10 +121,7 @@ function Export({ p, close }: { p: Project; close: () => void }) {
           blob = await nativeExport(p, scope.current.signal, update);
         else blob = await render(p, f as Format, scope.current.signal, update);
         if (!scope.current.signal.aborted) {
-          download(
-            blob,
-            p.title + "." + (f === "Precise MP4" ? "mp4" : f.toLowerCase()),
-          );
+          download(blob, p.title + "." + f.toLowerCase());
           close();
         }
       } finally {
@@ -186,21 +157,10 @@ function Export({ p, close }: { p: Project; close: () => void }) {
               ))}
             </div>
             <small>
-              WAV requires decodable audio and up to 10 minutes. GIF is
-              available for clips up to 30 seconds.
+              WAV requires decodable audio. GIF is available for clips up to 30
+              seconds.
             </small>
-            {precise && (
-              <div className="stack tight">
-                <button onClick={() => start("Precise MP4")}>
-                  <Download />
-                  Precise MP4
-                </button>
-                <small>
-                  Renders each frame at 30 fps. Up to 60 seconds and 1080p. May
-                  take longer than playback.
-                </small>
-              </div>
-            )}
+            {!nativeStudio && <PreciseExport p={p} started={close} />}
             {p.edit.cues.length > 0 && (
               <div className="row">
                 <button onClick={() => start("SRT")}>SRT captions</button>

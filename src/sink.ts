@@ -115,3 +115,11 @@ export async function clearExports(keep: Set<string> = new Set()) {
     }
   return removed;
 }
+
+export async function removeExport(name: string) {
+  const root = await navigator.storage?.getDirectory?.().catch(() => undefined);
+  const folder = await root
+    ?.getDirectoryHandle(exportFolder)
+    .catch(() => undefined);
+  await folder?.removeEntry(name).catch(() => undefined);
+}

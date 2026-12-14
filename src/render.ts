@@ -11,6 +11,8 @@ import {
 } from "./model.ts";
 import type { Project, Source, Edit } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
+import { mixer } from "./mixer.ts";
+import { openSink } from "./sink.ts";
 import { mimeFor, release } from "./capture.ts";
 
 type Player = HTMLVideoElement & {
@@ -454,6 +456,8 @@ export async function decoded(s: Source) {
   const context = new OfflineAudioContext(2, 1, 44100);
   return context.decodeAudioData(await (await media(s)).arrayBuffer());
 }
+// PCM16 stereo at 44.1 kHz, mixed in one-second windows. Long mixes go to
+// disk-backed storage. The RIFF header limits the file to 4 GiB.
 async function wav(
   p: Project,
   signal: AbortSignal,
@@ -461,10 +465,13 @@ async function wav(
 ) {
   const rate = 44100,
     total = duration(p.edit.clips);
-  if (total > 600) throw Error("WAV export is limited to 10 minutes.");
-  const n = Math.ceil(total * rate),
-    buffer = new ArrayBuffer(44 + 4 * n),
-    view = new DataView(buffer);
+  const n = Math.ceil(total * rate);
+  if (44 + 4 * n > 0xffffffff)
+    throw Error(
+      "WAV is limited to 4 GiB, about 6 hours 45 minutes. Export the movie or split the timeline.",
+    );
+  const head = new ArrayBuffer(44),
+    view = new DataView(head);
   function str(i: number, s: string) {
     for (const c of s) view.setUint8(i++, c.charCodeAt(0));
   }
@@ -481,63 +488,42 @@ async function wav(
   u(32, 0x100004);
   str(36, "data");
   u(40, n * 4);
-  // Adjacent cuts of the same recording share decoded buffers.
-  const audioCache = new Map<string, Promise<AudioBuffer>>();
-  let offset = 0;
-  for (const c of p.edit.clips) {
-    signal.throwIfAborted();
-    const src = p.sources.find((s) => s.id === c.source)!;
-    const mix = p.edit.layout.mix ?? defaultMix;
-    const inputs = src.tracks
-      ? (
-          [
-            ["mic", mix.mic],
-            ["system", mix.system],
-          ] as const
-        ).flatMap(([role, gain]) => {
-          const s = p.sources.find((s) => s.id === src.tracks![role]);
-          return s ? [{ s, gain }] : [];
-        })
-      : [{ s: src, gain: 1 }];
-    if (!inputs.length) throw Error("No audio track on this source.");
-    const decodedInputs = await Promise.all(
-      inputs.map(async ({ s, gain }) => {
-        if (!audioCache.has(s.id)) {
-          if (audioCache.size >= 2)
-            audioCache.delete(audioCache.keys().next().value!);
-          audioCache.set(s.id, decoded(s));
-        }
-        return { audio: await audioCache.get(s.id)!, gain };
-      }),
-    ).catch(() => {
-      throw Error(
-        "Cannot decode audio. Check for an audio track and a source under 150 MB / 10 minutes.",
-      );
-    });
-    const end = offset + c.end - c.start;
-    for (let ch = 0; ch < 2; ch++) {
-      const signals = decodedInputs.map(({ audio, gain }) => ({
-        data: audio.getChannelData(Math.min(ch, audio.numberOfChannels - 1)),
-        gain,
-      }));
-      const skip = Math.round((c.start - offset) * rate);
-      for (let i = Math.round(offset * rate); i < Math.round(end * rate); i++) {
-        let value = 0;
-        for (const { data, gain } of signals)
-          value += (data[i + skip] || 0) * gain * p.edit.layout.gain;
-        view.setInt16(
-          44 + i * 4 + ch * 2,
-          Math.max(
-            -1,
-            Math.min(1, value * fadeGain(p.edit.layout.fade, i / rate, total)),
-          ) * 32767,
-          true,
-        );
-      }
-    }
-    offset = end;
-    progress(offset / total);
+  const mix = mixer(p, rate, media);
+  try {
+    await mix.probe();
+  } catch (e) {
+    mix.close();
+    throw Error(
+      "Cannot decode audio. " +
+        (e instanceof Error ? e.message : "Check that the clips have sound."),
+    );
   }
-  signal.throwIfAborted();
-  return new Blob([buffer], { type: "audio/wav" });
+  const sink = await openSink(
+    "wav-" + crypto.randomUUID(),
+    n * 4 > 64 * 1024 ** 2,
+  );
+  try {
+    sink.write(new Uint8Array(head));
+    for (let at = 0; at < n;) {
+      signal.throwIfAborted();
+      const count = Math.min(rate, n - at);
+      const [l, r] = await mix.next(count);
+      const pcm = new Int16Array(count * 2);
+      for (let i = 0; i < count; i++) {
+        pcm[2 * i] = Math.trunc(Math.max(-1, Math.min(1, l[i])) * 32767);
+        pcm[2 * i + 1] = Math.trunc(Math.max(-1, Math.min(1, r[i])) * 32767);
+      }
+      sink.write(new Uint8Array(pcm.buffer));
+      await sink.drain(32 * 1024 ** 2);
+      at += count;
+      progress(at / n);
+    }
+    signal.throwIfAborted();
+    return new Blob([await sink.finish()], { type: "audio/wav" });
+  } catch (e) {
+    await sink.discard();
+    throw e;
+  } finally {
+    mix.close();
+  }
 }

@@ -14,44 +14,21 @@ test("frame-by-frame MP4 keeps trimmed frame order, sound, time and masks after 
     .first()
     .setInputFiles("tests/native-fixture.mp4");
   await expect(button("Play")).toBeEnabled();
-  const supported = await page.evaluate(async () => {
-    if (
-      !globalThis.AudioEncoder ||
-      !globalThis.VideoEncoder ||
-      !globalThis.AudioDecoder
-    )
-      return false;
-    const ac = {
-      codec: "mp4a.40.2",
-      numberOfChannels: 2,
-      sampleRate: 44100,
-      bitrate: 160000,
-    };
-    return (
-      (await AudioEncoder.isConfigSupported(ac)).supported &&
-      (await AudioDecoder.isConfigSupported(ac)).supported &&
-      (
-        await VideoEncoder.isConfigSupported({
-          codec: "avc1.420028",
-          width: 320,
-          height: 180,
-          bitrate: 8000000,
-          framerate: 30,
-          latencyMode: "realtime",
-          avc: { format: "avc" },
-        })
-      ).supported
-    );
-  });
-  if (!supported) {
-    await click("Export");
-    await expect(button("Precise MP4")).toHaveCount(0);
+  await click("Export");
+  const plan = page.locator(".precise .plan");
+  await expect(plan).not.toContainText("Checking");
+  if (await button("Precise MP4").isDisabled()) {
     test.info().annotations.push({
       type: "capability",
-      description: "WebCodecs AVC or AAC unavailable. Checked fallback.",
+      description:
+        "Frame-accurate MP4 unavailable: " + (await plan.innerText()),
     });
     return;
   }
+  test
+    .info()
+    .annotations.push({ type: "plan", description: await plan.innerText() });
+  await page.keyboard.press("Escape");
   await page.getByLabel("Trim start", { exact: true }).fill("0.12");
   await page.getByLabel("Playhead", { exact: true }).fill("0.88");
   await click("Split");
@@ -59,20 +36,25 @@ test("frame-by-frame MP4 keeps trimmed frame order, sound, time and masks after 
   await click("Add privacy mask");
   await click("Export");
   await click("Precise MP4");
+  // The dialog closes and the export continues in the tray.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await click("Cancel export");
-  await click("Export");
-  const file = page.waitForEvent("download", { timeout: 20000 });
-  await click("Precise MP4");
+  await expect(page.getByText("Cancelled. Nothing was saved.")).toBeVisible();
+  const file = page.waitForEvent("download", { timeout: 30000 });
+  await click("Export again");
   const result = await Promise.race([
     file,
     page
-      .getByRole("alert")
+      .locator(".exportJob .error")
       .first()
-      .waitFor({ timeout: 21000 })
+      .waitFor({ timeout: 31000 })
       .then(async () => {
-        throw Error(await page.getByRole("alert").first().innerText());
+        throw Error(
+          await page.locator(".exportJob .error").first().innerText(),
+        );
       }),
   ]);
+  await expect(page.getByText("Checks passed")).toBeVisible();
   const mp4 = await readFile(await result.path());
   expect(mp4.toString("ascii", 4, 8)).toEqual("ftyp");
   expect(mp4.indexOf(Buffer.from("moov"))).toBeLessThan(
@@ -136,41 +118,6 @@ test("silent camera export requires explicit consent before dropping the audio t
   const button = (name) => page.getByRole("button", { name, exact: true });
   const click = (name) => button(name).click();
   await page.goto("/");
-  if (
-    !(await page.evaluate(
-      async () =>
-        globalThis.AudioEncoder &&
-        globalThis.AudioDecoder &&
-        globalThis.VideoEncoder &&
-        (
-          await AudioEncoder.isConfigSupported({
-            codec: "mp4a.40.2",
-            numberOfChannels: 2,
-            sampleRate: 44100,
-            bitrate: 160000,
-          })
-        ).supported &&
-        (
-          await VideoEncoder.isConfigSupported({
-            codec: "avc1.420028",
-            width: 1920,
-            height: 1080,
-            bitrate: 8000000,
-            framerate: 30,
-            latencyMode: "realtime",
-            avc: { format: "avc" },
-          })
-        ).supported,
-    ))
-  ) {
-    test
-      .info()
-      .annotations.push({
-        type: "capability",
-        description: "H.264/AAC unavailable",
-      });
-    return;
-  }
   await page.getByLabel("Recording mode").selectOption("Camera");
   await click("Start recording");
   await expect(button("Mark chapter")).toBeEnabled({ timeout: 15000 });
@@ -178,6 +125,14 @@ test("silent camera export requires explicit consent before dropping the audio t
   await page.getByRole("button", { name: /^Stop/ }).click();
   await expect(button("Play")).toBeEnabled({ timeout: 15000 });
   await click("Export");
+  await expect(page.locator(".precise .plan")).not.toContainText("Checking");
+  if (await button("Precise MP4").isDisabled()) {
+    test.info().annotations.push({
+      type: "capability",
+      description: await page.locator(".precise .plan").innerText(),
+    });
+    return;
+  }
   let message = "";
   page.once("dialog", async (d) => {
     message = d.message();
@@ -189,4 +144,6 @@ test("silent camera export requires explicit consent before dropping the audio t
   expect(message).toContain("without audio");
   expect(movie.includes(Buffer.from("avc1"))).toBe(true);
   expect(movie.includes(Buffer.from("mp4a"))).toBe(false);
+  expect(movie.includes(Buffer.from("dOps"))).toBe(false);
+  expect(movie.includes(Buffer.from("soun"))).toBe(false);
 });

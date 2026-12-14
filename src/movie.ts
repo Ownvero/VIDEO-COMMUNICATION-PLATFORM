@@ -388,11 +388,13 @@ export class MovieWriter {
     const mdat = large
       ? join(u32(1), text("mdat"), words([this.bytes + 16], 8))
       : join(u32(this.bytes + 8), text("mdat"));
-    let wide = false;
-    let base = ftyp.length + index(0, wide).length + mdat.length;
-    if (base + this.bytes > max) {
-      wide = true;
-      base = ftyp.length + index(0, wide).length + mdat.length;
+    // Measure with 64-bit offsets (valid for any size), then use 32-bit
+    // offsets whenever the whole file still fits below 4 GiB.
+    let wide = true;
+    let base = ftyp.length + index(0, true).length + mdat.length;
+    if (base + this.bytes <= max) {
+      wide = false;
+      base = ftyp.length + index(0, false).length + mdat.length;
     }
     return join(ftyp, index(base, wide), mdat);
   }

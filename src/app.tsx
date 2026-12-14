@@ -1,5 +1,7 @@
 import "./styles.css";
 import { createRoot } from "react-dom/client";
+import { ExportJobs } from "./exportJobs.tsx";
+import { nativeStudio } from "./runtime.ts";
 import { useState, useEffect, useRef } from "react";
 import {
   Archive,
@@ -1071,7 +1073,14 @@ const token = location.pathname.match(/^\/s\/([\w-]{32})\/?$/)?.[1];
 document.documentElement.dataset.theme =
   localStorage.getItem("theme") || "light";
 createRoot(document.getElementById("root")!).render(
-  token ? <Viewer token={token} /> : <App />,
+  token ? (
+    <Viewer token={token} />
+  ) : (
+    <>
+      <App />
+      {!nativeStudio && <ExportJobs />}
+    </>
+  ),
 );
 if ("serviceWorker" in navigator && !extension && !token)
   void navigator.serviceWorker.register("/sw.js").catch(() => {});
