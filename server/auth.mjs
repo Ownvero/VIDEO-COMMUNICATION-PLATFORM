@@ -50,6 +50,16 @@ export async function verify(password, stored) {
 }
 
 export function config(env = process.env) {
+  if (
+    (env.MEDIA_STORAGE &&
+      (env.MEDIA_STORAGE !== "filesystem" || env.MEDIA_S3_FILE)) ||
+    Object.keys(env).some(
+      (key) => key.startsWith("MEDIA_S3_") && key !== "MEDIA_S3_FILE",
+    )
+  )
+    throw Error(
+      "Legacy MEDIA_STORAGE and MEDIA_S3_* settings detected. Import previous media offline before switching to MEDIA_S3_FILE. See docs/rc3-staging.md.",
+    );
   const port = Number(env.PORT ?? 4173);
   const host = env.HOST || "127.0.0.1";
   const publicOrigin = env.PUBLIC_ORIGIN ? new URL(env.PUBLIC_ORIGIN) : null;

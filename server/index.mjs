@@ -10,6 +10,7 @@ import { localTranscription } from "./transcription.mjs";
 import { react, decide, history, reviewDetails } from "./review.mjs";
 import { downloads } from "./downloads.mjs";
 import { createServer } from "node:http";
+import { once } from "node:events";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { resolve, extname } from "node:path";
@@ -118,25 +119,31 @@ async function media(req, res, store, row, download) {
     throw new RequestError(416, "Invalid byte range.");
   }
   const { start, end } = range;
-  if (req.headers.range)
+  const sendHeaders = () => {
+    if (req.headers.range)
+      res.setHeader(
+        "Content-Range",
+        "bytes " + start + "-" + end + "/" + row.size,
+      );
+    if (download)
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="ownvero.' + row.mime.split("/")[1] + '"',
+      );
     res.setHeader(
-      "Content-Range",
-      "bytes " + start + "-" + end + "/" + row.size,
+      "Content-Security-Policy",
+      "default-src 'none'; sandbox; frame-ancestors 'none'",
     );
-  if (download)
-    res.setHeader(
-      "Content-Disposition",
-      'attachment; filename="ownvero.' + row.mime.split("/")[1] + '"',
-    );
-  res.setHeader(
-    "Content-Security-Policy",
-    "default-src 'none'; sandbox; frame-ancestors 'none'",
-  );
-  res.writeHead(req.headers.range ? 206 : 200, {
-    "Content-Type": row.mime,
-    "Content-Length": end - start + 1,
-  });
-  if (req.method === "HEAD") return res.end();
+    res.writeHead(req.headers.range ? 206 : 200, {
+      "Content-Type": row.mime,
+      "Content-Length": end - start + 1,
+    });
+  };
+  if (req.method === "HEAD") {
+    sendHeaders();
+    return res.end();
+  }
+  if (res.destroyed) return;
   const file = store.storage.stream(row, store.path(row.id), range);
   if (!store.streams.has(row.id)) store.streams.set(row.id, new Set());
   const streams = store.streams.get(row.id);
@@ -149,9 +156,29 @@ async function media(req, res, store, row, download) {
           Math.max(0, remaining),
         )
       : null;
+  const cancel = () => {
+    if (!res.writableFinished) file.destroy(new Error("Viewer disconnected"));
+  };
+  res.once("close", cancel);
   try {
+    if (row.remote) {
+      // Do not commit a successful response until the first range has
+      // arrived and, for encrypted media, its first GCM tag is verified.
+      try {
+        await once(file, "readable");
+        if (!file.readableLength) throw Error("Empty range.");
+      } catch {
+        throw new RequestError(
+          503,
+          "Media storage unavailable. Retry shortly.",
+        );
+      }
+    }
+    sendHeaders();
     await pipeline(file, res);
   } finally {
+    res.off("close", cancel);
+    if (!file.destroyed) file.destroy();
     clearTimeout(timer);
     streams.delete(file);
     if (!streams.size) store.streams.delete(row.id);
@@ -258,13 +285,16 @@ async function request(req, res, auth, store, releases, speech) {
   const stage = /^\/api\/staging(?:\/([\w-]{32})(?:\/(seal|publish))?)?$/.exec(
     path,
   );
-  if (stage) {
-    requirePublisher();
+  function requireRecordingAccount() {
     check(
       req.headers["staging-owner"] === user.workspace + "/" + user.actor,
       403,
       "Recording account changed. Sign in to the original account.",
     );
+  }
+  if (stage) {
+    requirePublisher();
+    requireRecordingAccount();
     const [, id, action] = stage;
     if (method === "POST") {
       if (!id || action === "publish") auth.rateLimit(req, "create", 60);
@@ -304,6 +334,7 @@ async function request(req, res, auth, store, releases, speech) {
   }
   if (method === "POST" && path === "/api/uploads") {
     requirePublisher();
+    if (req.headers["staging-owner"] !== undefined) requireRecordingAccount();
     auth.rateLimit(req, "create", 60);
     const body = await input(req, 2 * 1024 * 1024);
     requirePublisher();

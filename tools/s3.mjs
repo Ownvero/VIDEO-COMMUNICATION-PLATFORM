@@ -67,7 +67,7 @@ export class S3Storage {
     this.#session = sessionToken;
   }
 
-  async #request(key, method, { body, range, signal } = {}) {
+  async #request(key, method, { body, range, signal, etag } = {}) {
     const path = "/" + this.#bucket + "/" + objectKey(key);
     const date = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
     const ymd = date.slice(0, 8);
@@ -79,6 +79,7 @@ export class S3Storage {
     };
     if (this.#session) headers["x-amz-security-token"] = this.#session;
     if (range) headers.range = range;
+    if (etag) headers["if-match"] = etag;
     if (body) {
       headers["content-type"] = "application/octet-stream";
       headers["if-none-match"] = "*";
@@ -156,21 +157,25 @@ export class S3Storage {
 
   // A server ignoring Range must not shift bytes or turn a small seek into a
   // full-object download. Sign the range and verify the exact returned interval.
-  async *read(key, start, end, size, signal) {
+  async *read(key, start, end, size, signal, etag) {
     if (
       ![start, end, size].every(Number.isSafeInteger) ||
       start < 0 ||
       start > end ||
       end >= size ||
-      size > maxBytes
+      end - start + 1 > maxBytes ||
+      size > (etag ? 20 * 2 ** 30 : maxBytes) ||
+      (etag !== undefined && !/^"[a-zA-Z0-9._-]{1,256}"$/.test(etag))
     )
       throw Error("Invalid S3 byte range.");
     const response = await this.#request(key, "GET", {
       range: "bytes=" + start + "-" + end,
+      etag,
       signal,
     });
     let remaining = end - start + 1;
     if (
+      (etag && response.headers.get("etag") !== etag) ||
       response.headers.get("content-range") !==
         "bytes " + start + "-" + end + "/" + size ||
       Number(response.headers.get("content-length")) !== remaining ||
@@ -185,6 +190,21 @@ export class S3Storage {
       yield part;
     }
     if (remaining !== 0) throw Error("Truncated S3 range.");
+  }
+
+  // Import large single-object recordings via version-pinned, bounded reads.
+  // ETags are opaque version identifiers, never interpreted as file hashes.
+  async version(key, size) {
+    const response = await this.#request(key, "HEAD");
+    const etag = response.headers.get("etag");
+    if (
+      !etag ||
+      !/^"[a-zA-Z0-9._-]{1,256}"$/.test(etag) ||
+      Number(response.headers.get("content-length")) !== size ||
+      response.headers.has("content-encoding")
+    )
+      throw Error("Legacy media is missing a strong ETag or changed size.");
+    return etag;
   }
 
   async get(key) {

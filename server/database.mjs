@@ -223,3 +223,21 @@ export async function connect(options) {
     throw error;
   }
 }
+
+// The W4 preview used media_objects with single, sometimes multipart S3
+// objects. Never treat a missing migration as a disk-only installation.
+export async function legacyMedia(query, postgres) {
+  const table = await query(
+    postgres
+      ? "SELECT to_regclass('media_objects') AS name"
+      : "SELECT name FROM sqlite_master WHERE type='table' AND name='media_objects'",
+  ).get();
+  if (!table?.name) return null;
+  // Leave the preview tables intact for offline reconciliation.
+  await query(`CREATE TABLE IF NOT EXISTS media_imports (
+    upload TEXT PRIMARY KEY, sha256 TEXT NOT NULL, created BIGINT NOT NULL
+  )`).run();
+  return !!(await query(
+    "SELECT 1 FROM media_objects m WHERE NOT EXISTS (SELECT 1 FROM media_imports i WHERE i.upload=m.upload) LIMIT 1",
+  ).get());
+}

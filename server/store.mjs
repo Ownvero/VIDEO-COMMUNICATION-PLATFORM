@@ -17,7 +17,7 @@ import { MediaStorage } from "./storage.mjs";
 import { FileSource } from "./files.mjs";
 import { ensureStaging, Staging } from "./staging.mjs";
 import { ensureJobs, PublicationJobs } from "./jobs.mjs";
-import { connect } from "./database.mjs";
+import { connect, legacyMedia } from "./database.mjs";
 import { mkdirSync } from "node:fs";
 import { statfs, rm } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -84,6 +84,10 @@ export class Store {
     this.db = await connect(this.options);
     this.query = this.db.query;
     this.atomic = this.db.atomic;
+    if (await legacyMedia(this.query, this.options.postgres))
+      throw Error(
+        "Legacy S3 recordings detected. Stop the service and run tools/import-media.mjs on an offline copy. See docs/rc3-staging.md.",
+      );
     await this.atomic(ensureReviews);
     await this.atomic(ensureJobs);
     await this.atomic(ensureStaging);

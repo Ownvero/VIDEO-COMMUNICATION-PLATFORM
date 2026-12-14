@@ -268,6 +268,12 @@ test("Staging binds workspace, actor and account even for owners and retries", a
   const start = (send, body = create, headers = request) =>
     send("/api/staging", "POST", body, undefined, headers);
   assert.equal((await start(ana, create, mismatched)).status, 403);
+  // A normal upload can also be a fallback for an interrupted recording.
+  assert.equal(
+    (await ana("/api/uploads", "POST", source, undefined, mismatched)).status,
+    403,
+  );
+  assert.equal((await ana("/api/uploads", "POST", source)).status, 200);
   assert.equal((await start(ana, create, { "Staging-Owner": "" })).status, 403);
   assert.equal((await start(reviewer)).status, 403);
   const begin = await Promise.all([start(ana), start(ana)]);

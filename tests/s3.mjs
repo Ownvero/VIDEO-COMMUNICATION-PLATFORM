@@ -511,6 +511,21 @@ if (process.env.TEST_RCLONE) {
       { start: 0, end: 0 },
     );
     await assert.rejects(source.next(), /authentication failed/);
+    await serve(
+      root,
+      async (_api, origin) => {
+        const response = await fetch(
+          origin + "/api/shares/" + token + "/media",
+          { headers: { Range: "bytes=0-0" } },
+        );
+        assert.equal(response.status, 503);
+        assert.equal(response.headers.has("content-range"), false);
+        assert.deepEqual(await response.json(), {
+          error: "Media storage unavailable. Retry shortly.",
+        });
+      },
+      env,
+    );
     await assert.rejects(
       backup(vault, backupKey, root, undefined, env.MEDIA_S3_FILE),
       /authentication failed/,
@@ -519,3 +534,110 @@ if (process.env.TEST_RCLONE) {
     await assert.rejects(bucket.get(object), /404/);
   });
 }
+
+test("Preview S3 credentials cannot silently select the local backend", () => {
+  assert.throws(() => config({ MEDIA_STORAGE: "s3" }), /Import previous media/);
+  assert.throws(
+    () => config({ MEDIA_S3_SECRET_KEY: "never-print-this" }),
+    /Import previous media/,
+  );
+  assert.throws(
+    () => config({ MEDIA_STORAGE: "filesystem", MEDIA_S3_FILE: "media.json" }),
+    /Import previous media/,
+  );
+  assert.equal(config({ MEDIA_STORAGE: "filesystem" }).mediaS3, undefined);
+});
+
+if (process.env.TEST_RCLONE)
+  test("W4 single-object import preserves tokens, pins each range and rejects unsafe retries", async (t) => {
+    const { importMedia } = await import("../tools/import-media.mjs");
+    const { DatabaseSync } = await import("node:sqlite");
+    const { base, options } = await rclone(t);
+    const data = join(base, "offline"),
+      credentials = join(base, "legacy.json");
+    await writeFile(credentials, JSON.stringify(options), { mode: 0o600 });
+    const movie = await readFile(
+      new URL("./server-colours.mp4", import.meta.url),
+    );
+    const padding = randomBytes(16 * 1024 * 1024);
+    padding.writeUInt32BE(padding.length);
+    padding.write("free", 4);
+    const bytes = Buffer.concat([movie, padding]);
+    const { id, token } = await serve(data, async (api) => {
+      const { id } = await api.stage(new Blob([bytes], { type: "video/mp4" }), {
+        title: "Previous release",
+        duration: 0.3,
+        download: true,
+      });
+      return { id, token: (await api.complete(id)).token };
+    });
+    const location = "custom/folder/" + id;
+    const media = join(data, "media", id + ".bin");
+    const object = join(base, "objects", options.bucket, location);
+    await mkdir(join(object, ".."), { recursive: true });
+    await writeFile(object, bytes);
+    const catalogue = join(data, "catalog.sqlite");
+    const db = new DatabaseSync(catalogue);
+    db.exec(`CREATE TABLE media_objects(
+    upload TEXT PRIMARY KEY, location TEXT NOT NULL, multipart TEXT, parts INTEGER NOT NULL DEFAULT 0,
+    flushed INTEGER NOT NULL DEFAULT 0, assembled INTEGER NOT NULL DEFAULT 0)`);
+    db.prepare("INSERT INTO media_objects(upload,location) VALUES(?,?)").run(
+      id,
+      location,
+    );
+    db.close();
+    const input = { data, credentials, env: {} };
+    await assert.rejects(
+      serve(data, () => {}),
+      /Legacy S3 recordings/,
+    );
+    await assert.rejects(importMedia(input), /Finish pending uploads/);
+    const ready = new DatabaseSync(catalogue);
+    ready.exec("UPDATE media_objects SET assembled=1");
+    ready.close();
+    assert.deepEqual(await importMedia(input), {
+      recordings: 1,
+      bytes: bytes.length,
+      imported: 0,
+    });
+    await assert.rejects(
+      serve(data, () => {}),
+      /Legacy S3 recordings/,
+    );
+    const bucket = new S3Storage(options);
+    const etag = await bucket.version(location, bytes.length);
+    const changed = Buffer.from(bytes);
+    changed[changed.length - 1] ^= 1;
+    await writeFile(object, changed);
+    await assert.rejects(
+      bucket.read(location, 0, 1, bytes.length, undefined, etag).next(),
+      /HTTP 412|Incorrect S3 byte range/,
+    );
+    await assert.rejects(
+      importMedia({ ...input, apply: true }),
+      /Local and source recordings differ/,
+    );
+    assert.deepEqual(await readFile(media), bytes);
+    await writeFile(object, bytes);
+    await rm(media);
+    assert.deepEqual(await importMedia({ ...input, apply: true }), {
+      recordings: 1,
+      bytes: bytes.length,
+      imported: 1,
+    });
+    assert.deepEqual(await importMedia({ ...input, apply: true }), {
+      recordings: 0,
+      bytes: 0,
+      imported: 0,
+    });
+    await serve(data, async (api) => {
+      assert.equal((await api.get(token)).title, "Previous release");
+      assert.deepEqual(
+        Buffer.from(await (await api.download(token)).arrayBuffer()),
+        bytes,
+      );
+      await api.revoke(token);
+    });
+    await assert.rejects(readFile(media), { code: "ENOENT" });
+    assert.deepEqual(await readFile(object), bytes);
+  });
