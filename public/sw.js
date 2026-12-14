@@ -3,6 +3,7 @@ const name = "ownvero-__REVISION__";
 const shell = [
   "/",
   "/app.js",
+  "/audio-worklet.js",
   "/app.css",
   "/icon.svg",
   "/manifest.webmanifest",

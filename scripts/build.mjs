@@ -10,6 +10,14 @@ import {
 import { createHash } from "node:crypto";
 await rm("dist", { recursive: true, force: true });
 await cp("public", "dist", { recursive: true });
+await build({
+  entryPoints: ["src/audioWorklet.ts"],
+  bundle: true,
+  outfile: "dist/audio-worklet.js",
+  target: "es2022",
+  format: "esm",
+  minify: true,
+});
 const result = await build({
   metafile: true,
   define: { __OWNVERO_MAC__: "false" },

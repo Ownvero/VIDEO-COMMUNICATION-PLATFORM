@@ -54,6 +54,7 @@ try {
   for (const file of [
     "index.html",
     "app.js",
+    "audio-worklet.js",
     "app.css",
     "icon.svg",
     "lens.webp",

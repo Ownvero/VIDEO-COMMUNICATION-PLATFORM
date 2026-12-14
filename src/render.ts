@@ -12,6 +12,7 @@ import {
 import type { Project, Source, Edit } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
 import { mixer } from "./mixer.ts";
+import { preview, disposePreview, pausePreview, route } from "./liveAudio.ts";
 import { openSink } from "./sink.ts";
 import { mimeFor, release } from "./capture.ts";
 
@@ -40,13 +41,15 @@ async function position(v: Player, t: number) {
 }
 export async function load(sources: Source[], signal: AbortSignal) {
   const deck: Deck = new Map();
-  const dispose = () =>
+  const dispose = () => {
+    disposePreview(deck);
     deck.forEach((v) => {
       v.pause();
       URL.revokeObjectURL(v.src);
       v.removeAttribute("src");
       v.load();
     });
+  };
   signal.addEventListener("abort", dispose, { once: true });
   try {
     for (const s of sources) {
@@ -250,6 +253,8 @@ export async function play(
   const stop = () => deck.forEach((v) => v.pause());
   signal.addEventListener("abort", stop, { once: true });
   try {
+    if (!outputGain)
+      outputGain = await preview(deck, edit.layout.effects, signal);
     for (const c of edit.clips) {
       const end = base + c.end - c.start;
       if (start >= end) {
@@ -329,6 +334,7 @@ export async function play(
   } finally {
     signal.removeEventListener("abort", stop);
     stop();
+    pausePreview(deck, signal);
   }
 }
 export function original(p: Project) {
@@ -406,7 +412,7 @@ export async function render(
     const dest = context.createMediaStreamDestination();
     const gain = context.createGain();
     gain.gain.value = edit.layout.fade ? 0 : edit.layout.gain;
-    gain.connect(dest);
+    await route(context, gain, dest, edit.layout.effects, scope.signal);
     for (const v of deck.values())
       context.createMediaElementSource(v).connect(gain);
     stream.addTrack(dest.stream.getAudioTracks()[0]);

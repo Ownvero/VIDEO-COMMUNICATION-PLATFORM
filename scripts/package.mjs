@@ -84,6 +84,7 @@ const shell = [
   "index.html",
   "app.css",
   "app.js",
+  "audio-worklet.js",
   "icon.svg",
   "lens.webp",
   "lesson-0.webp",
