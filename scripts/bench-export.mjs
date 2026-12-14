@@ -1081,8 +1081,7 @@ try {
         { ...exporter.defaultPreset, height: 1080 },
         () => false,
       );
-      p.title = "Newer edit";
-      await store.save(p);
+      await store.saveEdit({ ...p, title: "Newer edit" }, [], p);
       return id;
     });
     await owner.waitForFunction(

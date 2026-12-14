@@ -8,6 +8,7 @@ import {
   get,
   inspect,
   media,
+  type Pending,
   save,
 } from "../../../src/store.ts";
 import { project } from "../../../src/model.ts";
@@ -36,7 +37,8 @@ async function openTake() {
     chunks: 0,
   };
   // Clear an incomplete first import of this movie only. Originals are read-only.
-  await discard(source);
+  const pending = await get<Pending>("pending", key);
+  if (pending) await discard(pending.source);
   try {
     progress.max = record.bytes;
     while (source.bytes < record.bytes) {

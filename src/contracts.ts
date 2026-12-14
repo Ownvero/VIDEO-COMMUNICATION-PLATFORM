@@ -59,6 +59,7 @@ export type Source = {
   height: number;
   duration: number;
   chunks: number;
+  storedBytes?: number; // preserved raw size when recovery excluded a partial trailing block
   bytes: number;
 };
 export type Version = { name: string; created: number; edit: Edit };

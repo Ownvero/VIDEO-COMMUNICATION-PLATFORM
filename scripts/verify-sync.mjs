@@ -401,6 +401,24 @@ if (import.meta.main) {
       30,
       [32 / 30, 61 / 30, 92 / 30],
     );
+    // Odd frame numbers at 60 Hz exercise timestamps that a 30 Hz
+    // renderer would round away. Include a 24 Hz non-integer tick grid.
+    const fast = join(dir, "fast60.webm");
+    makeCleanFixture(
+      fast,
+      ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-c:a", "libopus"],
+      6,
+      60,
+      [61 / 60, 149 / 60, 301 / 60],
+    );
+    const film = join(dir, "film24.mp4");
+    makeCleanFixture(
+      film,
+      ["-c:v", "libx264", "-profile:v", "main", "-bf", "2", "-c:a", "aac"],
+      6,
+      24,
+      [25 / 24, 59 / 24, 121 / 24],
+    );
     const cases = [
       ["fractional.webm", fractional, "video/webm", 4],
       ["clean20.webm", webm20, "video/webm", 20],
@@ -410,6 +428,8 @@ if (import.meta.main) {
       ["slice-ss2.webm", webmSlice, "video/webm", 18],
       ["paused.webm", pausedWebm, "video/webm", 10],
       ["vfr.webm", vfrWebm, "video/webm", 9],
+      ["fast60.webm", fast, "video/webm", 6, 60],
+      ["film24.mp4", film, "video/mp4", 6, 24],
     ];
 
     console.log("=== 1. SOURCE FIXTURES (FFmpeg ground truth) ===");
@@ -469,10 +489,10 @@ if (import.meta.main) {
     console.log(
       "\n=== 2. CHROMIUM StreamReader & Full Export (forced stream) ===",
     );
-    for (const [label, file, mime, dur] of cases) {
+    for (const [label, file, mime, dur, fps = 30] of cases) {
       const b64 = readFileSync(file).toString("base64");
       const res = await page.evaluate(
-        async ({ b64, mime, dur }) => {
+        async ({ b64, mime, dur, fps }) => {
           const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
           const blob = new Blob([raw], { type: mime });
           const { pcm, demux, frames } = window.OWN;
@@ -502,7 +522,7 @@ if (import.meta.main) {
           }
           sr.close();
 
-          // Test FrameReader directly (scan every 1/30s)
+          // Test FrameReader directly (scan on the output frame grid)
           const fr = await frames.FrameReader.open(blob);
           const videoFlashes = [];
           if (fr) {
@@ -511,9 +531,9 @@ if (import.meta.main) {
             c.height = 9;
             const g = c.getContext("2d", { willReadFrequently: true });
             let inFlash = false;
-            const totalFrames = Math.ceil(dur * 30);
+            const totalFrames = Math.ceil(dur * fps);
             for (let i = 0; i < totalFrames; i++) {
-              const t = i / 30;
+              const t = i / fps;
               const pic = await fr.at(t);
               let bright = false;
               if (pic) {
@@ -543,7 +563,7 @@ if (import.meta.main) {
             ),
           };
         },
-        { b64, mime, dur },
+        { b64, mime, dur, fps },
       );
       const src = truth.get(label);
       const srcAvMs = src.flashes.map((x, i) =>
@@ -566,7 +586,7 @@ if (import.meta.main) {
       const from = label === "clean20.webm" ? 2 : 0;
       for (const container of ["mp4", "webm"]) {
         const report = await page.evaluate(
-          async ({ b64, mime, dur, from, container }) => {
+          async ({ b64, mime, dur, from, container, fps }) => {
             const { store, model, exporter, sink } = window.OWN;
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
             const source = await store.importSource(
@@ -579,7 +599,7 @@ if (import.meta.main) {
             try {
               const { blob, report } = await exporter.exportMovie(
                 p,
-                { ...exporter.defaultPreset, container },
+                { ...exporter.defaultPreset, container, fps },
                 {
                   name: "sync",
                   signal: new AbortController().signal,
@@ -595,10 +615,10 @@ if (import.meta.main) {
               await store.erase(p);
             }
           },
-          { b64, mime, dur, from, container },
+          { b64, mime, dur, from, container, fps },
         );
         const out = measureFile(rendered);
-        assert.equal(out.vFrames, (dur - from) * 30, label + " output frames");
+        assert.equal(out.vFrames, (dur - from) * fps, label + " output frames");
         assert.ok(
           Math.abs(out.duration - (dur - from)) < 0.025,
           label + " duration",
@@ -621,6 +641,7 @@ if (import.meta.main) {
           JSON.stringify({
             label,
             container,
+            fps,
             from,
             frames: report.frames,
             video: report.video,

@@ -172,6 +172,7 @@ try {
     "database",
     "downloads",
     "files",
+    "jobs",
     "index",
     "media",
     "review",

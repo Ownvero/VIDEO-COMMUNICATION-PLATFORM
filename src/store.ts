@@ -34,7 +34,16 @@ async function transaction<T>(
 ): Promise<T> {
   const db = await database;
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(stores, write ? "readwrite" : "readonly");
+    // Flush the media and its journal record together before acknowledging
+    // a write. Older engines that ignore the options dictionary use their
+    // normal durability policy. Keep failures visible to the recorder.
+    const tx = db.transaction(
+      stores,
+      write ? "readwrite" : "readonly",
+      write && stores.includes("pending")
+        ? { durability: "strict" }
+        : undefined,
+    );
     let conflict: Error | undefined;
     const fail = () =>
       reject(conflict ?? tx.error ?? Error("Storage transaction aborted"));
@@ -127,23 +136,99 @@ export type Take = {
   markers: number[];
   takeStart: number;
 };
-export type Pending = { source: Source; updated: number; take?: Take };
+export type Pending = {
+  source: Source;
+  updated: number;
+  take?: Take;
+  integrity?: "sha256";
+};
+
+const hashKey = (id: string, index: number) => ["fragment", id, index];
+const hashes = (id: string) =>
+  IDBKeyRange.bound(hashKey(id, 0), hashKey(id, Number.MAX_SAFE_INTEGER));
+async function digest(part: Part) {
+  const data = part instanceof Blob ? await part.arrayBuffer() : part;
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return Array.from(bytes, (n) => n.toString(16).padStart(2, "0")).join("");
+}
+
+// Imports retain the direct File path (potentially several GiB). A suspended
+// recorder can deliver a single huge Blob, so cap each checksum working set.
+async function* journalParts(blob: Blob, capture: boolean) {
+  if (!capture) return yield* parts(blob);
+  for (let i = 0; i < blob.size; i += partSize)
+    yield* parts(blob.slice(i, i + partSize, blob.type));
+}
+
+function requirePending(pending: IDBObjectStore, s: Source) {
+  const found = pending.get(s.id);
+  found.onsuccess = () => {
+    const row = found.result as Pending | undefined;
+    if (!row || row.source.chunks !== s.chunks || row.source.bytes !== s.bytes)
+      pending.transaction.abort();
+  };
+}
+function consume(t: (name: Store) => IDBObjectStore, source: Source) {
+  requirePending(t("pending"), source);
+  t("pending").delete(source.id);
+  t("history").delete(hashes(source.id));
+}
+
 export async function append(source: Source, blob: Blob, take?: Take) {
-  for await (const part of parts(blob)) {
+  for await (const part of journalParts(blob, !!take)) {
+    const sha =
+      take && globalThis.crypto?.subtle ? await digest(part) : undefined;
     const next = {
       ...source,
       chunks: source.chunks + 1,
       bytes: source.bytes + partBytes(part),
     };
-    await transaction(["chunks", "pending"], true, (t) => {
+    await transaction(["chunks", "pending", "history"], true, (t) => {
+      if (source.chunks) requirePending(t("pending"), source);
+      if (sha) t("history").add(sha, hashKey(next.id, source.chunks));
       t("chunks").add(part, [next.id, source.chunks]);
       return t("pending").put(
-        { source: next, updated: Date.now(), take },
+        {
+          source: next,
+          updated: Date.now(),
+          take,
+          integrity: sha ? "sha256" : undefined,
+        },
         next.id,
       );
     });
     Object.assign(source, next);
   }
+}
+// Stop at the first gap. Never splice later packets across missing data.
+// Reads do not need a writer lock. settlePending checks ownership again.
+export async function verifiedFragments(row: Pending, prefix = false) {
+  const { source: s } = row;
+  if (!row.integrity && !prefix) return media(s);
+  const parts: Blob[] = [];
+  const expected = row.integrity
+    ? await transaction<string[]>(["history"], false, (t) =>
+        t("history").getAll(hashes(s.id)),
+      )
+    : [];
+  for (let i = 0; i < s.chunks; i++) {
+    const part = await transaction<Part | undefined>(["chunks"], false, (t) =>
+      t("chunks").get([s.id, i]),
+    );
+    if (!part || (row.integrity && (await digest(part)) !== expected[i])) {
+      if (prefix && parts.length) break;
+      throw Error(
+        "Fragment " +
+          (i + 1) +
+          " is missing or damaged. The originals are unchanged. Save the intact beginning if available.",
+      );
+    }
+    parts.push(part instanceof Blob ? part : new Blob([part]));
+  }
+  const file = new Blob(parts, { type: s.mime });
+  if (!prefix && file.size !== s.bytes)
+    throw Error("Recording length changed. Fragments retained.");
+  return file;
 }
 export async function media(s: Source) {
   let chunks: Blob[];
@@ -168,7 +253,10 @@ export async function media(s: Source) {
   }
   if (chunks.length !== s.chunks || !chunks.length)
     throw Error("Missing media fragments");
-  return new Blob(chunks, { type: s.mime });
+  const file = new Blob(chunks, { type: s.mime });
+  if (file.size !== (s.storedBytes ?? s.bytes) || file.size < s.bytes)
+    throw Error("Missing media fragments or incorrect media length");
+  return file.size === s.bytes ? file : file.slice(0, s.bytes, s.mime);
 }
 export async function playable(s: Source) {
   return withDuration(await media(s), s.duration);
@@ -194,6 +282,7 @@ export async function settlePending(
             const current: Pending | undefined = check.result;
             if (
               current?.updated !== updated ||
+              current.source.bytes !== source.bytes ||
               current.source.chunks !== source.chunks
             ) {
               stale = true;
@@ -201,6 +290,7 @@ export async function settlePending(
             }
           };
           pending.delete(source.id);
+          t("history").delete(hashes(source.id));
           if (!project) {
             t("chunks").delete(range(source.id));
             t("posters").delete(source.id);
@@ -221,7 +311,9 @@ export async function settlePending(
   }
 }
 export async function discard(s: Source) {
-  await transaction(["chunks", "pending", "posters"], true, (t) => {
+  await transaction(["chunks", "pending", "posters", "history"], true, (t) => {
+    requirePending(t("pending"), s);
+    t("history").delete(hashes(s.id));
     t("chunks").delete(range(s.id));
     t("posters").delete(s.id);
     return t("pending").delete(s.id);
@@ -246,9 +338,9 @@ export async function erase(p: Project) {
   );
 }
 export const save = (p: Project) =>
-  transaction(["projects", "pending"], true, (t) => {
-    for (const s of p.sources) t("pending").delete(s.id);
-    return t("projects").put(p, p.id);
+  transaction(["projects", "pending", "history"], true, (t) => {
+    for (const s of p.sources) consume(t, s);
+    return t("projects").add(p, p.id);
   });
 export function event(target: HTMLMediaElement, name: string, timeout = 12000) {
   return new Promise<void>((resolve, reject) => {
@@ -293,7 +385,9 @@ export async function inspect(blob: Blob, s: Source, storePoster = true) {
       }
     }
     if (Number.isFinite(v.duration) && v.duration > 0)
-      s.duration = await editedDuration(blob, v.duration).catch(() => v.duration);
+      s.duration = await editedDuration(blob, v.duration).catch(
+        () => v.duration,
+      );
     if (!(s.duration > 0)) throw Error("Recording was too short to read.");
     s.width = v.videoWidth;
     s.height = v.videoHeight;
@@ -394,6 +488,7 @@ export async function relinkFile(
             } else if (count) {
               const partial = {
                 ...source,
+                storedBytes: undefined,
                 chunks: count,
                 tracks: undefined,
                 bytes,
@@ -614,7 +709,7 @@ export async function unpack(file: File) {
         edit: remap(edit),
       })),
     };
-    await save(copy);
+    // importFiles commits once, after assigning the destination folder.
     return copy;
   } catch (e) {
     await Promise.all(sources.map(discard));
@@ -649,7 +744,9 @@ export function saveEdit(
     true,
     (t) => {
       t("history").put(undo, p.id);
-      for (const s of p.sources) t("pending").delete(s.id);
+      for (const s of p.sources)
+        if (!previous?.sources.some((before) => before.id === s.id))
+          consume(t, s);
       return t("projects").put(p, p.id);
     },
     previous ? [previous] : [],
