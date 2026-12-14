@@ -110,7 +110,9 @@ struct MediaTests {
         try library.discardEmpty(abandoned)
         try expect(try library.list().isEmpty, "cancelled start")
         let take = try library.begin()
+        try take.expectPart(0, audio: true)
         try await fixture(take.part(0), red: true)
+        try take.expectPart(1, audio: true)
         try await fixture(take.part(1), red: false)
         let reopened = try Catalogue(at: directory)
         try expect(try reopened.list().first?.id == take.id, "persisted UUID")
@@ -161,11 +163,44 @@ struct MediaTests {
         try expect(try reopened.list().count == 3, "empty incomplete entry cleaned up")
         print("PASS  exclusive library lock, lossless single part and interrupted part preservation")
 
+        let recovered = directory.appending(path: "Partial.mp4")
+        let saved = try await Movie.saveBeginning(broken, to: recovered)
+        try expect(abs(saved - duration) < 0.05, "save playable beginning")
+        try expect(try Data(contentsOf: recovered) == Data(contentsOf: broken.part(0)), "saved prefix matches original")
+        try expect(try Data(contentsOf: broken.part(1)) == Data([0,1,2,3]), "broken tail untouched")
+        rejected = false
+        do { _ = try await Movie.saveBeginning(broken, to: recovered) } catch { rejected = true }
+        try expect(rejected, "no overwrite on repeated recovery")
+        let missingAudio = try library.begin()
+        try missingAudio.expectPart(0, audio: true)
+        try await fixture(missingAudio.part(0), red: false, sound: false)
+        rejected = false
+        do { try await library.finish(missingAudio) } catch { rejected = true }
+        try expect(rejected && FileManager.default.fileExists(atPath: missingAudio.part(0).path), "requested audio missing")
+        let missingTail = try library.begin()
+        try missingTail.expectPart(0, audio: true)
+        try await fixture(missingTail.part(0), red: true)
+        try missingTail.expectPart(1, audio: true)
+        try await fixture(missingTail.part(1), red: false)
+        try missingTail.expectPart(2, audio: true)
+        rejected = false
+        do { try await library.finish(missingTail) } catch { rejected = true }
+        try expect(rejected, "missing last writer")
+        let partial = directory.appending(path: "Recovered join.mp4")
+        let partialSeconds = try await Movie.saveBeginning(missingTail, to: partial)
+        try expect(abs(partialSeconds - 2) < 0.05, "two-part salvage")
+        try await verifyFrame(AVURLAsset(url: partial), at: 0.5, red: true)
+        try await verifyFrame(AVURLAsset(url: partial), at: 1.5, red: false)
+        try expect(try missingTail.inventory(prefixOnly: true).parts.count == 2, "salvaged parts retained")
+        print("PASS  journal checks, missing audio and non-destructive playable prefix export")
+
         rejected = false
         do { try DiskReserve.ensure(free: DiskReserve.minimum + 999, additional: 1000) } catch { rejected = true }
         try expect(rejected, "insufficient space")
         try DiskReserve.ensure(free: DiskReserve.minimum + 1000, additional: 1000)
         let settings = CaptureSettings()
+        try expect(!settings.checkpoint && Phase.checkpointing.canStop && !Phase.checkpointing.canPause,
+                   "continuous by default and stop available during checkpoints")
         try expect(try settings.resolution(size: CGSize(width: 2560, height: 1440), scale: 2) == (1920,1080), "Retina cap")
         try expect(try settings.resolution(size: CGSize(width: 849, height: 1201), scale: 1) == (848,1200), "portrait")
         try expect(clockString(7380) == "02:03:00", "time format")

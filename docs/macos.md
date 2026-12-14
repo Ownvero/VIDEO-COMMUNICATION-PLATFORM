@@ -1,6 +1,6 @@
 # Ownvero for macOS
 
-Ownvero 0.3.0 includes a local recorder and Studio for macOS 15 and later. It runs without opening an external browser, signing in or connecting to a network. The universal application contains Apple Silicon and Intel code. Intel execution and live capture still need device testing. This build has an ad hoc signature for local evaluation. It has no Developer ID signature or Apple notarization.
+The 0.4.0-rc.2 source targets macOS 15 or later (bundle version 0.4.0, build 4). The recorder and embedded Studio work locally by design. The most recent tested universal application was **0.3.0**, signed ad hoc on Apple Silicon. The new source requires an Apple SDK build and execution on both Apple Silicon and Intel. No new Mac binary, trusted signature or notarization was produced in this Linux session.
 
 ## Install or build
 
@@ -18,6 +18,8 @@ native/macos/build.sh
 
 The build script bundles Studio and its third-party notices into the app, compiles each CPU architecture with Swift, combines them with `lipo`, creates an application bundle, checks its signature, builds the DMG and verifies the disk image. Its temporary staging location appears in the console. The script uses temporary storage outside cloud-synced Documents folders to keep Finder metadata out of the app signature. If the selected command line tools contain two copies of the SwiftBridging module declaration, `swiftc.sh` masks the duplicate for that compiler process using a local virtual filesystem overlay. It makes no changes to the system toolchain.
 
+For an optional in-place Installer package, use `BUILD_PKG=1 native/macos/build.sh`. The script also builds `artifacts/Ownvero-macOS-universal.pkg` for `/Applications`, lists the payload and checks for the universal executable. This path requires testing on macOS. Before upgrading, close the app, retain the previous app and export important projects. Back up the entire Recordings folder, including hidden journals. Install the verified package through macOS Installer. For rollback restore the previous application and matching backup. Resolve unfinished recordings before returning to 0.3.0, which cannot interpret the new journals.
+
 ## Record, review and edit
 
 To start from an existing MP4 choose **Import** or press ⌘O. Pick a self-contained local movie up to 1 GiB. **Import & Edit** validates the file, copies it to the local library and opens Studio. The source file stays in place. Import needs no microphone or screen access.
@@ -26,7 +28,7 @@ To create a new recording, follow these steps.
 
 1. Select Display, Window or App. Ask everyone involved for consent before recording. Close sensitive content first, especially when recording a full display.
 2. Enable the default microphone or system audio if needed. Both start off. When microphone access is declined, allow it in System Settings under Privacy & Security or disable that option. System audio can include other applications. Use headphones to avoid feedback.
-3. Set the maximum resolution and frame rate. Capture options control the pointer, click indicators, a three-second countdown and whether the recorder hides during capture.
+3. Set the maximum resolution and frame rate. Capture options control the pointer, click indicators, a three-second countdown, periodic recording parts and whether the recorder hides during capture.
 4. Click Record and choose a source in the macOS picker. Cancel in the picker or during countdown to leave without starting the stream.
 5. Use the menu bar timer to pause, resume or stop. Pausing detaches the recording output. The system stream stays active and the macOS indicator remains visible until stop. Closing the window also leaves capture running. Stop explicitly to end it.
 6. After saving, the library opens automatically. Select a thumbnail to play its MP4. Search by date or name. Use the menu next to a recording to rename it, save a copy or reveal it in Finder.
@@ -52,9 +54,11 @@ While the app is active, use ⌘R to record, ⇧⌘P to pause or resume, ⌘. to
 
 Display names stay in SQLite. Renaming a library item leaves its underlying file path and any existing Studio project title intact. The editor stores its copy, additional imported media and edits in app-specific WebKit IndexedDB on this Mac. The recording folder backup alone excludes these edits. Export important projects before clearing app data or changing machines. Allow room for the original, a second copy, and any exports. WebKit storage quotas or eviction can affect drafts. There is no draft cleanup button yet.
 
-The recorder writes an unfinished catalogue entry before attaching an output. Each pause closes a numbered MP4 part. Stop waits for stream completion and the final output callback. A single valid part moves directly into place. For multiple parts, AVFoundation assembles a passthrough composition into a staging file. A readable video frame, duration tolerance and audio track count are checked before the file is promoted and the joined source parts removed.
+The recorder writes an unfinished catalogue entry before attaching an output. An atomic `.parts.json` sidecar records the expected file count and whether audio was requested. Each pause closes a numbered MP4. **Capture options → Save two-minute parts** also closes and opens a file about every two minutes of recorded media. This setting starts off. Switching outputs can leave gaps in picture and sound. Continuous recording avoids those deliberate switches. A crash before any part closes can cost the entire recording.
 
-Startup attempts to recover unfinished entries under an exclusive process lock. A part interrupted before the MP4 container was finalized may be unreadable. If recovery fails, open the folder in Finder and copy playable parts before attempting repair. Recover retries the complete join. The app keeps existing parts on validation failure. It does not periodically close parts during uninterrupted capture, so a crash before the first pause can still cost the entire take.
+Stop waits for stream completion and the final output callback. Startup retries interrupted recordings under an exclusive process lock. Complete recovery requires consecutive regular files starting from part zero. The app checks the expected count when the journal is present, a decodable frame and a positive-duration audio track when audio was requested. A track alone cannot prove audible sound. Older folders have no journal, so a missing final part cannot be inferred from their filenames alone. A single valid part moves directly into place. For multiple parts, AVFoundation exports to staging and checks duration and audio track count before promotion.
+
+If the last file is damaged or missing, select **Recording actions → Save playable beginning** on an unfinished library item. Choose a new MP4 path outside the recording folder. This action copies the playable parts through the first gap or unreadable file. It can preserve video even when a requested audio track is missing. It keeps the original parts and leaves the unfinished entry available for inspection. Review the result before sharing. **Recover** still retries the full join.
 
 The recorder checks free space at start, resume and approximately once per second while recording. It reserves 512 MiB plus the estimated extra space needed to join multiple parts. A sudden write by another process can still exhaust the volume. If an export fails, free up storage and retry Recover.
 
@@ -74,6 +78,12 @@ Before returning a movie, Swift checks duration, frame dimensions, audio timing 
 
 ## Verification and release gates
 
+### This candidate
+
+On 14 December 2026, Linux Swift 6.2.3 compiled and ran `native/macos/test-parts.sh` using copies of the native MP4 fixture. It passed the journal, ordering, missing tail and middle, audio intent, symlink, malformed metadata, legacy layout and original-byte checks. All Swift files passed syntax parsing, the shell scripts passed Bash syntax checks, the property list parsed and the shared Studio assets bundled with esbuild. No Apple SDK was available. These checks do not exercise AVFoundation, the UI, ScreenCaptureKit, signing, the DMG or the optional package. Run the full commands above on a Mac. Test a stop during a file switch and measure audio and video gaps across switches. Interrupt the last part, verify the saved prefix independently and confirm the damaged original remains intact.
+
+### Earlier 0.3.0 evidence
+
 On Apple Silicon macOS 27.2.1 with Swift 6.2.3, the media tests generated two one-second H.264 and AAC MP4 files, reopened the catalogue and joined them with the app's recovery path. Decoded red and blue frames appeared in order. The measured video and audio durations were both 2.0 seconds. Tests also checked naming and title validation, byte identity for a single part, handling of a corrupt second part, an exclusive lock, sizing and free-space boundaries. The [native fixture](../tests/native-fixture.md) describes how to reproduce this media.
 
 The editor integration test uses generated media and an isolated WebKit store. It checks restricted URL handling, invalid and out-of-sequence packets, red and blue preview pixels after scrubbing, splitting, autosave, reload, byte identity for the unedited download and editable project export. It reorders the two scenes, adds an opaque mask, sets volume to 60% and applies a 0.35-second fade at each end. The test reopens the resulting MP4 independently, verifies the cut and mask in decoded frames, and checks the order and amplitudes of the two tones. Both tracks measured 2.0 seconds with 96,000 audio samples per channel. Another test imports a generated silent 1080p movie, cancels an export and verifies the retried movie has the expected dimensions, duration and no audio track.
@@ -90,7 +100,7 @@ The visual test renders only the app's own SwiftUI views using generated files i
 
 ## Signing for release
 
-Use an approved Developer ID Application identity with a secure timestamp and hardened runtime. Follow Apple's [notarization guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). The following commands require administrator-provisioned signing credentials. Submitting the DMG sends the software to Apple. Only do this when authorized.
+Use an approved Developer ID Application identity with a secure timestamp and hardened runtime. For the optional package also set `BUILD_PKG=1` and supply a distinct Developer ID Installer identity through `INSTALLER_IDENTITY`. Check the package signature with `pkgutil --check-signature`. Submit, staple and validate the package separately using its path in the commands below. Follow Apple's [notarization guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). The following commands require administrator-provisioned signing credentials. Submitting the DMG sends the software to Apple. Only do this when authorized.
 
 ```sh
 SIGN_IDENTITY='Developer ID Application: YOUR ORGANIZATION (TEAMID)' native/macos/build.sh

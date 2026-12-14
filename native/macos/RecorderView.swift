@@ -161,6 +161,12 @@ struct RecorderView: View {
                     }
                     switchRow("3-second countdown", "timer", $recorder.settings.countdown)
                     switchRow("Hide controls while recording", "menubar.arrow.up.rectangle", $recorder.settings.minimize)
+                    switchRow("Save two-minute parts", "externaldrive", $recorder.settings.checkpoint)
+                    if recorder.settings.checkpoint {
+                        Text("Each part can survive a later interruption. Switching parts may leave gaps in video and audio.")
+                            .font(.system(size: 12)).foregroundStyle(detail)
+                            .fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+                    }
                 }
             }
             .padding(.horizontal, 14)
@@ -310,6 +316,8 @@ struct RecorderView: View {
                 if take.duration != nil {
                     Button("Rename…") { name = take.title; selected = take }
                     Button("Save a copy…") { export(take) }
+                } else {
+                    Button("Save playable beginning…") { recorder.saveBeginning(take) }
                 }
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([take.duration == nil ? take.directory : take.movie])

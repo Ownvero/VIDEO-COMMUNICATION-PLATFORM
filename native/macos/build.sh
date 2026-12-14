@@ -11,7 +11,7 @@ mkdir -p "$bin" "$resources" .build/Ownvero.iconset
 node Studio/bundle.mjs "$resources/Studio"
 for arch in arm64 x86_64; do
     ./swiftc.sh -target "$arch-apple-macosx15.0" -O -whole-module-optimization \
-        App.swift Recorder.swift RecorderView.swift Library.swift MovieEncoder.swift StudioWindow.swift -o ".build/Ownvero-$arch"
+        App.swift Recorder.swift RecorderView.swift RecordingParts.swift Library.swift MovieEncoder.swift StudioWindow.swift -o ".build/Ownvero-$arch"
 done
 xcrun lipo -create .build/Ownvero-arm64 .build/Ownvero-x86_64 -output "$bin/Ownvero"
 xcrun lipo -info "$bin/Ownvero"
@@ -39,3 +39,25 @@ hdiutil create -ov -fs HFS+ -volname Ownvero -srcfolder "$stage" -format UDZO "$
 if [ "$identity" != '-' ]; then codesign --force --timestamp --sign "$identity" "$artifact"; fi
 hdiutil verify "$artifact"
 shasum -a 256 "$artifact"
+
+# The drag-to-install DMG remains the default. Explicitly request the Installer
+# package when preparing an in-place upgrade in /Applications.
+if [[ "${BUILD_PKG:-0}" == 1 ]]; then
+    installer=../../artifacts/Ownvero-macOS-universal.pkg
+    version="$(plutil -extract CFBundleVersion raw Info.plist)"
+    installerFlags=(--identifier com.ownvero.recorder.pkg --version "$version")
+    if [[ -n "${INSTALLER_IDENTITY:-}" ]]; then
+        if [[ "$identity" == '-' ]]; then
+            echo 'Set SIGN_IDENTITY to sign the app before signing an installer.' >&2
+            exit 1
+        fi
+        installerFlags+=(--sign "$INSTALLER_IDENTITY" --timestamp)
+    fi
+    # Only the app bundle is part of the payload. The DMG shortcut stays out.
+    pkgbuild --component "$stage/Ownvero.app" --install-location /Applications \
+        "${installerFlags[@]}" "$installer"
+    pkgutil --payload-files "$installer" > .build/package-files.txt
+    grep -Eq '^(\./)?Ownvero\.app/Contents/MacOS/Ownvero$' .build/package-files.txt
+    if [[ -n "${INSTALLER_IDENTITY:-}" ]]; then pkgutil --check-signature "$installer"; fi
+    shasum -a 256 "$installer"
+fi

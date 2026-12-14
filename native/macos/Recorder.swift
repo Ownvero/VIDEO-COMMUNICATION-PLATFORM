@@ -34,6 +34,7 @@ struct CaptureSettings {
     var clicks = false
     var countdown = true
     var minimize = true
+    var checkpoint = false
 
     func resolution(size: CGSize, scale: Double) throws -> (Int, Int) {
         let w = size.width * scale
@@ -76,9 +77,10 @@ enum Phase: String {
     case idle = "Ready", permission = "Checking access", picking = "Select a source"
     case importing = "Importing MP4"
     case countdown = "Starting in", starting = "Starting", recording = "Recording"
+    case checkpointing = "Closing recording part"
     case pausing = "Pausing", paused = "Paused", stopping = "Stopping", saving = "Saving"
     var canPause: Bool { self == .recording || self == .paused }
-    var canStop: Bool { canPause || self == .starting || self == .pausing }
+    var canStop: Bool { canPause || self == .starting || self == .pausing || self == .checkpointing }
     var canCancel: Bool { self == .countdown || self == .picking }
 }
 
@@ -204,6 +206,7 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
         config.videoCodecType = .h264
         config.outputFileType = .mp4
         let next = SCRecordingOutput(configuration: config, delegate: self)
+        try current.expectPart(part, audio: settings.mic || settings.sound)
         try stream.addRecordingOutput(next)
         output = next
         part += 1
@@ -221,10 +224,16 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
                 self.clock = clockString(self.completed + (duration.isFinite ? duration : 0))
                 if self.phase == .recording {
                     idleTicks = 0
-                    // Reserve space for the final passthrough export after a pause.
-                    let extra = self.part > 1 ? self.partBytes + max(0, Int64(active.recordedFileSize)) : 0
+                    // Reserve join space before closing even the first automatic part.
+                    let joining = self.part > 1 || self.settings.checkpoint
+                    let extra = joining ? self.partBytes + max(0, Int64(active.recordedFileSize)) : 0
                     do { try DiskReserve.check(self.catalogue.root, additional: extra) }
-                    catch { self.issue = error.localizedDescription; self.stop() }
+                    catch { self.issue = error.localizedDescription; self.stop(); continue }
+                    if self.settings.checkpoint, duration.isFinite, duration >= 120, let stream = self.stream {
+                        self.phase = .checkpointing
+                        do { try stream.removeRecordingOutput(active) }
+                        catch { await self.interrupt(error); return }
+                    }
                 } else {
                     idleTicks += 1
                     if idleTicks > 20 {
@@ -287,7 +296,7 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
         Task {
             do {
                 if try await catalogue.recoverInterrupted() > 0 {
-                    issue = "Some recordings need attention. Free up disk space and choose Recover to retry, or open the original parts in Finder."
+                    issue = "Some recordings need attention. Free up disk space and choose Recover to retry, or use Recording actions to save the playable beginning."
                 }
             } catch { issue = error.localizedDescription }
             refreshLibrary()
@@ -331,6 +340,25 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
         issue = nil
         phase = .saving
         Task { await complete(take) }
+    }
+
+    func saveBeginning(_ take: Take) {
+        guard phase == .idle, take.duration == nil else { return }
+        let save = NSSavePanel()
+        save.title = "Save playable beginning"
+        save.message = "Save a separate MP4 up to the first missing or unreadable part. Audio or later sections may be absent. The original parts will stay in the library."
+        save.allowedContentTypes = [.mpeg4Movie]
+        save.nameFieldStringValue = "Recovered-" + take.movie.lastPathComponent
+        guard save.runModal() == .OK, let destination = save.url, phase == .idle else { return }
+        issue = nil
+        phase = .saving
+        Task {
+            do {
+                let seconds = try await Movie.saveBeginning(take, to: destination)
+                issue = "Saved \(clockString(seconds)) as a separate copy. Check the audio and ending before sharing."
+            } catch { issue = error.localizedDescription }
+            refreshLibrary()
+        }
     }
 
     private func complete(_ take: Take) async {
@@ -399,6 +427,12 @@ final class Recorder: NSObject, ObservableObject, SCContentSharingPickerObserver
             clock = clockString(completed)
             if phase == .pausing {
                 phase = .paused
+            } else if phase == .checkpointing {
+                // Stop may have won the race while this output was finalising.
+                // Only the checkpointing state is allowed to open the next part.
+                phase = .starting
+                do { try attach() }
+                catch { await interrupt(error) }
             } else if phase == .stopping {
                 if stopped { await save() }
             } else {

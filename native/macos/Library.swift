@@ -2,26 +2,6 @@ import AVFoundation
 import Foundation
 import SQLite3
 
-struct RecorderIssue: LocalizedError {
-    let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
-}
-
-struct Take: Identifiable {
-    let id: UUID
-    let created: Date
-    let duration: Double?
-    let directory: URL
-
-    var customName: String? = nil
-    var date: String { created.formatted(date: .abbreviated, time: .standard) }
-    var title: String { customName ?? date }
-    var movie: URL { directory.appending(path: "Ownvero-\(id.uuidString.prefix(8)).mp4") }
-    func part(_ number: Int) -> URL {
-        directory.appending(path: String(format: "part-%06d.mp4", number))
-    }
-}
-
 struct DiskReserve {
     static let minimum: Int64 = 512 * 1024 * 1024
 
@@ -195,7 +175,7 @@ final class Catalogue {
 
     // A failed start before any output exists should not leave an empty entry.
     func discardEmpty(_ take: Take) throws {
-        guard try FileManager.default.contentsOfDirectory(atPath: take.directory.path).isEmpty else { return }
+        guard try take.hasNoOutput() else { return }
         try FileManager.default.removeItem(at: take.directory)
         try execute("DELETE FROM takes WHERE id = ? AND duration IS NULL", id: take.id)
     }
@@ -204,7 +184,7 @@ final class Catalogue {
         var failed = 0
         for take in try list() where take.duration == nil {
             do {
-                if try FileManager.default.contentsOfDirectory(atPath: take.directory.path).isEmpty {
+                if try take.hasNoOutput() {
                     try discardEmpty(take)
                 } else {
                     try await finish(take)
@@ -221,7 +201,8 @@ final class Catalogue {
 }
 
 enum Movie {
-    static func inspect(_ url: URL) async throws -> Double {
+    static func inspect(_ url: URL, audioRequired: Bool = false) async throws -> Double {
+        try Take.requireRegular(url)
         let asset = AVURLAsset(url: url, options: [
             AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
         ])
@@ -229,6 +210,12 @@ enum Movie {
         guard duration.isFinite, duration > 0, try await asset.load(.isPlayable),
               try await !asset.loadTracks(withMediaType: .video).isEmpty else {
             throw RecorderIssue("The video is incomplete. Show it in Finder to inspect any saved parts.")
+        }
+        if audioRequired {
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first,
+                  try await track.load(.timeRange).duration.seconds > 0 else {
+                throw RecorderIssue("A requested audio track is missing. Review the saved parts in Finder.")
+            }
         }
         let decoder = AVAssetImageGenerator(asset: asset)
         decoder.maximumSize = CGSize(width: 96, height: 96)
@@ -239,28 +226,65 @@ enum Movie {
     // Handle crashes between exporting, committing the final filename and updating SQLite.
     // Never silently skip an unreadable part. Retain all originals if any validation fails.
     static func join(_ take: Take) async throws -> Double {
+        try take.requireDirectory()
+        if FileManager.default.fileExists(atPath: take.movie.path) {
+            return try await inspect(take.movie, audioRequired: take.audioRequired())
+        }
+        let input = try take.inventory()
+        return try await assemble(input.parts, destination: take.movie, audioRequired: input.audio, keepParts: false)
+    }
+
+    // User-requested salvage never commits a partial take to the library.
+    // Copy only the uninterrupted, playable prefix and preserve the originals.
+    static func saveBeginning(_ take: Take, to destination: URL) async throws -> Double {
+        let folder = destination.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        guard destination.isFileURL, destination.pathExtension.lowercased() == "mp4",
+              folder.path != take.directory.resolvingSymlinksInPath().standardizedFileURL.path,
+              !FileManager.default.fileExists(atPath: destination.path) else {
+            throw RecorderIssue("Choose a new MP4 filename outside this recording's folder.")
+        }
+        var usable = [URL]()
+        for url in try take.inventory(prefixOnly: true).parts {
+            do { _ = try await inspect(url) }
+            catch { break }
+            usable.append(url)
+        }
+        return try await assemble(usable, destination: destination, audioRequired: false, keepParts: true)
+    }
+
+    private static func assemble(_ parts: [URL], destination: URL, audioRequired: Bool, keepParts: Bool) async throws -> Double {
         let files = FileManager.default
-        if files.fileExists(atPath: take.movie.path) { return try await inspect(take.movie) }
-        let parts = try files.contentsOfDirectory(at: take.directory, includingPropertiesForKeys: [.fileSizeKey])
-            .filter { $0.lastPathComponent.hasPrefix("part-") && $0.pathExtension == "mp4" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        guard let first = parts.first else { throw RecorderIssue("No saved parts were found.") }
+        let folder = destination.deletingLastPathComponent()
+        guard let first = parts.first else { throw RecorderIssue("No playable beginning was found. Original parts were kept.") }
+        let staging = folder.appending(path: ".render-\(UUID().uuidString).mp4")
+        defer { try? files.removeItem(at: staging) }
         if parts.count == 1 {
-            let duration = try await inspect(first)
-            try files.moveItem(at: first, to: take.movie)
+            let duration = try await inspect(first, audioRequired: audioRequired)
+            if keepParts {
+                let bytes = try first.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                try DiskReserve.check(folder, additional: Int64(bytes))
+                try files.copyItem(at: first, to: staging)
+                _ = try await inspect(staging)
+                try files.moveItem(at: staging, to: destination)
+            } else {
+                try files.moveItem(at: first, to: destination)
+            }
             return duration
         }
 
         let totalBytes = try parts.reduce(Int64(0)) { total, url in
             total + Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }
-        try DiskReserve.check(take.directory, additional: totalBytes)
+        try DiskReserve.check(folder, additional: totalBytes)
         let timeline = AVMutableComposition()
         var position = CMTime.zero
         var expectedAudioTracks = 0
         for url in parts {
-            _ = try await inspect(url)
-            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            _ = try await inspect(url, audioRequired: audioRequired)
+            let asset = AVURLAsset(url: url, options: [
+                AVURLAssetPreferPreciseDurationAndTimingKey: true,
+                AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
+            ])
             let duration = try await asset.load(.duration)
             let audio = try await asset.loadTracks(withMediaType: .audio)
             expectedAudioTracks = max(expectedAudioTracks, audio.count)
@@ -270,10 +294,8 @@ enum Movie {
         guard let export = AVAssetExportSession(asset: timeline, presetName: AVAssetExportPresetPassthrough) else {
             throw RecorderIssue("Cannot join these videos. All parts are available in Finder.")
         }
-        let staging = take.directory.appending(path: ".render-\(UUID().uuidString).mp4")
-        defer { try? files.removeItem(at: staging) }
         try await export.export(to: staging, as: .mp4)
-        let actual = try await inspect(staging)
+        let actual = try await inspect(staging, audioRequired: audioRequired)
         guard abs(actual - position.seconds) < 0.15 else {
             throw RecorderIssue("The export duration check failed. Original parts were kept.")
         }
@@ -281,8 +303,10 @@ enum Movie {
         guard try await result.loadTracks(withMediaType: .audio).count >= expectedAudioTracks else {
             throw RecorderIssue("Some audio tracks were missing after export. Original parts were kept.")
         }
-        try files.moveItem(at: staging, to: take.movie)
-        for part in parts { try? files.removeItem(at: part) }
+        try files.moveItem(at: staging, to: destination)
+        if !keepParts {
+            for part in parts { try? files.removeItem(at: part) }
+        }
         return actual
     }
 }
