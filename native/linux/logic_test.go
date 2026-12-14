@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,11 +155,17 @@ func TestPipelinesQuoteNothingAndUseInheritedFd(t *testing.T) {
 			t.Errorf("part pipeline lacks %q: %s", want, s)
 		}
 	}
-	a := strings.Join(AudioJoinPipeline([]string{".join/p001/*.mkv", ".join/p002/*.mkv"}, 1, 2, []int64{0, 4500000000},
-		AACEncoder{Element: "voaacenc"}, "out.m4a", ".fs"), " ")
-	for _, want := range []string{"sink_1::offset=4500000000", "s0.audio_1", "s1.audio_0 ! queue ! fakesink", "s1.video_0 ! queue ! fakesink"} {
+	a := strings.Join(AudioDecodePipeline(".join/p002/*.mkv", 1, 2), " ")
+	for _, want := range []string{"location=.join/p002/*.mkv", "s.audio_1 ! queue ! flacparse", "audiorate skip-to-first=true ! fdsink fd=1",
+		"s.audio_0 ! queue ! fakesink", "s.video_0 ! queue ! fakesink"} {
 		if !strings.Contains(a, want) {
-			t.Errorf("audio join lacks %q: %s", want, a)
+			t.Errorf("audio decode lacks %q: %s", want, a)
+		}
+	}
+	e := strings.Join(AudioEncodePipeline(AACEncoder{Element: "voaacenc"}, "out.m4a", ".fs"), " ")
+	for _, want := range []string{"fdsrc fd=0", "num-channels=2", "audio/x-raw,channels=2 ! voaacenc bitrate=192000", "location=out.m4a"} {
+		if !strings.Contains(e, want) {
+			t.Errorf("audio encode lacks %q: %s", want, e)
 		}
 	}
 }
@@ -175,5 +184,47 @@ func TestParseBytes(t *testing.T) {
 func TestSegmentPart(t *testing.T) {
 	if segmentPart("seg-012-00003.mkv") != 12 || segmentPart("take.mp4") != 0 {
 		t.Fatal("segment names misparsed")
+	}
+}
+
+// samples returns n S16LE stereo frames whose left channel counts up from v.
+func samples(n, v int) []byte {
+	b := make([]byte, 0, n*frameBytes)
+	for i := 0; i < n; i++ {
+		x := uint16(v + i)
+		b = append(b, byte(x), byte(x>>8), 0, 0)
+	}
+	return b
+}
+
+// oneByte delivers a stream in tiny reads so partial frames are carried between reads.
+type oneByte struct{ r io.Reader }
+
+func (o oneByte) Read(p []byte) (int, error) { return o.r.Read(p[:min(len(p), 3)]) }
+
+func TestTimelinePlacesTrimsAndFills(t *testing.T) {
+	var out bytes.Buffer
+	tl := newTimeline(&out)
+	// Part 1 audio starts 2 samples before its first frame (position 0): the lead is dropped and
+	// samples past position 6, where part 2 begins, are dropped too.
+	if n, err := tl.place(oneByte{bytes.NewReader(samples(10, 100))}, -2, 0, 6); err != nil || n != 10 {
+		t.Fatalf("place: %d %v", n, err)
+	}
+	// Part 2 audio starts 2 samples after its first frame at 6: silence fills the gap.
+	if _, err := tl.place(bytes.NewReader(samples(3, 200)), 8, 6, 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := tl.silence(12); err != nil {
+		t.Fatal(err)
+	}
+	tl.w.Flush()
+	var got []int
+	b := out.Bytes()
+	for i := 0; i+frameBytes <= len(b); i += frameBytes {
+		got = append(got, int(b[i])|int(b[i+1])<<8)
+	}
+	want := []int{102, 103, 104, 105, 106, 107, 0, 0, 200, 201, 202, 0}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("timeline %v, want %v", got, want)
 	}
 }

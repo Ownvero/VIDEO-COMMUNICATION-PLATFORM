@@ -108,9 +108,13 @@ if [ $rc = 0 ] && [ -f "$t/take.mp4" ]; then
 	fi
 	mic=$(loudness "$t/mic.m4a")
 	desk=$(loudness "$t/desktop.m4a")
-	awk -v a="$mic" -v b="$desk" 'BEGIN { exit !(a > -40 && b > -40) }' \
-		&& pass audio "mic.m4a mean ${mic} dB, desktop.m4a mean ${desk} dB (rig tones), $(ffprobe -v error -select_streams a -show_entries stream=codec_name -of csv=p=0 "$t/take.mp4" | wc -l) AAC tracks in take.mp4" \
-		|| fail audio "mic=$mic desktop=$desk"
+	atracks=$(ffprobe -v error -select_streams a -show_entries stream=codec_name,channels -of csv=p=0 "$t/take.mp4" | sort | uniq -c | xargs)
+	vdur=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration -of csv=p=0 "$t/take.mp4")
+	adur=$(ffprobe -v error -select_streams a:0 -show_entries stream=duration -of csv=p=0 "$t/take.mp4")
+	awk -v a="$mic" -v b="$desk" -v v="$vdur" -v d="$adur" 'BEGIN { exit !(a > -40 && b > -40 && (v - d) < 0.1 && (d - v) < 0.1) }' \
+		&& [ "$atracks" = "2 aac,2" ] \
+		&& pass audio "mic.m4a mean ${mic} dB, desktop.m4a mean ${desk} dB (rig tones); take.mp4 audio: $atracks (count codec,channels), ${adur}s vs video ${vdur}s" \
+		|| fail audio "mic=$mic desktop=$desk tracks=[$atracks] audio=${adur}s video=${vdur}s"
 else
 	fail basic "rc=$rc $(tail -2 "$WORK/basic.err")"
 fi
@@ -202,13 +206,36 @@ else
 	note disk "tmpfs mount not permitted; disk-space scenarios skipped (unit test covers the join refusal)"
 fi
 
-# ---- pause/resume three times, measuring A/V alignment with flash and beep media ----
+# ---- A/V alignment with flash and beep media: one continuous take as the control, then a take
+# paused and resumed three times, both measured with rig/sync.py (flash onset vs beep onset; at
+# 30 fps each flash onset is quantised to a 33 ms frame). The rig's own media player needs about
+# 15 s after it starts before its picture and sound hold a constant offset: recordings started
+# sooner showed a 60-100 ms ramp during the first seconds even without any pause, while after a
+# 20 s settle a continuous 24 s take held within 2 ms. So the rig settles first.
 media=$WORK/flash.mp4
 ffmpeg -v error -y -f lavfi -i "color=c=black:s=1280x720:r=30:d=60,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='lt(mod(t,1),0.1)'" \
 	-f lavfi -i "aevalsrc='if(lt(mod(t,1),0.1),0.5*sin(2*PI*1000*t),0)':s=48000:d=60" \
 	-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest "$media"
+field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2], 999))' "$1" "$2"; }
 RIG_MEDIA=$media rig_up "$WORK/rig-sync"
-start=$(date +%s.%N)
+sleep 20 # let the rig's player settle (see above)
+"$bin" record --out "$WORK/sync-control" --desktop-audio default --duration 14s --min-free 100M --reserve 50M \
+	> "$WORK/sync-control.jsonl" 2> "$WORK/sync-control.err"
+rc=$?
+t=$(only_take "$WORK/sync-control")
+control=999
+if [ $rc = 0 ] && [ -f "$t/take.mp4" ]; then
+	python3 "$here/rig/sync.py" "$t/take.mp4" "$t/desktop.m4a" > "$WORK/sync-control.txt"
+	csum=$(tail -1 "$WORK/sync-control.txt")
+	control=$(field "$csum" spread_ms)
+	if [ "$(field "$csum" matched)" -ge 10 ] && awk -v s="$control" 'BEGIN { exit !(s <= 50) }'; then
+		pass sync-control "continuous take, offsets within ${control} ms: $csum"
+	else
+		fail sync-control "$csum"
+	fi
+else
+	fail sync-control "rc=$rc $(tail -1 "$WORK/sync-control.err")"
+fi
 "$bin" record --out "$WORK/pause" --mic default --desktop-audio default --keep-segments --full-decode \
 	--min-free 100M --reserve 50M > "$WORK/pause.jsonl" 2> "$WORK/pause.err" &
 rec=$!
@@ -225,14 +252,15 @@ if [ $rc = 0 ] && [ -f "$t/take.mp4" ]; then
 	python3 "$here/rig/sync.py" "$t/take.mp4" "$t/desktop.m4a" > "$WORK/sync.txt"
 	cat "$WORK/sync.txt"
 	sum=$(tail -1 "$WORK/sync.txt")
-	spread=$(echo "$sum" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("spread_ms", 999))')
-	matched=$(echo "$sum" | python3 -c 'import json,sys; print(json.load(sys.stdin)["matched"])')
+	spread=$(field "$sum" spread_ms)
+	worst=$(field "$sum" max_abs_ms)
+	matched=$(field "$sum" matched)
 	# 4 parts of about 3.4 s (the first 4.3 s) with the three 1.7 s pauses removed: about 14.5 s.
 	if [ "$parts" = 4 ] && [ "$sessions" = 4 ] && awk -v d="$dur" 'BEGIN { exit !(d > 12.5 && d < 15.5) }' \
-		&& [ "$matched" -ge 10 ] && awk -v s="$spread" 'BEGIN { exit !(s <= 50) }'; then
-		pass pause-resume "4 parts in 4 portal sessions (restore token), video ${dur}s, $matched flash/beep pairs, offset spread ${spread} ms: $sum"
+		&& [ "$matched" -ge 10 ] && awk -v s="$spread" -v w="$worst" 'BEGIN { exit !(s <= 50 && w <= 100) }'; then
+		pass pause-resume "4 parts in 4 portal sessions (restore token), video ${dur}s, offsets within ${spread} ms across parts (continuous ${control} ms): $sum"
 	else
-		fail pause-resume "parts=$parts sessions=$sessions dur=$dur $sum"
+		fail pause-resume "parts=$parts sessions=$sessions dur=$dur control=${control}ms $sum"
 	fi
 else
 	fail pause-resume "rc=$rc $(tail -1 "$WORK/pause.err")"

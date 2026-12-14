@@ -116,7 +116,7 @@ type partPlan struct {
 	frames int64
 	// Times from the first segment of the part, in that part's own pipeline clock.
 	videoFirst float64
-	minFirst   float64 // earliest buffer of any track; splitmuxsrc rebases the part to it
+	audioFirst []float64 // per audio track, in track order
 }
 
 type expectation struct {
@@ -160,9 +160,9 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 		}
 		p := byPart[n]
 		if p == nil {
-			p = &partPlan{index: n, videoFirst: v.First, minFirst: v.First}
+			p = &partPlan{index: n, videoFirst: v.First}
 			for _, a := range info.Kind("audio") {
-				p.minFirst = math.Min(p.minFirst, a.First)
+				p.audioFirst = append(p.audioFirst, a.First)
 			}
 			byPart[n] = p
 			exp.parts = append(exp.parts, p)
@@ -259,21 +259,23 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 	if len(vt) != 1 || vt[0].Samples != exp.video || int64(len(vt[0].Starts)) != exp.video {
 		return report, fmt.Errorf("joined video has the wrong frame count; segments kept")
 	}
-	// Pass 2: each audio track decoded from FLAC and placed against its part's first video frame.
-	var offsets []int64
+	// Pass 2: each audio track decoded from FLAC, placed sample by sample against its part's
+	// first video frame and encoded to AAC once.
+	var starts []float64
 	var index int64
 	for _, p := range exp.parts {
-		start := vt[0].Starts[index] // where this part's first frame sits in the joined video
+		starts = append(starts, vt[0].Starts[index]) // where this part's first frame sits in the joined video
 		index += p.frames
-		// splitmuxsrc timestamps the part from its earliest buffer; shift so the part's
-		// first video frame lands on start. Audio keeps its measured lead or lag.
-		offsets = append(offsets, int64(math.Round((start-(p.videoFirst-p.minFirst))*1e9)))
 	}
 	var audioFiles []string
+	var offsets []float64
 	for i, kind := range j.Audio {
-		args := AudioJoinPipeline(globs, i, len(j.Audio), offsets, aac, staging[kind], ".faststart-"+kind)
-		if out, err := g.run(dir, limit, args...); err != nil {
-			return report, fmt.Errorf("%s audio join failed (%v): %s; segments kept", kind, err, lastLine(out))
+		placed, err := g.joinAudio(dir, limit, globs, exp.parts, starts, vt[0].Duration, i, len(j.Audio), aac, staging[kind], ".faststart-"+kind)
+		if err != nil {
+			return report, fmt.Errorf("%s audio join failed: %v; segments kept", kind, err)
+		}
+		if i == 0 {
+			offsets = placed
 		}
 		audioFiles = append(audioFiles, staging[kind])
 	}
@@ -285,9 +287,7 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 	if err != nil {
 		return report, fmt.Errorf("joined output failed verification: %w; segments kept", err)
 	}
-	for _, o := range offsets {
-		res.PartStarts = append(res.PartStarts, float64(o)/1e9)
-	}
+	res.PartStarts = offsets
 	for k, s := range staging {
 		if err := syncFile(filepath.Join(dir, s)); err != nil {
 			return report, err
@@ -370,6 +370,9 @@ func (g *Gst) verify(dir string, files map[string]string, j *Journal, exp expect
 		if a[i].Codec != "aac" || a[i].Samples == 0 {
 			return nil, fmt.Errorf("%s track is empty or not AAC", kind)
 		}
+		if a[i].Channels != 2 {
+			return nil, fmt.Errorf("%s track has %d channels, expected the recorded 2", kind, a[i].Channels)
+		}
 		sep, err := Inspect(filepath.Join(dir, files[kind]))
 		if err != nil {
 			return nil, err
@@ -378,11 +381,12 @@ func (g *Gst) verify(dir string, files map[string]string, j *Journal, exp expect
 		if len(sep.Tracks) != 1 || len(sa) != 1 || sa[0].Samples != a[i].Samples {
 			return nil, fmt.Errorf("%s does not hold the same %d AAC packets as the movie", files[kind], a[i].Samples)
 		}
-		if math.Abs(sa[0].Duration-v[0].Duration) > 0.25+0.01*v[0].Duration {
-			j.issue("%s lasts %.3f s while video lasts %.3f s", kind, sa[0].Duration, v[0].Duration)
+		// The track is assembled to the video's exact length; allow AAC frame rounding only.
+		if math.Abs(sa[0].Duration-v[0].Duration) > 0.1 {
+			return nil, fmt.Errorf("%s lasts %.3f s but the video lasts %.3f s", kind, sa[0].Duration, v[0].Duration)
 		}
 		res.Tracks = append(res.Tracks, TrackResult{Kind: kind, File: files[kind], Codec: sa[0].Codec,
-			Samples: sa[0].Samples, Duration: sa[0].Duration})
+			Samples: sa[0].Samples, Duration: sa[0].Duration, Channels: a[i].Channels})
 	}
 	desc := fmt.Sprintf("filesrc location=%s ! qtdemux name=d d.video_0 ! queue ! decodebin ! videoconvert ! pngenc snapshot=true ! filesink location=%s",
 		files["movie"], files["poster"])

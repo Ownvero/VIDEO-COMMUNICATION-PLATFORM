@@ -10,7 +10,7 @@ import json
 import subprocess
 import sys
 
-FLASH_MIN = 0.09  # rig flashes and beeps last 0.1 s
+FLASH_MIN = 0.03  # rig flashes and beeps last 0.1 s; a flash may be caught in one 30 fps frame
 BEEP_MIN = 0.09
 
 
@@ -73,7 +73,8 @@ def main():
     summary = {"flashes": len(v), "beeps": len(a), "matched": len(offsets)}
     if offsets:
         summary.update(min_ms=round(1000 * min(offsets), 1), max_ms=round(1000 * max(offsets), 1),
-                       spread_ms=round(1000 * (max(offsets) - min(offsets)), 1))
+                       spread_ms=round(1000 * (max(offsets) - min(offsets)), 1),
+                       max_abs_ms=round(1000 * max(abs(o) for o in offsets), 1))
     print(json.dumps(summary))
 
 

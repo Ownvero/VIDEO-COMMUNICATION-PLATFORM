@@ -83,6 +83,7 @@ type TrackResult struct {
 	Duration float64 `json:"duration_s"`
 	Width    int     `json:"width,omitempty"`
 	Height   int     `json:"height,omitempty"`
+	Channels int     `json:"channels,omitempty"`
 }
 
 type Result struct {

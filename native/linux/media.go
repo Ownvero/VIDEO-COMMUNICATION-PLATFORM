@@ -15,12 +15,14 @@ import (
 )
 
 type TrackInfo struct {
-	Number  uint64 `json:"number"`
-	Kind    string `json:"kind"` // video or audio
-	Codec   string `json:"codec"`
-	Width   int    `json:"width,omitempty"`
-	Height  int    `json:"height,omitempty"`
-	Samples int64  `json:"samples"`
+	Number uint64 `json:"number"`
+	Kind   string `json:"kind"` // video or audio
+	Codec  string `json:"codec"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+	// Channels is read from MP4 audio sample entries only.
+	Channels int   `json:"channels,omitempty"`
+	Samples  int64 `json:"samples"`
 	// First and last presentation time in seconds; Duration is media duration where known.
 	First    float64 `json:"first_s"`
 	Last     float64 `json:"last_s"`
@@ -442,6 +444,7 @@ func inspectMP4(path string, f *os.File, size int64) (*MediaInfo, error) {
 					t.Height = int(binary.BigEndian.Uint16(e[34:36]))
 				case "mp4a":
 					t.Codec = "aac"
+					t.Channels = int(binary.BigEndian.Uint16(e[24:26]))
 				case "Opus":
 					t.Codec = "opus"
 				default:

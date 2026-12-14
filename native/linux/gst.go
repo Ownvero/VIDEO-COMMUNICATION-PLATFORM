@@ -60,9 +60,10 @@ var requiredElements = []string{"pipewiresrc", "videoconvert", "videorate", "h26
 	"splitmuxsink", "matroskamux", "splitmuxsrc", "matroskademux", "concat", "mp4mux", "qtdemux",
 	"decodebin", "pngenc", "fakesink"}
 
-// Needed only when audio is recorded: lossless FLAC segments, mixed and encoded to AAC on join.
+// Needed only when audio is recorded: lossless FLAC segments, decoded, placed and encoded to
+// AAC on join.
 var audioElements = []string{"pulsesrc", "audioconvert", "audioresample", "flacenc", "flacparse",
-	"flacdec", "audiomixer", "aacparse"}
+	"flacdec", "audiorate", "fdsink", "fdsrc", "rawaudioparse", "aacparse"}
 
 type Gst struct {
 	Launch  string
@@ -175,7 +176,9 @@ func PartPipeline(s PartSpec) []string {
 			dev = " device=" + a.Device
 		}
 		// Lossless in segments: a single AAC encode happens on join, after pauses are aligned.
-		p += fmt.Sprintf(" pulsesrc%s provide-clock=false do-timestamp=true client-name=ownvero-%s ! capsfilter name=ov%s caps=audio/x-raw"+
+		// No do-timestamp: the audio base class derives timestamps from the sample position and
+		// the capture latency, where arrival times would add scheduling jitter.
+		p += fmt.Sprintf(" pulsesrc%s provide-clock=false client-name=ownvero-%s ! capsfilter name=ov%s caps=audio/x-raw"+
 			" ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! flacenc ! queue max-size-time=3000000000 ! sm.audio_%d",
 			dev, a.Kind, a.Kind, i)
 	}
@@ -203,26 +206,27 @@ func VideoJoinPipeline(parts []string, audio int, out string) []string {
 	return append([]string{"-q"}, strings.Fields(p)...)
 }
 
-// AudioJoinPipeline places each part's audio at offsets[i] nanoseconds on the joined video
-// timeline. audiomixer fills the time between parts with silence, so pauses cannot shift the
-// audio against the video. The result is encoded to AAC once.
-func AudioJoinPipeline(parts []string, track, audio int, offsets []int64, aac AACEncoder, out, faststart string) []string {
-	p := "audiomixer name=mix"
-	for i, off := range offsets {
-		p += fmt.Sprintf(" sink_%d::offset=%d", i, off)
-	}
-	p += fmt.Sprintf(" ! audioconvert ! %s ! aacparse ! mp4mux faststart=true faststart-file=%s ! filesink location=%s",
-		aac.Element+aacProps(aac), faststart, out)
-	for i, glob := range parts {
-		p += fmt.Sprintf(" splitmuxsrc location=%s name=s%d s%d.audio_%d ! queue ! flacparse ! flacdec ! audioconvert ! audioresample"+
-			" ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! mix.sink_%d", glob, i, i, track, i)
-		p += discard(fmt.Sprintf("s%d.video_0", i))
-		for a := 0; a < audio; a++ {
-			if a != track {
-				p += discard(fmt.Sprintf("s%d.audio_%d", i, a))
-			}
+// AudioDecodePipeline writes one part's audio track to stdout as raw S16LE, 48 kHz stereo.
+// audiorate starts at the first buffer and then fills gaps or drops overlaps against the
+// capture timestamps, so output sample n is n/48000 s after the track's first buffer.
+func AudioDecodePipeline(glob string, track, audio int) []string {
+	p := fmt.Sprintf("splitmuxsrc location=%s name=s s.audio_%d ! queue ! flacparse ! flacdec ! audioconvert ! audioresample"+
+		" ! audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved ! audiorate skip-to-first=true ! fdsink fd=1 sync=false", glob, track)
+	p += discard("s.video_0")
+	for a := 0; a < audio; a++ {
+		if a != track {
+			p += discard(fmt.Sprintf("s.audio_%d", a))
 		}
 	}
+	return append([]string{"-q"}, strings.Fields(p)...)
+}
+
+// AudioEncodePipeline reads the assembled track (raw S16LE, 48 kHz stereo) from stdin and
+// encodes it to AAC once. The channel count is pinned: left alone, voaacenc fixates to mono.
+func AudioEncodePipeline(aac AACEncoder, out, faststart string) []string {
+	p := fmt.Sprintf("fdsrc fd=0 ! rawaudioparse use-sink-caps=false format=pcm pcm-format=s16le sample-rate=48000 num-channels=2"+
+		" ! audioconvert ! audio/x-raw,channels=2 ! %s ! aacparse ! mp4mux faststart=true faststart-file=%s ! filesink location=%s",
+		aac.Element+aacProps(aac), faststart, out)
 	return append([]string{"-q"}, strings.Fields(p)...)
 }
 
