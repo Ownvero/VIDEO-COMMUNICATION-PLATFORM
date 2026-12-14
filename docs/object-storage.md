@@ -4,7 +4,7 @@ Studio keeps source recordings in the browser. By default the service saves expl
 
 ## Serve published recordings from S3
 
-Use a dedicated private bucket without public access. Grant the service only `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` under `ownvero/live/v1/*`. Require path-style SigV4, conditional writes with `If-None-Match: *`, byte ranges with exact Content-Range and Content-Length, and read-after-write consistency. Use encrypted storage, a trusted operator and a separate account or bucket for backups. Live objects hold plaintext media and use the bucket's encryption policy. Retain older object versions only for as long as your deletion policy allows.
+Use a dedicated private bucket without public access. Grant the service only `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` under `ownvero/live/v1/*`. Require path-style SigV4, conditional writes with `If-None-Match: *`, byte ranges with exact Content-Range and Content-Length, and read-after-write consistency. Use encrypted storage, a trusted operator and a separate account or bucket for backups. By default the service relies on the bucket’s encryption policy. For application-level media encryption, configure a separate key before the first remote publication. Retain older object versions only for as long as your deletion policy allows.
 
 Place this JSON in a private file outside the source and data directories. Replace the example values, then set `MEDIA_S3_FILE` to its absolute path before starting the service.
 
@@ -38,6 +38,16 @@ secrets:
 - Revocation immediately removes link access, stops active streams and queues deletion. Failed deletions retry at restart and hourly. Investigate warnings and access policy. Deletion cannot retract earlier downloads, backups or previous object versions.
 - The catalogue binds remote recordings to the endpoint and bucket. Do not switch or disable storage while remote records or queued deletions remain. To move a SQLite instance, take the portable snapshot below, restore into a fresh installation and verify before switching traffic. Plan deletion of the old bucket independently.
 
+## Encrypt live S3 media
+
+Use a fresh, dedicated 32-byte random key in a file with owner-only permissions. Use the key generation procedure below with a **separate path and key** from your snapshot encryption key. Add `"encryptionKeyFile": "/run/secrets/live-media-key"` to the private `MEDIA_S3_FILE` JSON and mount the key at that absolute path. In Compose, add `live-media-key` to the service’s secrets list and define its source file alongside the existing `media` secret. Keep the key out of the checkout, image, database and backup vault. Save a protected independent recovery copy before enabling the feature.
+
+The service derives a per-upload key using HKDF-SHA256 with the upload ID as salt. It encrypts each 64 KiB record with AES-256-GCM, a random 12-byte nonce, the object name, plaintext file size and record number as authenticated data, and a 16-byte tag. Range requests fetch only overlapping records. The service authenticates each full record before sending its requested bytes. Each full 4 MiB object gains 1,792 bytes. Sizes, object names and timing remain visible to storage operators.
+
+The catalogue binds remote media to its endpoint, bucket, mode and key fingerprint. A changed, missing or malformed key prevents startup while bound rows remain. Only configure or rotate encryption on an empty remote catalogue. For SQLite use a portable backup and a **fresh restore** to move existing links to local storage first. Preserve the original bucket and key until recovery is verified. Existing restored local files stay on disk, and the new S3 configuration applies to new publications. PostgreSQL with active remote media requires the matching original key for a coordinated restore. There is no automatic in-place rekey. Losing an active key without a recoverable portable backup can permanently lose media.
+
+The live key protects remote video bytes. Keep the staging volume, catalogue, local recordings, restored data and other metadata on encrypted storage. A compromised service process can read the live key. Independent cryptographic and access-control review is still required.
+
 ## Back up a stopped service
 
 Protect pending uploads, published media and the matching catalogue. The backup excludes service credentials, browser projects and native app libraries. Back those up separately.
@@ -69,7 +79,7 @@ For PostgreSQL, create [a custom-format database dump](https://www.postgresql.or
 
 ### Live S3 with SQLite
 
-While stopped, run the same backup command with `--live-s3-file` and a file matching the live bucket with read-only access. Supply sufficient space for a private temporary copy of the catalogue on a protected filesystem. For example, set `TMPDIR` to a directory on an encrypted disk. Never remove the `media/live-s3` marker to bypass the check.
+While stopped, run the same backup command with `--live-s3-file` and a file matching the live bucket with read-only access. If live encryption is enabled, include the absolute `encryptionKeyFile` path available to the backup process in that configuration. Supply sufficient space for a private temporary copy of the catalogue on a protected filesystem. For example, set `TMPDIR` to a directory on an encrypted disk. Never remove the `media/live-s3` marker to bypass the check.
 
 ```sh
 node tools/snapshot.mjs backup "$DATA_DIR" --live-s3-file "$READ_ONLY_MEDIA_FILE" --vault "$VAULT_DIR"

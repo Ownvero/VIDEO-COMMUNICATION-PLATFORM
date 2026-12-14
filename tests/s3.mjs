@@ -401,3 +401,121 @@ if (process.env.TEST_RCLONE) {
     },
   );
 }
+
+if (process.env.TEST_RCLONE) {
+  test("Encrypted S3 authenticates aligned and partial ranges, rejects changed records and restores without bucket keys", async (t) => {
+    const { MediaStorage } = await import("../server/storage.mjs");
+    const { base, options } = await rclone(t);
+    const root = join(base, "data");
+    const env = { MEDIA_S3_FILE: join(base, "bucket.json") };
+    const keyFile = join(base, "media.key");
+    const secret = key();
+    await writeFile(keyFile, secret, { mode: 0o600 });
+    const setConfig = (extra) =>
+      writeFile(env.MEDIA_S3_FILE, JSON.stringify({ ...options, ...extra }), {
+        mode: 0o600,
+      });
+    await setConfig({ encryptionKeyFile: "relative.key" });
+    assert.throws(() => new MediaStorage(env.MEDIA_S3_FILE), /encryption key/);
+    await setConfig({ encryptionKeyFile: keyFile });
+    const movie = await readFile(
+      new URL("server-colours.mp4", import.meta.url),
+    );
+    const boundary = 4 * 1024 * 1024;
+    const padding = randomBytes(boundary + 65536);
+    padding.writeUInt32BE(padding.length);
+    padding.write("free", 4);
+    const bytes = Buffer.concat([movie, padding]);
+    const { id, token } = await serve(
+      root,
+      async (api) => {
+        const { id } = await api.stage(
+          new Blob([bytes], { type: "video/mp4" }),
+          { title: "Encrypted", duration: 0.3, download: true },
+        );
+        return { id, token: (await api.complete(id)).token };
+      },
+      env,
+    );
+    const object = "ownvero/live/v1/" + id + "/0";
+    const bucket = new S3Storage(options);
+    const first = await bucket.get(object);
+    assert.equal(first.length, boundary + 64 * 28);
+    assert.ok(!first.includes(movie));
+    await writeFile(keyFile, key());
+    await assert.rejects(
+      serve(root, () => {}, env),
+      /encryption key/,
+    );
+    await writeFile(keyFile, secret);
+    await setConfig({});
+    await assert.rejects(
+      serve(root, () => {}, env),
+      /encryption key/,
+    );
+    await setConfig({ encryptionKeyFile: keyFile });
+    await serve(
+      root,
+      async (api, origin) => {
+        const url = origin + "/api/shares/" + token + "/media";
+        for (const [start, end] of [
+          [0, 0],
+          [42, 49],
+          [0, 65535],
+          [65535, 65536],
+          [65536, 65540],
+          [boundary - 7, boundary + 8],
+          [bytes.length - 5, bytes.length - 1],
+        ]) {
+          const response = await fetch(url, {
+            headers: { range: "bytes=" + start + "-" + end },
+          });
+          assert.equal(response.status, 206);
+          assert.deepEqual(
+            Buffer.from(await response.arrayBuffer()),
+            bytes.subarray(start, end + 1),
+          );
+        }
+        assert.deepEqual(
+          Buffer.from(await (await api.download(token)).arrayBuffer()),
+          bytes,
+        );
+      },
+      env,
+    );
+    const vault = new DirectoryStorage(join(base, "encrypted-backup"));
+    const backupKey = key();
+    const { id: snapshot } = await backup(
+      vault,
+      backupKey,
+      root,
+      undefined,
+      env.MEDIA_S3_FILE,
+    );
+    const restored = join(base, "restored");
+    await restore(vault, backupKey, snapshot, restored);
+    await serve(restored, async (api) => {
+      assert.deepEqual(
+        Buffer.from(await (await api.download(token)).arrayBuffer()),
+        bytes,
+      );
+    });
+    const storage = new MediaStorage(env.MEDIA_S3_FILE);
+    const corrupted = Buffer.from(first);
+    corrupted[32] ^= 1;
+    await bucket.remove(object);
+    await bucket.put(object, corrupted);
+    // Even a one-byte request authenticates the entire enclosing record.
+    const source = storage.read(
+      { id, size: bytes.length },
+      { start: 0, end: 0 },
+    );
+    await assert.rejects(source.next(), /authentication failed/);
+    await assert.rejects(
+      backup(vault, backupKey, root, undefined, env.MEDIA_S3_FILE),
+      /authentication failed/,
+    );
+    await serve(root, async (api) => api.revoke(token), env);
+    await assert.rejects(bucket.get(object), /404/);
+  });
+}
