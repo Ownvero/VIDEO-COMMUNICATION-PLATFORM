@@ -11,7 +11,6 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { promisify, parseArgs } from "node:util";
 import {
   mkdtempSync,
-  openAsBlob,
   readFileSync,
   createReadStream,
   rmSync,
@@ -294,7 +293,7 @@ function probeSummary(file) {
 }
 
 // Verify >4 GiB MP4 using real H.264 + Opus packets streamed through MovieWriter to disk.
-async function verifyOver4GiB(dir) {
+async function verifyOver4GiB(dir, page) {
   const seed = join(dir, "seed4g.mp4");
   ff(
     "-f",
@@ -399,15 +398,33 @@ async function verifyOver4GiB(dir) {
   assert.ok(size > 2 ** 32, `Expected > 4 GiB, got ${size}`);
   // Re-open the disk file using the application demuxer and read the last
   // keyframe at a byte offset above 2^32, then decode it independently.
-  const disk = await openAsBlob(outPath);
-  const track = await mp4Audio(disk, "vide");
-  assert.equal(track.count, totalFrames);
-  const last = track.offsets[track.count - 1];
-  assert.ok(last > 2 ** 32);
-  assert.deepEqual(
-    new Uint8Array(await disk.slice(last, last + key0.length).arrayBuffer()),
-    key0,
+  // Use the real File API. Node 24.22.3 openAsBlob wraps its reported
+  // size at 2^32, even when stat and the on-disk contents are correct.
+  const input = await page.evaluateHandle(() => {
+    const el = document.createElement("input");
+    el.type = "file";
+    return document.body.appendChild(el);
+  });
+  await input.setInputFiles(outPath);
+  const { last, count, fileSize, prefix } = await input.evaluate(
+    async (el, length) => {
+      const file = el.files[0];
+      const track = await window.OWN.mp4Audio(file, "vide");
+      const last = track.offsets[track.count - 1];
+      const prefix = Array.from(
+        new Uint8Array(await file.slice(last, last + length).arrayBuffer()),
+      );
+      return { last, count: track.count, fileSize: file.size, prefix };
+    },
+    key0.length,
   );
+  await input.evaluate((el) => el.remove());
+  await input.dispose();
+  assert.equal(fileSize, size);
+  assert.equal(count, totalFrames);
+  assert.ok(last > 2 ** 32);
+  assert.equal(prefix.length, key0.byteLength);
+  assert.deepEqual(Uint8Array.from(prefix), key0);
   const summary = probeSummary(outPath);
   assert.equal(summary.vFrames, totalFrames);
   assert.equal(summary.duration, 9);
@@ -479,7 +496,8 @@ try {
         import * as store from "./src/store.ts";
         import * as model from "./src/model.ts";
         import * as sink from "./src/sink.ts";
-        window.OWN = { exporter, render, jobs, store, model, sink };
+        import { mp4Audio } from "./src/demux.ts";
+        window.OWN = { exporter, render, jobs, store, model, sink, mp4Audio };
       `,
       resolveDir: process.cwd(),
       loader: "ts",
@@ -1120,7 +1138,7 @@ try {
   }
   // --- 7. Real >4 GiB MP4 verification with FFmpeg decode ---
   if (want("4gib")) {
-    const big = await verifyOver4GiB(dir);
+    const big = await verifyOver4GiB(dir, page);
     console.log("BENCH_4GIB", JSON.stringify(big));
     results.push(big);
   }
