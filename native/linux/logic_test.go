@@ -228,3 +228,16 @@ func TestTimelinePlacesTrimsAndFills(t *testing.T) {
 		t.Fatalf("timeline %v, want %v", got, want)
 	}
 }
+
+func TestSafeSource(t *testing.T) {
+	for _, ok := range []string{"alsa_input.pci-0000_00_1f.3.analog-stereo", "bluez_input.AA:BB:CC:DD:EE:FF", "default.monitor"} {
+		if !safeSource(ok) {
+			t.Errorf("rejected %q", ok)
+		}
+	}
+	for _, bad := range []string{"", "a b", "x ! filesink location=/tmp/y", "dev=1"} {
+		if safeSource(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

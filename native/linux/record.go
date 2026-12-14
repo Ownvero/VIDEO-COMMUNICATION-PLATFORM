@@ -121,7 +121,7 @@ func resolveAudio(mic, desktop string) ([]AudioInput, error) {
 		if mic == "default" {
 			name = get("get-default-source")
 		}
-		if name == "" || !sources[name] {
+		if name == "" || !sources[name] || !safeSource(name) {
 			return nil, fmt.Errorf("microphone source %q is not available; pactl list short sources shows: %s", mic, keys(sources))
 		}
 		if strings.HasSuffix(name, ".monitor") {
@@ -138,12 +138,23 @@ func resolveAudio(mic, desktop string) ([]AudioInput, error) {
 			}
 			name = sink + ".monitor"
 		}
-		if !sources[name] {
+		if !sources[name] || !safeSource(name) {
 			return nil, fmt.Errorf("desktop audio monitor %q is not available; pactl list short sources shows: %s", name, keys(sources))
 		}
 		inputs = append(inputs, AudioInput{"desktop", name})
 	}
 	return inputs, nil
+}
+
+// Source names are spliced into a gst-launch description, so only plain
+// PulseAudio/PipeWire name characters are accepted (no spaces, '!' or '=').
+func safeSource(name string) bool {
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_.:@+-", r)) {
+			return false
+		}
+	}
+	return name != ""
 }
 
 func keys(m map[string]bool) string {
