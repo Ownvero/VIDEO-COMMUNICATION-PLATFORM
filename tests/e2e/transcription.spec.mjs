@@ -11,7 +11,15 @@ async function open(page, fixture) {
   await expect(button(page, "Play")).toBeEnabled();
 }
 const speech = "/api/transcription";
-const { TEST_SPEECH, OWNVERO_WHISPER_CLI, OWNVERO_WHISPER_MODEL } = process.env;
+const {
+  TEST_SPEECH,
+  OWNVERO_WHISPER_CLI,
+  OWNVERO_WHISPER_MODEL,
+  OWNVERO_WHISPER_LANGUAGE,
+} = process.env;
+// A non-English fixture can set the expected opening word and language code.
+const expected = new RegExp(process.env.TEST_SPEECH_EXPECT || "welcome", "i");
+const spokenLanguage = process.env.TEST_SPEECH_DETECT;
 
 if (TEST_SPEECH && OWNVERO_WHISPER_CLI && OWNVERO_WHISPER_MODEL) {
   test("Local Whisper recognises generated speech from an edited mix, ready for correction and export", async ({
@@ -28,6 +36,8 @@ if (TEST_SPEECH && OWNVERO_WHISPER_CLI && OWNVERO_WHISPER_MODEL) {
     await click(page, "Captions");
     await expect(button(page, "Generate captions")).toBeVisible();
     expect(posts).toHaveLength(0);
+    if ((OWNVERO_WHISPER_LANGUAGE || "auto") === "auto")
+      await page.getByLabel("Spoken language").selectOption("auto");
     await shot(page, "speech-ready");
     await click(page, "Generate captions");
     await expect(button(page, "Use captions")).toBeVisible({ timeout: 20000 });
@@ -37,13 +47,38 @@ if (TEST_SPEECH && OWNVERO_WHISPER_CLI && OWNVERO_WHISPER_MODEL) {
     expect(request.headers()["content-type"]).toBe("audio/wav");
     const size = Number(await request.headerValue("content-length"));
     expect(Math.abs((size - 44) / 32000 - 4.5)).toBeLessThan(0.05);
+    const body = await (await request.response()).json();
+    // Report what the model actually heard, for the evidence log.
+    console.log(
+      "Recognised (" + (body.language ?? "?") + "):",
+      body.cues
+        ?.map((c) => `[${c.start}-${c.end}s p=${c.confidence}] ${c.text}`)
+        .join(" | ") ?? body.captions,
+    );
+    expect(Array.isArray(body.cues)).toBe(true);
+    for (const cue of body.cues) {
+      expect(cue.confidence).toBeGreaterThan(0);
+      expect(cue.confidence).toBeLessThanOrEqual(1);
+      expect(cue.words.length).toBeGreaterThan(0);
+    }
+    if (spokenLanguage) {
+      expect(body.language).toBe(spokenLanguage);
+      await expect(
+        page.getByText(
+          (OWNVERO_WHISPER_LANGUAGE || "auto") === "auto"
+            ? "Detected language: "
+            : "Language: ",
+          { exact: false },
+        ),
+      ).toBeVisible();
+    }
     const preview = page.getByLabel("Caption preview");
-    await expect(preview).toContainText(/welcome/i);
+    await expect(preview).toContainText(expected);
     await expect(page.getByLabel("Caption text")).toHaveCount(0);
     await shot(page, "speech-review");
     await click(page, "Use captions");
     const first = page.getByLabel("Caption text").first();
-    await expect(first).toHaveValue(/welcome/i);
+    await expect(first).toHaveValue(expected);
     await first.fill("A corrected opening.");
     await click(page, "Export");
     const download = page.waitForEvent("download");
@@ -148,4 +183,150 @@ test("A muted timeline is rejected before transferring any audio", async ({
   await expect(page.getByRole("alert")).toContainText("silent or too quiet");
   expect(sent).toBe(0);
   await expect(button(page, "Import SRT or VTT")).toBeEnabled();
+});
+
+test("Low-confidence cues are marked for correction before captions are applied", async ({
+  page,
+}) => {
+  await page.route("**" + speech, async (route) => {
+    if (route.request().method() === "GET")
+      return route.fulfill({
+        json: {
+          available: true,
+          language: "auto",
+          model: "tiny",
+          models: [
+            { name: "tiny", multilingual: true },
+            { name: "tiny.en", multilingual: false },
+          ],
+        },
+      });
+    expect(route.request().headers()["x-ownvero-model"]).toBe("tiny");
+    return route.fulfill({
+      json: {
+        captions: "1\n00:00:00,000 --> 00:00:00,900\nHallo Welt\n",
+        language: "de",
+        cues: [
+          {
+            start: 0,
+            end: 0.9,
+            text: "Hallo Welt",
+            confidence: 0.92,
+            words: [
+              { start: 0, end: 0.4, text: "Hallo", confidence: 0.95 },
+              { start: 0.4, end: 0.9, text: "Welt", confidence: 0.89 },
+            ],
+          },
+          {
+            start: 0.9,
+            end: 1.8,
+            text: "Ein familiärer Editor",
+            confidence: 0.31,
+            words: [
+              { start: 0.9, end: 1.1, text: "Ein", confidence: 0.6 },
+              { start: 1.1, end: 1.5, text: "familiärer", confidence: 0.05 },
+              { start: 1.5, end: 1.8, text: "Editor", confidence: 0.28 },
+            ],
+          },
+          // Out-of-range timing is clipped to the two-second timeline.
+          { start: 1.8, end: 9, text: "Ende", confidence: 0.5 },
+        ],
+      },
+    });
+  });
+  await open(page, "tests/native-fixture.mp4");
+  await click(page, "Captions");
+  // English-only weights hide the language menu and always send English.
+  await page.getByLabel("Speech model").selectOption("tiny.en");
+  await expect(page.getByLabel("Spoken language")).toHaveCount(0);
+  await page.getByLabel("Speech model").selectOption("tiny");
+  await page.getByLabel("Spoken language").selectOption("auto");
+  await click(page, "Generate captions");
+  await expect(
+    page.getByText(/2 have low recogniser confidence/),
+  ).toBeVisible();
+  await expect(page.getByText("Detected language: German")).toBeVisible();
+  const preview = page.getByLabel("Caption preview");
+  await expect(preview.locator("mark")).toHaveText(["familiärer", "Editor"]);
+  await expect(preview.getByText("Check · 31%")).toBeVisible();
+  await page.getByLabel("Show only captions to check").check();
+  await expect(preview.locator("li")).toHaveCount(2);
+  await shot(page, "speech-confidence");
+  await page.getByLabel("Correct caption at 00:00.9").fill("Ein neuer Editor");
+  await expect(preview.getByText("Edited · 31%")).toBeVisible();
+  await click(page, "Use captions");
+  const text = page.getByLabel("Caption text");
+  await expect(text).toHaveCount(3);
+  await expect(text.nth(1)).toHaveValue("Ein neuer Editor");
+  await expect(text.nth(2)).toHaveValue("Ende");
+});
+
+test("A verified model download is explicit, shows progress and can be cancelled", async ({
+  page,
+}) => {
+  const models = [
+    { name: "tiny", bytes: 77691713, multilingual: true, installed: false },
+    { name: "tiny.en", bytes: 77704715, multilingual: false, installed: true },
+  ];
+  let job = null;
+  const posted = [];
+  let available = false;
+  await page.route("**" + speech, (route) =>
+    route.fulfill({
+      json: available
+        ? {
+            available: true,
+            language: "auto",
+            model: "tiny.en",
+            models: [{ name: "tiny.en", multilingual: false }],
+          }
+        : { available: false },
+    }),
+  );
+  await page.route("**" + speech + "/models", async (route) => {
+    const method = route.request().method();
+    if (method === "POST") {
+      posted.push(route.request().postDataJSON());
+      job = {
+        name: "tiny",
+        state: "downloading",
+        received: 0,
+        total: 77691713,
+      };
+    } else if (method === "DELETE") {
+      job = { ...job, state: "cancelled" };
+    } else if (job?.state === "downloading") {
+      job = { ...job, received: Math.min(job.total, job.received + 20000000) };
+    }
+    return route.fulfill({
+      status: method === "POST" ? 202 : 200,
+      json: { models, job },
+    });
+  });
+  await open(page, "tests/native-fixture.mp4");
+  await click(page, "Captions");
+  await page.getByText("Set up offline transcription").click();
+  await page.getByText("Speech models").click();
+  await expect(page.getByText("Installed: tiny.en.")).toBeVisible();
+  expect(posted).toHaveLength(0);
+  await expect(page.getByLabel("Model to download")).toHaveValue("tiny");
+  await click(page, "Download model");
+  expect(posted).toEqual([{ name: "tiny" }]);
+  const bar = page.getByLabel("Model download");
+  await expect(bar).toBeVisible();
+  await expect
+    .poll(async () => Number(await bar.getAttribute("value")))
+    .toBeGreaterThan(0);
+  await shot(page, "speech-model-download");
+  await click(page, "Cancel download");
+  await expect(
+    page.getByText("Download cancelled. Nothing was installed."),
+  ).toBeVisible();
+  // A completed install re-checks availability without another download.
+  await click(page, "Download model");
+  job = { ...job, state: "installed", received: job.total };
+  models[0].installed = true;
+  available = true;
+  await expect(button(page, "Generate captions")).toBeVisible();
+  expect(posted).toHaveLength(2);
 });

@@ -175,6 +175,15 @@ async function request(req, res, auth, store, releases, speech) {
     if (method === "POST") auth.rateLimit(req, "transcription", 12);
     return json(res, await speech(req, res, bytes, () => auth.user(req)));
   }
+  if (
+    path === "/api/transcription/models" &&
+    ["GET", "POST", "DELETE"].includes(method)
+  ) {
+    requireUser();
+    if (method !== "GET") auth.rateLimit(req, "models", 30);
+    const result = await speech(req, res, bytes, () => auth.user(req), input);
+    return json(res, result, method === "POST" ? 202 : 200);
+  }
   if (path === "/api/session") {
     if (method === "GET") return json(res, { authorized: !!user, ...user });
     if (method === "POST") {

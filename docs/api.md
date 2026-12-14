@@ -123,4 +123,4 @@ GET `/api/shares/{token}/comments?review=1` returns `{comments,review}`, includi
 
 ## Local speech
 
-GET `/api/transcription` checks availability. POST accepts local WAV audio for transcription. Both require publisher access and a direct loopback connection. The server limits POST to 12 requests per minute. See [Local speech](transcription.md) for configuration, formats and supported hosts.
+GET `/api/transcription` checks availability and lists installed models. POST accepts local WAV audio for transcription and returns SRT plus cues with confidence, word timings and the detected language. `/api/transcription/models` lists the pinned models (GET), starts one verified download (POST `{"name":"tiny.en"}`) or cancels it (DELETE). All require publisher access and a direct loopback connection. The server limits transcription POST to 12 and model changes to 30 requests per minute. See [Local speech](transcription.md#loopback-api) for configuration, formats and supported hosts.

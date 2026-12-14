@@ -13,12 +13,16 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parseCues, subtitles } from "../src/model.ts";
+import { parseWhisperJson } from "../server/whisper-json.mjs";
 
 const usage = `node scripts/transcribe.mjs MEDIA --model MODEL --whisper WHISPER_CLI
-    [--out CAPTIONS.vtt|CAPTIONS.srt] [--language auto|en|…] [--ffmpeg FFMPEG]
+    [--out CAPTIONS.vtt|CAPTIONS.srt|CUES.json] [--language auto|en|…]
+    [--ffmpeg FFMPEG]
 
 Use a local 16 kHz mono PCM16 WAV, or specify a local FFmpeg executable
-for e.g. WebM or MP4. Input and output paths are local. No automatic downloads.`;
+for e.g. WebM or MP4. Input and output paths are local. No automatic downloads.
+JSON output adds the detected language, per-cue confidence (mean token
+probability) and word timings. Install models with scripts/whisper-models.mjs.`;
 
 export function options(args) {
   const { values: v, positionals } = parseArgs({
@@ -41,8 +45,8 @@ export function options(args) {
   if (!/^(auto|[a-z]{2,3})$/.test(v.language))
     throw Error("Specify a Whisper language code or auto.");
   const out = resolve(v.out ?? media + ".vtt");
-  if (!/\.(srt|vtt)$/i.test(out))
-    throw Error("Use .srt or .vtt for caption output.");
+  if (!/\.(srt|vtt|json)$/i.test(out))
+    throw Error("Use .srt, .vtt or .json for caption output.");
   return {
     media,
     model: resolve(v.model),
@@ -97,12 +101,13 @@ export function jobs(opts, directory) {
       "-of",
       prefix,
       "-osrt",
+      "-ojf",
       "-ml",
       "64",
       "-sow",
     ],
   });
-  return { steps, result: prefix + ".srt" };
+  return { steps, result: prefix + ".srt", detail: prefix + ".json" };
 }
 
 async function check(path, label, mode = constants.R_OK) {
@@ -142,7 +147,7 @@ export async function transcribe(opts, signal) {
   if (opts.ffmpeg) await check(opts.ffmpeg, "FFmpeg", constants.X_OK);
   const dir = await mkdtemp(join(tmpdir(), "ownvero-"));
   try {
-    const { steps, result } = jobs(opts, dir);
+    const { steps, result, detail } = jobs(opts, dir);
     for (const step of steps) await run(step, dir, signal);
     const file = await stat(result);
     if (!file.isFile() || file.size > 8 * 1024 * 1024)
@@ -152,15 +157,31 @@ export async function transcribe(opts, signal) {
       Number.POSITIVE_INFINITY,
     );
     signal?.throwIfAborted();
-    await writeFile(opts.out, subtitles(cues, /\.srt$/i.test(opts.out)), {
-      flag: "wx",
-      mode: 0o600,
-    });
-    return cues.length;
+    let output = subtitles(cues, /\.srt$/i.test(opts.out));
+    let summary = { count: cues.length, language: undefined, uncertain: 0 };
+    if (/\.json$/i.test(opts.out)) {
+      const json = await stat(detail);
+      if (!json.isFile() || json.size > 64 * 1024 * 1024)
+        throw Error("Invalid or oversized recognition details.");
+      const parsed = parseWhisperJson(await readFile(detail, "utf8"));
+      if (!parsed.cues.length) throw Error("No timed cues found.");
+      output = JSON.stringify(parsed, null, 1) + "\n";
+      summary = {
+        count: parsed.cues.length,
+        language: parsed.language,
+        uncertain: parsed.cues.filter((c) => c.confidence < lowConfidence)
+          .length,
+      };
+    }
+    await writeFile(opts.out, output, { flag: "wx", mode: 0o600 });
+    return opts.out.match(/\.json$/i) ? summary : cues.length;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+// Matches the Studio review threshold. Decoder scores are not calibrated.
+export const lowConfidence = 0.6;
 
 if (import.meta.main) {
   const stop = new AbortController();
@@ -169,13 +190,24 @@ if (import.meta.main) {
   try {
     const opts = options(process.argv.slice(2));
     if (!opts) console.log(usage);
-    else
-      console.log(
-        "Wrote",
-        await transcribe(opts, stop.signal),
-        "cues to",
-        opts.out,
-      );
+    else {
+      const result = await transcribe(opts, stop.signal);
+      if (typeof result === "number")
+        console.log("Wrote", result, "cues to", opts.out);
+      else
+        console.log(
+          "Wrote",
+          result.count,
+          "cues to",
+          opts.out +
+            (result.language ? " (language " + result.language + ")" : "") +
+            ". " +
+            result.uncertain +
+            " below " +
+            lowConfidence * 100 +
+            "% mean token probability.",
+        );
+    }
   } catch (error) {
     console.error(
       error.code === "EEXIST"

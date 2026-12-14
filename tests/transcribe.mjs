@@ -39,6 +39,12 @@ test("Whisper receives paths as arguments with no conversion step for WAV", () =
   );
   assert.equal(opts.out, resolve("talk $(date).wav.vtt"));
   assert.equal(result, join("temp", "captions.srt"));
+  assert.ok(steps[0].args.includes("-ojf"));
+  assert.equal(
+    jobs(options(["talk.wav", ...settings, "--out", "talk.json"]), "temp")
+      .detail,
+    join("temp", "captions.json"),
+  );
 });
 
 test("Video conversion allows only local input and passes a private mono WAV to recognition", () => {
@@ -89,5 +95,15 @@ if (TEST_WHISPER && TEST_MODEL && TEST_SPEECH) {
     assert.ok(count > 0);
     await assert.rejects(transcribe(opts), { code: "EEXIST" });
     assert.equal(await readFile(opts.out, "utf8"), raw);
+    const detail = { ...opts, out: join(directory, "speech.json") };
+    const summary = await transcribe(detail);
+    const parsed = JSON.parse(await readFile(detail.out, "utf8"));
+    assert.equal(summary.count, parsed.cues.length);
+    assert.equal(parsed.language, "en");
+    assert.match(parsed.cues[0].text, /welcome/i);
+    for (const cue of parsed.cues) {
+      assert.ok(cue.confidence > 0 && cue.confidence <= 1);
+      assert.ok(cue.words.length > 0);
+    }
   });
 }

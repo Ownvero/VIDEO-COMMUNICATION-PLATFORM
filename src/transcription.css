@@ -96,3 +96,47 @@
   flex: auto;
   padding-inline: 8px;
 }
+.speechCue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.speechScore {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--redText);
+  font-variant-numeric: tabular-nums;
+}
+.speechDraft li.speechLow {
+  box-shadow: inset 3px 0 0 var(--accent);
+  padding-left: 8px;
+  margin-left: -10px;
+}
+.speechDraft mark {
+  background: var(--highlight);
+  color: inherit;
+  text-decoration: underline wavy var(--accent);
+  text-underline-offset: 3px;
+}
+.speechDraft input {
+  width: 100%;
+  font-size: 12px;
+}
+.speechModels {
+  display: grid;
+  gap: 8px;
+}
+.speechModels summary {
+  font-size: 12px;
+  cursor: pointer;
+}
+.speechModels[open] {
+  display: grid;
+  gap: 8px;
+}
+.speechModels label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
