@@ -75,7 +75,7 @@ export class Store {
     this.query = this.db.query;
     this.atomic = this.db.atomic;
     await this.atomic(ensureReviews);
-    await this.storage.open(this.query);
+    await this.storage.open(this.query, this.media);
   }
   async audit(user, event, id, query = this.query) {
     await query("INSERT INTO audit VALUES(?,?,?,?,?)").run(

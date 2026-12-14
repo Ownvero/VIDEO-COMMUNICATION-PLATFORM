@@ -1,5 +1,6 @@
 import { createReadStream, openAsBlob, readFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import { S3Storage } from "../tools/s3.mjs";
 import { digest, RequestError } from "./auth.mjs";
@@ -20,7 +21,7 @@ export class MediaStorage {
     }
   }
 
-  async open(query) {
+  async open(query, media) {
     this.query = query;
     // Intentionally outlives uploads, so revoking a share never loses the
     // information needed to finish deleting a partially uploaded object set.
@@ -36,6 +37,10 @@ export class MediaStorage {
       throw Error(
         "Restore the matching MEDIA_S3_FILE endpoint and bucket before starting.",
       );
+    // Prevent older disk-only snapshot tools silently omitting remote files.
+    const marker = join(media, "live-s3");
+    if (this.remote) await writeFile(marker, this.target, { mode: 0o600 });
+    else await rm(marker, { force: true });
   }
 
   async publish({ id, size }, path) {

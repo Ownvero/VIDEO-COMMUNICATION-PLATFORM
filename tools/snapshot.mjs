@@ -9,6 +9,9 @@ import {
 } from "node:crypto";
 import { openAsBlob } from "node:fs";
 import {
+  copyFile,
+  mkdtemp,
+  rm,
   lstat,
   mkdir,
   open,
@@ -18,6 +21,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { S3Storage, objectKey } from "./s3.mjs";
@@ -102,11 +106,28 @@ function encrypted(storage, master, id) {
   };
 }
 
-async function inventory(root, pgDump) {
+async function inventory(root, pgDump, live) {
   const media = join(root, "media");
   if (!(await lstat(root)).isDirectory() || !(await lstat(media)).isDirectory())
     throw Error("Expected a data directory with a media folder.");
   const entries = (await readdir(media)).sort();
+  if (entries.includes("live-s3")) {
+    if (pgDump)
+      throw Error(
+        "PostgreSQL with live S3 requires a matched bucket and catalogue backup. See docs/object-storage.md.",
+      );
+    if (!live)
+      throw Error(
+        "Pass --live-s3-file with the matching read-only credentials to include remote recordings.",
+      );
+    const marker = join(media, "live-s3");
+    if (
+      !(await lstat(marker)).isFile() ||
+      (await readFile(marker, "utf8")) !== live.target
+    )
+      throw Error("Unexpected live S3 destination.");
+    entries.splice(entries.indexOf("live-s3"), 1);
+  } else if (live) throw Error("No live S3 storage marker in data directory.");
   if (entries.some((name) => !mediaName.test(name)))
     throw Error("Unexpected file in media directory.");
   const paths = entries.map((name) => ({
@@ -143,26 +164,97 @@ async function inventory(root, pgDump) {
   return paths;
 }
 
-export async function backup(storage, master, root, pgDump) {
+// Make an independently restorable SQLite copy. Only the temporary database
+// changes. Revoked objects stay excluded, pending uploads retain their local
+// files and published recordings become ordinary media/<id>.bin entries.
+async function portable(paths, live, temp) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const catalogue = paths.at(-1);
+  const path = join(temp, "catalog.sqlite");
+  await copyFile(catalogue.path, path);
+  const db = new DatabaseSync(path);
+  const media = new Map(paths.slice(0, -1).map((item) => [item.name, item]));
+  try {
+    db.exec(
+      "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;",
+    );
+    const rows = db
+      .prepare(
+        `SELECT u.id,u.size,m.target FROM uploads u
+      JOIN remote_media m ON m.upload=u.id WHERE u.token IS NOT NULL`,
+      )
+      .all();
+    for (const { id, size, target } of rows) {
+      if (
+        target !== live.target ||
+        !/^[A-Za-z0-9_-]{32}$/.test(id) ||
+        !Number.isSafeInteger(size) ||
+        size <= 0 ||
+        size > 20 * 2 ** 30
+      )
+        throw Error("Invalid remote recording descriptor.");
+      const name = "media/" + id + ".bin";
+      media.set(name, { name, size, remote: id });
+    }
+    db.exec("DELETE FROM remote_media");
+  } finally {
+    db.close();
+  }
+  return [
+    ...media.values(),
+    { ...catalogue, path, size: (await lstat(path)).size },
+  ];
+}
+
+async function readRemote(live, id, size, start, length) {
+  const chunks = [];
+  for await (const bytes of live.read(
+    { id, size },
+    { start, end: start + length - 1 },
+  ))
+    chunks.push(bytes);
+  return Buffer.concat(chunks);
+}
+
+export async function backup(storage, master, root, pgDump, mediaFile) {
+  if (!mediaFile) return save(storage, master, root, pgDump);
+  const { MediaStorage } = await import("../server/storage.mjs");
+  const live = new MediaStorage(mediaFile);
+  const temp = await mkdtemp(join(tmpdir(), "ownvero-catalog-"));
+  try {
+    return await save(storage, master, root, pgDump, live, temp);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function save(storage, master, root, pgDump, live, temp) {
   const id = randomBytes(16).toString("hex");
   const vault = encrypted(storage, master, id);
-  const paths = await inventory(root, pgDump);
+  const original = await inventory(root, pgDump, live);
+  const paths = live ? await portable(original, live, temp) : original;
   const files = [];
-  for (const [index, { path, name, size }] of paths.entries()) {
-    const source = await openAsBlob(path);
+  for (const [index, { path, name, size, remote }] of paths.entries()) {
+    const source = remote ? null : await openAsBlob(path);
     const hash = createHash("sha256");
     for (let offset = 0; offset < size; offset += block) {
-      const bytes = Buffer.from(
-        await source.slice(offset, offset + block).arrayBuffer(),
-      );
-      if (bytes.length !== Math.min(block, size - offset))
+      const length = Math.min(block, size - offset);
+      const bytes = remote
+        ? await readRemote(live, remote, size, offset, length)
+        : Buffer.from(
+            await source.slice(offset, offset + length).arrayBuffer(),
+          );
+      if (bytes.length !== length)
         throw Error("Unexpected file size during backup.");
       hash.update(bytes);
       await vault.put(index + "/" + offset, bytes);
     }
     files.push({ name, size, sha256: hash.digest("hex") });
   }
-  if (JSON.stringify(paths) !== JSON.stringify(await inventory(root, pgDump)))
+  if (
+    JSON.stringify(original) !==
+    JSON.stringify(await inventory(root, pgDump, live))
+  )
     throw Error("Source changed during backup.");
   // A snapshot becomes visible only after its last object has been saved.
   const manifest = Buffer.from(
@@ -245,7 +337,7 @@ export async function restore(storage, master, id, destination) {
   };
 }
 
-const usage = `node tools/snapshot.mjs backup STOPPED_DATA_DIR [--pg-dump ARCHIVE] --vault FOLDER
+const usage = `node tools/snapshot.mjs backup STOPPED_DATA_DIR [--pg-dump ARCHIVE | --live-s3-file FILE] --vault FOLDER
 node tools/snapshot.mjs verify SNAPSHOT_ID --vault FOLDER
 node tools/snapshot.mjs restore SNAPSHOT_ID NEW_FOLDER --vault FOLDER
 
@@ -260,6 +352,7 @@ async function main(env) {
     allowPositionals: true,
     options: {
       "pg-dump": { type: "string" },
+      "live-s3-file": { type: "string" },
       vault: { type: "string" },
       s3: { type: "boolean" },
       "confirm-upload": { type: "boolean" },
@@ -273,6 +366,8 @@ async function main(env) {
     rest.length ||
     (action === "restore" ? !dest : dest !== undefined) ||
     !!v.s3 === !!v.vault ||
+    (v["live-s3-file"] !== undefined &&
+      (action !== "backup" || !v["live-s3-file"] || v["pg-dump"])) ||
     (v["pg-dump"] !== undefined && (action !== "backup" || !v["pg-dump"]))
   )
     throw Error(usage);
@@ -292,7 +387,7 @@ async function main(env) {
     : new DirectoryStorage(v.vault);
   const key = env.OWNVERO_BACKUP_KEY;
   return action === "backup"
-    ? backup(store, key, item, v["pg-dump"])
+    ? backup(store, key, item, v["pg-dump"], v["live-s3-file"])
     : restore(store, key, item, dest);
 }
 

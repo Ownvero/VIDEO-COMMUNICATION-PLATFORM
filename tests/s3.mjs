@@ -294,6 +294,28 @@ if (process.env.TEST_RCLONE) {
       },
       env,
     );
+    const vault = new DirectoryStorage(join(base, "portable"));
+    const secret = key();
+    await assert.rejects(backup(vault, secret, root), /--live-s3-file/);
+    const snapshot = await backup(
+      vault,
+      secret,
+      root,
+      undefined,
+      env.MEDIA_S3_FILE,
+    );
+    const restored = join(base, "portable-restored");
+    await restore(vault, secret, snapshot.id, restored);
+    await serve(restored, async (api) => {
+      assert.deepEqual(
+        Buffer.from(await (await api.download(token)).arrayBuffer()),
+        bytes,
+      );
+      assert.deepEqual(
+        Buffer.from(await (await api.download(local)).arrayBuffer()),
+        fixture,
+      );
+    });
     // Storage outage: the token must be revoked even when S3 denies DELETE.
     await credentials({ ...options, secretKey: key() });
     await serve(
