@@ -51,6 +51,8 @@ The [evidence directory](evidence/rc3/) contains logs from individual milestones
 
 ## Browser and export coverage
 
+[Two cross-version tests](evidence/rc3/preview-interop.txt) loaded each earlier branch’s actual export file writer in a separate tab. Both kept a 49,025-byte file intact during RC3 cleanup. Both left RC3’s completed MP4 available for a second identical download. The older code can still race during startup. Close all old tabs before changing versions.
+
 The [first Chromium run](evidence/rc3/browser-integration.txt) passed 93 journeys. An additional [split-packet recovery case](evidence/rc3/guard.txt) passed on the updated recorder. In the [32-case recheck](evidence/rc3/recording-recheck.txt) the four-track annotation test waited for Play while Studio correctly displayed a quality warning at 21 fps under load. This behaviour falls under D-018. The revised test records the warning, acknowledges it and still inspects all four sources and the raw mask pixels. It cannot dismiss an early stop.
 
 The [first Firefox run](evidence/rc3/firefox-first.txt) passed 19 of 20 journeys. Under load the offline lesson took too long to produce all thumbnails. Progressive rendering revealed a second [waveform delay](evidence/rc3/firefox-waves.txt). Starting the audio envelope alongside the first seeks cleared all [three Firefox workspace checks](evidence/rc3/firefox-film.txt). [WebKit](evidence/rc3/webkit.txt) passed all 20 selected journeys on the Linux engine. See [archive checks](evidence/rc3/archive-checks.txt) for format-specific coverage.

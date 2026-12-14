@@ -1,0 +1,79 @@
+Chromium 160.0.8195.19. Isolated tests with two actual historical sink implementations.
+Reproduction in a disposable full checkout with installed development dependencies.
+
+git show 942b3ba:src/sink.ts > preview.ts
+git show b1f1941:src/sink.ts > rc2.ts
+npm run build
+Copy the test below to tests/e2e/historical-run.spec.mjs
+npx playwright test tests/e2e/historical-run.spec.mjs
+
+[WebServer] (node:257204) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 2 tests using 1 worker
+
+(node:257315) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Original owner 942b3ba preserved 49025 bytes 37e24911e5a831ef08a88a49d36bc7cad55337b2332058685283145280835176 and RC3 retained 52714 bytes through 942b3ba cleanup
+  ✓  1 tests/e2e/historical-run.spec.mjs:6:42 › interop with original sink at 942b3ba (8.4s)
+Original owner b1f1941 preserved 49025 bytes 37e24911e5a831ef08a88a49d36bc7cad55337b2332058685283145280835176 and RC3 retained 52714 bytes through b1f1941 cleanup
+  ✓  2 tests/e2e/historical-run.spec.mjs:6:42 › interop with original sink at b1f1941 (7.1s)
+
+  2 passed (18.3s)
+
+Test source
+
+import { test, expect } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { build } from "esbuild";
+import { createHash } from "node:crypto";
+const sources = [["942b3ba","preview.ts"],["b1f1941","rc2.ts"]];
+for (const [revision, entry] of sources) test("interop with original sink at " + revision, async ({ page, context }) => {
+  const before = await build({entryPoints:[entry], platform: "browser", bundle: true, write: false, format: "iife", globalName: "historicalSink"});
+  const movie = await readFile("tests/native-fixture.mp4");
+  const expected = createHash("sha256").update(movie).digest("hex");
+  const owner = await context.newPage();
+  await owner.goto("/healthz");
+  await owner.evaluate(before.outputFiles[0].text + "\nwindow.historical = historicalSink;");
+  await owner.evaluate(async ({data,key}) => {
+    const writable = await window.historical.openSink(key);
+    writable.write(Uint8Array.from(atob(data), (b) => b.charCodeAt(0)));
+    window.original = await writable.finish();
+    const orphan = await window.historical.openSink("orphan");
+    orphan.write(new Uint8Array([1,2,3]));
+    await orphan.discard();
+    // A second, deliberately abandoned file acts as cleanup's completion marker.
+    const root = await navigator.storage.getDirectory();
+    const folder = await root.getDirectoryHandle("exports");
+    await folder.getFileHandle("abandoned",{create:true});
+  }, {data:movie.toString("base64"), key:revision});
+  await page.goto("/");
+  const files = () => owner.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const folder = await root.getDirectoryHandle("exports");
+    const keys = [];
+    for await(const name of folder.keys()) keys.push(name);
+    return keys;
+  });
+  await expect.poll(files).toEqual([revision]);
+  const hash = await owner.evaluate(async () => {
+    const hash = await crypto.subtle.digest("SHA-256",await window.original.arrayBuffer());
+    return [...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,"0")).join("");
+  });
+  expect(hash).toEqual(expected);
+  const button = (name) => page.getByRole("button", { name, exact:true });
+  await page.locator("input[type=file]").first().setInputFiles("tests/native-fixture.mp4");
+  await expect(button("Play")).toBeEnabled();
+  await button("Export").click();
+  const first = page.waitForEvent("download");
+  await button("Precise MP4").click();
+  const result = await readFile(await (await first).path());
+  expect(result.length).toBeGreaterThan(1000);
+  expect(await owner.evaluate(async () => window.historical.clearExports())).toEqual([]);
+  expect((await files()).length).toEqual(2);
+  const second = page.waitForEvent("download");
+  await button("Save again").click();
+  const bytes = await readFile(await (await second).path());
+  expect(createHash("sha256").update(bytes).digest("hex")).toEqual(createHash("sha256").update(result).digest("hex"));
+  console.log("Original owner", revision, "preserved", movie.length, "bytes", hash, "and RC3 retained", result.length, "bytes through", revision, "cleanup");
+});
