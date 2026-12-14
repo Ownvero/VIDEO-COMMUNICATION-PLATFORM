@@ -160,6 +160,7 @@ try {
   ])
     await copy(item, web);
   await copyModules("node_modules/postgres/src", ".js");
+  const modules = await readdir("server");
   for (const name of [
     "auth",
     "database",
@@ -169,6 +170,9 @@ try {
     "review",
     "transcription",
     "store",
+    ...["audience", "storage", "whisperModels"].filter((name) =>
+      modules.includes(name + ".mjs"),
+    ),
   ])
     await copy("server/" + name + ".mjs", web);
   for (const name of [
