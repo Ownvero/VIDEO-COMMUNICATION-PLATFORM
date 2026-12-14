@@ -6,7 +6,7 @@ import type { Project } from "./contracts.ts";
 import { describeSound } from "./sound.ts";
 import { exportMovie, type Preset, type Report } from "./exporter.ts";
 import { bundleInfo, type BundleInfo } from "./stills.ts";
-import { clearExports, removeExport } from "./sink.ts";
+import { clearExports, removeExport, withExportLocks } from "./sink.ts";
 import {
   deleteExportEntry,
   download,
@@ -57,25 +57,37 @@ type Entry = Pick<
 const lockName = (id: string) => "ownvero.job." + id;
 async function entries() {
   const saved = await exportEntries<Entry & { original?: Project }>();
-  // Migrate the previous release's metadata-only journal once.
+  // A preview tab can still be writing the metadata-only journal. Leave
+  // live rows to their owner and migrate only the unlocked entries.
   try {
     const raw = localStorage.getItem(journalKey);
     if (raw) {
       const rows = JSON.parse(raw);
       if (Array.isArray(rows)) {
+        const migrated = new Set<string>();
         for (const row of rows) {
-          if (
-            !row?.id ||
-            !row.projectId ||
-            !row.preset?.container ||
-            saved.some((item) => item.id === row.id)
-          )
-            continue;
-          await saveExportEntry(row.projectId, row.id, row);
-          saved.push(row);
+          if (!row?.id || !row.projectId || !row.preset?.container) continue;
+          const migrate = async () => {
+            // A finishing tab may have removed its row during the lock probe.
+            if (localStorage.getItem(journalKey) !== raw) return;
+            if (!saved.some((item) => item.id === row.id)) {
+              await saveExportEntry(row.projectId, row.id, row);
+              saved.push(row);
+            }
+            migrated.add(row.id);
+          };
+          if (navigator.locks) await withExportLocks(row.id, migrate);
+          else await migrate();
+        }
+        // Never replace a newer journal with the snapshot taken before
+        // awaiting the locks and IndexedDB writes.
+        if (migrated.size && localStorage.getItem(journalKey) === raw) {
+          const kept = rows.filter((row) => !migrated.has(row?.id));
+          if (kept.length)
+            localStorage.setItem(journalKey, JSON.stringify(kept));
+          else localStorage.removeItem(journalKey);
         }
       }
-      localStorage.removeItem(journalKey);
     }
   } catch {
     /* Storage unavailable. Preserve the old journal for retry. */

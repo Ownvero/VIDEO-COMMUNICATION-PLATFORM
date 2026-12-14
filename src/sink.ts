@@ -66,19 +66,46 @@ function storageError(e: unknown) {
 
 // Keep files usable for downloads in the owning tab until it closes or
 // dismisses them. Cleanup must never invalidate another tab's Blob.
+// Both preview clients share the same OPFS folder. Acquire both names
+// before touching a file, including during cleanup. A lock list from
+// navigator.locks.query() can go stale between enumeration and removal.
+export async function withExportLocks(
+  name: string,
+  action: () => Promise<void>,
+): Promise<boolean> {
+  const options = { ifAvailable: true };
+  return navigator.locks.request(
+    "ownvero.file." + name,
+    options,
+    async (lock) => {
+      if (!lock) return false;
+      return navigator.locks.request(
+        "ownvero-export:" + name,
+        options,
+        async (legacy) => {
+          if (!legacy) return false;
+          await action();
+          return true;
+        },
+      );
+    },
+  );
+}
+
 const fileLocks = new Map<string, () => void>();
 async function hold(name: string) {
   if (!navigator.locks) return;
   await new Promise<void>((resolve, reject) => {
-    void navigator.locks
-      .request("ownvero.file." + name, { ifAvailable: true }, (lock) => {
-        if (!lock) throw Error("Another tab is using this export.");
-        return new Promise<void>((release) => {
+    void withExportLocks(
+      name,
+      () =>
+        new Promise<void>((release) => {
           fileLocks.set(name, release);
           resolve();
-        });
-      })
-      .catch(reject);
+        }),
+    ).then((held) => {
+      if (!held) reject(Error("Another tab is using this export."));
+    }, reject);
   });
 }
 function release(name: string) {
@@ -184,17 +211,10 @@ export async function clearExports(keep: Set<string> = new Set()) {
     folder as unknown as { keys(): AsyncIterable<string> }
   ).keys())
     if (!keep.has(name) && navigator.locks)
-      await navigator.locks
-        .request(
-          "ownvero.file." + name,
-          { ifAvailable: true },
-          async (lock) => {
-            if (!lock) return;
-            await folder.removeEntry(name);
-            removed.push(name);
-          },
-        )
-        .catch(() => undefined);
+      await withExportLocks(name, async () => {
+        await folder.removeEntry(name);
+        removed.push(name);
+      }).catch(() => undefined);
   return removed;
 }
 
