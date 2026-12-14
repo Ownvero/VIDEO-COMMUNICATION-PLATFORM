@@ -972,20 +972,26 @@ export function Studio({
       });
   }
   const revision = useRef(0);
+  const persisted = useRef(initial);
+  const writing = useRef(Promise.resolve());
   function update(changes: Partial<Project>, stack = history) {
-    const next = { ...stored, ...changes, updated: Date.now() };
+    const next = { ...stored, ...changes, updated: Date.now(), revision: id() };
     const token = ++revision.current;
     set(next);
     report("Saving…");
-    saveEdit(next, stack).then(
-      () => {
+    // Always compare with the last committed revision, including after
+    // a transient write failure or a fast burst of keystrokes.
+    writing.current = writing.current.then(async () => {
+      if (revision.current !== token) return; // superseded before write
+      try {
+        await saveEdit(next, stack, persisted.current);
+        persisted.current = next;
         if (revision.current === token) report("Saved locally");
-      },
-      (e) => {
+      } catch (e) {
         report("Save failed");
         warn(errorText(e));
-      },
-    );
+      }
+    });
   }
   function change(
     next: Edit,
@@ -1541,6 +1547,7 @@ export function Studio({
               file,
               repair,
             );
+            persisted.current = result.project;
             set(result.project);
             past(result.history);
             ahead([]);

@@ -63,6 +63,7 @@ export type Source = {
 };
 export type Version = { name: string; created: number; edit: Edit };
 export type Project = {
+  revision?: string; // local concurrency token, reset when importing a copy
   versions?: Version[];
   folder?: string;
   archived?: boolean;

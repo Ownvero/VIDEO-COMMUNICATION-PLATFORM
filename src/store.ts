@@ -30,16 +30,40 @@ async function transaction<T>(
   stores: Store[],
   write: boolean,
   action: (table: (name: Store) => IDBObjectStore) => IDBRequest,
+  expected: Project[] = [],
 ): Promise<T> {
   const db = await database;
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, write ? "readwrite" : "readonly");
-    tx.onabort = () => reject(tx.error || Error("Storage transaction aborted"));
+    let conflict: Error | undefined;
+    const fail = () =>
+      reject(conflict ?? tx.error ?? Error("Storage transaction aborted"));
     // Request errors bubble before transaction.error is populated on WebKit.
     // onabort reports the underlying DOMException once rollback is complete.
+    tx.onabort = fail;
     tx.oncomplete = () => resolve(request.result);
     let request: IDBRequest;
     try {
+      // Compare inside the same write transaction as every project change.
+      // The check runs first, so an abort also preserves media and history.
+      for (const p of expected) {
+        const check = tx.objectStore("projects").get(p.id);
+        check.onsuccess = () => {
+          const current: Project | undefined = check.result;
+          if (
+            !current ||
+            current.revision !== p.revision ||
+            current.updated !== p.updated
+          ) {
+            conflict = Error(
+              current
+                ? "The project changed in another tab. Export an editable copy of unsaved edits, then reopen the library."
+                : "The project and its media were removed in another tab. Return to the library.",
+            );
+            tx.abort();
+          }
+        };
+      }
       request = action((name) => tx.objectStore(name));
     } catch (e) {
       tx.abort();
@@ -218,6 +242,7 @@ export async function erase(p: Project) {
       t("uploads").delete(p.id);
       return t("projects").delete(p.id);
     },
+    [p],
   );
 }
 export const save = (p: Project) =>
@@ -328,6 +353,7 @@ export async function relinkFile(
   };
   const poster = await inspect(file, s, false);
   const result = relink(p, history, source.id, s, repair);
+  result.project.revision = id();
   let stale = false;
   // A replacement too large for one IDB write is journalled as a separate
   // pending source. The final transaction consumes it with the edit.
@@ -337,13 +363,6 @@ export async function relinkFile(
       ["projects", "chunks", "posters", "history", "pending"],
       true,
       (t) => {
-        const current = t("projects").get(p.id);
-        current.onsuccess = () => {
-          if (current.result?.updated !== p.updated) {
-            stale = true;
-            t("projects").transaction.abort();
-          }
-        };
         if (direct) t("chunks").add(file, [s.id, 0]);
         else {
           const staged = t("pending").get(s.id);
@@ -391,6 +410,7 @@ export async function relinkFile(
         t("history").put(result.history, p.id);
         return t("projects").put(result.project, p.id);
       },
+      [p],
     );
   } catch (e) {
     if (stale)
@@ -607,18 +627,33 @@ export async function unpack(file: File) {
 export type Folder = { id: string; name: string };
 export const foldersKey = "@ownvero/folders";
 export function organize(rows: Project[], folders?: Folder[]) {
-  return transaction(["projects", "history"], true, (t) => {
-    if (folders) t("history").put(folders, foldersKey);
-    for (const row of rows) t("projects").put(row, row.id);
-    return t("projects").count();
-  });
+  return transaction(
+    ["projects", "history"],
+    true,
+    (t) => {
+      if (folders) t("history").put(folders, foldersKey);
+      for (const row of rows)
+        t("projects").put({ ...row, revision: id() }, row.id);
+      return t("projects").count();
+    },
+    rows,
+  );
 }
-export function saveEdit(p: Project, undo: Project["edit"][]) {
-  return transaction(["projects", "history", "pending"], true, (t) => {
-    t("history").put(undo, p.id);
-    for (const s of p.sources) t("pending").delete(s.id);
-    return t("projects").put(p, p.id);
-  });
+export function saveEdit(
+  p: Project,
+  undo: Project["edit"][],
+  previous?: Project,
+) {
+  return transaction(
+    ["projects", "history", "pending"],
+    true,
+    (t) => {
+      t("history").put(undo, p.id);
+      for (const s of p.sources) t("pending").delete(s.id);
+      return t("projects").put(p, p.id);
+    },
+    previous ? [previous] : [],
+  );
 }
 
 // Compound keys keep crash recovery snapshots separate from per-project

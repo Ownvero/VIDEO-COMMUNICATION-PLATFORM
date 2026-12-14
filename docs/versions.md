@@ -8,6 +8,8 @@ Use the pencil to rename a version. **Restore** puts the saved cut on the timeli
 
 Use **Export → Editable project** for a private backup. The file contains named versions and **all originals**, including masked, replaced or trimmed content. The archive limit is 8 MB for the manifest, excluding media. Large transcripts repeated across versions can reach it before the version limit. Keep backups private and reopen them with this release or newer. Older editors may ignore new mix settings and linked track replacements. Local projects and named versions disappear if browser data is cleared.
 
+When two tabs edit the same local project, the first committed change wins. The other tab reports **Save failed** and keeps its unsaved cut open. Use **Export → Editable project** before leaving to preserve those edits, then reopen the library. An editable backup requires the source media to remain available. Studio does not merge conflicting edits automatically.
+
 ## Reconnect or update media
 
 1. In **Media**, choose **Relink source** on the video, camera or audio you want to change. Select a playable replacement of the same kind, at least as long as the original.

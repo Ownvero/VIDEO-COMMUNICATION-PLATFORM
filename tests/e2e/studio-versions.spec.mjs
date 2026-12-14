@@ -123,13 +123,10 @@ function verifyPulses(file, targets) {
     spawnSync("ffmpeg", ["-version"]).status !== 0 ||
     spawnSync("ffprobe", ["-version"]).status !== 0
   ) {
-    test
-      .info()
-      .annotations.push({
-        type: "capability",
-        description:
-          "FFmpeg and FFprobe unavailable for independent pulse check",
-      });
+    test.info().annotations.push({
+      type: "capability",
+      description: "FFmpeg and FFprobe unavailable for independent pulse check",
+    });
     return;
   }
   const codecs = JSON.parse(
@@ -515,4 +512,54 @@ test("retrying an older interrupted job exports the relinked microphone without 
     expect(row.peak).toBeGreaterThan(0.05);
     expect(Math.abs(row.time - t)).toBeLessThanOrEqual(0.0025);
   }
+});
+
+test("a stale Studio tab cannot overwrite a version saved by another editor", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const stale = await context.newPage();
+  await stale.goto("/");
+  await stale.locator("article .open").click();
+  await expect(button(stale, "Play")).toBeEnabled();
+  await click(page, "Edit history");
+  await page.getByLabel("Version name").fill("Approved");
+  await click(page, "Save version");
+  await click(page, "Close");
+  await saved(page);
+  await stale.getByLabel("Text overlay").fill("Independent draft");
+  await expect(stale.getByRole("alert")).toContainText("another tab");
+  await expect(stale.locator("header .saved")).toHaveText("Save failed");
+  const archive = await download(stale, "Editable project");
+  const manifest = JSON.parse(
+    archive.subarray(8, 8 + archive.readUInt32BE(4)).toString(),
+  );
+  expect(manifest.edit.layout.title).toBe("Independent draft");
+  await page.reload();
+  await page.locator("article .open").click();
+  await expect(page.getByLabel("Text overlay")).toHaveValue("");
+  await click(page, "Edit history");
+  await expect(button(page, "Restore Approved")).toBeVisible();
+  await stale.close();
+});
+
+test("a stale editor cannot recreate a permanently deleted local project", async ({
+  page,
+  context,
+}) => {
+  await open(page);
+  const library = await context.newPage();
+  await library.goto("/");
+  await click(library, "Move to bin");
+  await click(library, "Bin");
+  confirm(library);
+  await click(library, "Delete permanently");
+  await expect(library.locator("article")).toHaveCount(0);
+  await page.getByLabel("Text overlay").fill("Late change");
+  await expect(page.getByRole("alert")).toContainText("another tab");
+  await library.reload();
+  await expect(button(library, "Start recording")).toBeVisible();
+  await expect(library.locator("article")).toHaveCount(0);
+  await library.close();
 });
