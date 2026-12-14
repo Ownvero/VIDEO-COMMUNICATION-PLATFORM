@@ -22,10 +22,21 @@ export function validEffects(fx: Effects) {
 const amplitude = (db: number) => 10 ** (db / 20);
 export const decibels = (a: number) => 20 * Math.log10(a);
 
+// The delivery profiles use a soft knee 6 dB wide. Studio's adjustable
+// threshold retains its original hard knee, ratio and timing.
+const profiles = {
+  gentle: { threshold: -24, ratio: 2, attack: 0.01, release: 0.15 },
+  strong: { threshold: -30, ratio: 4, attack: 0.005, release: 0.12 },
+};
+
 // Zero lookahead. A linked detector keeps the stereo image intact. The gate
 // attenuates quiet intervals by 24 dB, with hysteresis to avoid chatter. A
-// 3:1 compressor follows it. Keep state across arbitrary processing windows.
-export function dynamics(rate: number, fx: Effects) {
+// compressor follows it. Keep state across arbitrary processing windows.
+export function dynamics(
+  rate: number,
+  fx: Effects,
+  profile?: keyof typeof profiles,
+) {
   if (!validEffects(fx)) throw Error("Invalid audio settings.");
   const threshold = fx.gate === undefined ? 0 : amplitude(fx.gate);
   const knee = fx.compressor === undefined ? 0 : amplitude(fx.compressor);
@@ -34,11 +45,13 @@ export function dynamics(rate: number, fx: Effects) {
   const floor = amplitude(-24);
   const open = pole(0.0005),
     close = pole(0.05);
-  const attack = pole(0.005),
-    release = pole(0.12);
+  const soft = profile && profiles[profile];
+  const attack = pole(soft?.attack ?? 0.005),
+    release = pole(soft?.release ?? 0.12);
   const hold = Math.round(rate * 0.08);
   let remaining = 0,
     gate = threshold ? floor : 1,
+    reduction = 0,
     compression = 1;
   return ([left, right]: Float32Array[]) => {
     for (let i = 0; i < left.length; i++) {
@@ -50,7 +63,15 @@ export function dynamics(rate: number, fx: Effects) {
           gate = 1 + (gate - 1) * open;
         } else gate = floor + (gate - floor) * close;
       }
-      if (knee) {
+      if (soft) {
+        const over = decibels(peak * gate) - soft.threshold;
+        const curve = over < -3 ? 0 : over > 3 ? over : (over + 3) ** 2 / 12;
+        const target = (1 - 1 / soft.ratio) * curve;
+        reduction =
+          target +
+          (reduction - target) * (target > reduction ? attack : release);
+        compression = amplitude(-reduction);
+      } else if (knee) {
         const level = peak * gate;
         const target = level > knee ? (knee / level) ** (2 / 3) : 1;
         compression =

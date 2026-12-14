@@ -14,7 +14,14 @@ import { FrameReader } from "./frames.ts";
 import { media } from "./store.ts";
 import { MovieWriter } from "./movie.ts";
 import { WebmWriter } from "./matroska.ts";
-import { mixer, type Processor } from "./mixer.ts";
+import type { Processor } from "./mixer.ts";
+import {
+  openSound,
+  describeSound,
+  type SoundReport,
+  type SoundSource,
+} from "./sound.ts";
+import type { SoundSettings } from "./dsp.ts";
 import { openSink, type Sink } from "./sink.ts";
 import { opusSamples, packetCounts } from "./demux.ts";
 import { StreamReader, tick } from "./pcm.ts";
@@ -26,6 +33,7 @@ export type Preset = {
   height: number; // 0 keeps the source height (up to 2160)
   fps: 24 | 30 | 60;
   quality: Quality;
+  sound?: SoundSettings;
 };
 export const defaultPreset: Preset = {
   container: "mp4",
@@ -58,6 +66,8 @@ export type Report = {
   audio: string;
   disk: boolean;
   checks: string[];
+  sound?: string;
+  loudness?: SoundReport;
 };
 
 const rate = 48000;
@@ -476,18 +486,20 @@ export async function exportMovie(
   const count = Math.ceil((ticks * fps) / rate);
 
   // Check the mix opens before encoding any pictures.
-  let mix = job.audio
-    ? mixer(p, rate, media, { processors: options.processors })
-    : undefined;
-  if (mix) {
+  const measures = job.audio && preset.sound?.loudness !== undefined;
+  let mix: SoundSource | undefined;
+  if (job.audio) {
     try {
-      await mix.probe();
+      mix = await openSound(p, rate, media, preset.sound, {
+        signal,
+        processors: options.processors,
+        measuring: (d) => progress(d * 0.1),
+      });
     } catch (e) {
-      mix.close();
-      mix = undefined;
-      if (!options.allowSilent()) throw e;
+      if (signal.aborted || !options.allowSilent()) throw e;
     }
   }
+  const frameProgress = (d: number) => progress(measures ? 0.1 + 0.9 * d : d);
   const sound = mix ? job.sound : "none";
   let priming = 0,
     sink: Sink;
@@ -679,7 +691,7 @@ export async function exportMovie(
       }
       pump();
       if (sink.disk) await sink.drain(64 * 1024 ** 2);
-      progress((i + 1) / count);
+      frameProgress((i + 1) / count);
     }
     await encodeAudio(ticks);
     if (!videoEncoder) throw Error("The timeline is too short to export.");
@@ -736,6 +748,8 @@ export async function exportMovie(
           ")" +
           (sequential ? ", sequential decode" : ", seek decode"),
         audio: sound === "none" ? "none" : job.audio!.codec,
+        sound: mix && preset.sound ? describeSound(preset.sound) : undefined,
+        loudness: mix?.report,
         disk: sink.disk,
         checks,
       },
