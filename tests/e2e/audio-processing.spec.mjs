@@ -24,8 +24,10 @@ test("AudioWorklet produces the same stereo samples as streaming dynamics", asyn
         processorOptions: settings,
       });
       const src = cx.createBufferSource();
-      src.buffer = cx.createBuffer(2, data[0].length, 48000);
-      data.forEach((samples, c) => src.buffer.getChannelData(c).set(samples));
+      // Firefox acquires the buffer when assigned to the source.
+      const buffer = cx.createBuffer(2, data[0].length, 48000);
+      data.forEach((samples, c) => buffer.getChannelData(c).set(samples));
+      src.buffer = buffer;
       src.connect(fx).connect(cx.destination);
       src.start();
       const out = await cx.startRendering();
@@ -94,7 +96,7 @@ test("Studio measures the mix, persists effects, previews and normalises exports
           samples.reduce((sum, x) => sum + x * x, 0) / samples.length,
         );
       };
-      return connect.apply(this, args);
+      return analyser.connect(...args);
     };
   });
   await click("Play");

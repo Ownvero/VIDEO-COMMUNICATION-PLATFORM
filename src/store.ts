@@ -4,6 +4,7 @@ import { validEffects } from "./audio.ts";
 import { validateVersions, manifest } from "./versions.ts";
 import { safeFileName } from "./filename.ts";
 import { nativeStudio } from "./runtime.ts";
+import { editedDuration } from "./demux.ts";
 import { webkitSeek } from "./webkit.ts";
 import { withDuration } from "./webm.ts";
 import type { Edit, Mix, Project, Source, Tracks } from "./contracts.ts";
@@ -208,7 +209,8 @@ export async function inspect(blob: Blob, s: Source, storePoster = true) {
         if (!s.duration) throw Error("No playable duration found.");
       }
     }
-    if (Number.isFinite(v.duration) && v.duration > 0) s.duration = v.duration;
+    if (Number.isFinite(v.duration) && v.duration > 0)
+      s.duration = await editedDuration(blob, v.duration).catch(() => v.duration);
     if (!(s.duration > 0)) throw Error("Recording was too short to read.");
     s.width = v.videoWidth;
     s.height = v.videoHeight;

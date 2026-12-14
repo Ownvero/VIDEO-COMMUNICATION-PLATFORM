@@ -407,13 +407,9 @@ function esdsConfig(esds: Uint8Array) {
   return { object, config: undefined };
 }
 
-export async function mp4Audio(
-  blob: Blob,
-  handler = "soun",
-): Promise<AudioIndex> {
-  const r = new BlobReader(blob);
-  let at = 0,
-    moov: Uint8Array | undefined;
+async function movieBox(blob: Blob) {
+  const r = new BlobReader(blob, 65536);
+  let at = 0;
   while (at + 8 <= r.size) {
     const head = dv(await r.bytes(at, Math.min(16, r.size - at)));
     let size = head.getUint32(0);
@@ -428,17 +424,59 @@ export async function mp4Audio(
       size = Number(head.getBigUint64(8));
       skip = 16;
     } else if (size === 0) size = r.size - at;
-    if (size < skip) break;
+    if (size < skip || size > r.size - at) break;
     if (type === "moov") {
       if (size > 256 * 1024 * 1024) throw Error("Movie index is too large.");
-      moov = new Uint8Array(
-        await blob.slice(at + skip, at + size).arrayBuffer(),
-      );
-      break;
+      return blob.slice(at + skip, at + size);
     }
     at += size;
   }
-  if (!moov) throw Error("Missing movie index.");
+  throw Error("Missing movie index.");
+}
+
+// Firefox can initially expose only the first elst segment of a paused Mac
+// recording as duration. Trust a longer movie clock only when confirmed by a
+// matching edit list. Read a bounded prefix and skip mdat via the box size.
+export async function editedDuration(blob: Blob, reported: number) {
+  if (!/mp4|quicktime|x-m4[av]/i.test(blob.type)) return reported;
+  const moov = await movieBox(blob);
+  const prefix = new Uint8Array(await moov.slice(0, 65536).arrayBuffer());
+  const header = find(prefix, "mvhd");
+  if (!header) return reported;
+  const wide = header[0] === 1;
+  const clock = dv(header);
+  const scale = clock.getUint32(wide ? 20 : 12);
+  const ticks = wide ? Number(clock.getBigUint64(24)) : clock.getUint32(16);
+  if (!scale || !Number.isSafeInteger(ticks) || ticks <= reported * scale + 1)
+    return reported;
+  const data =
+    prefix.length === moov.size
+      ? prefix
+      : new Uint8Array(await moov.arrayBuffer());
+  for (const track of boxes(data)) {
+    if (track.type !== "trak") continue;
+    const edits = find(track.body, "edts.elst");
+    if (!edits) continue;
+    const view = dv(edits),
+      wide = edits[0] === 1;
+    const count = view.getUint32(4),
+      stride = wide ? 20 : 12;
+    if (count < 2 || count * stride + 8 > edits.length) continue;
+    const length = (at: number) =>
+      wide ? Number(view.getBigUint64(at)) : view.getUint32(at);
+    if (Math.abs(length(8) - reported * scale) > 1) continue;
+    let sum = 0;
+    for (let i = 0; i < count; i++) sum += length(8 + i * stride);
+    if (sum === ticks) return ticks / scale;
+  }
+  return reported;
+}
+
+export async function mp4Audio(
+  blob: Blob,
+  handler = "soun",
+): Promise<AudioIndex> {
+  const moov = new Uint8Array(await (await movieBox(blob)).arrayBuffer());
   const mvhd = find(moov, "mvhd");
   const movieScale =
     (mvhd

@@ -156,3 +156,20 @@ for (const rate of [44100, 48000]) {
     },
   );
 }
+
+test("a joined Mac recording keeps every edit even when loadeddata reports one second", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { editedDuration } = await import("../src/demux.ts");
+  const bytes = readFileSync(new URL("native-fixture.mp4", import.meta.url));
+  const file = new Blob([bytes], { type: "video/mp4" });
+  assert.equal(await editedDuration(file, 1), 2);
+  assert.equal(await editedDuration(file, 2), 2);
+  assert.equal(await editedDuration(file, 1.8), 1.8);
+  const mvhd = bytes.indexOf("mvhd");
+  bytes.writeUInt32BE(6000, mvhd + 20);
+  // Reject a header duration with no corresponding set of edits.
+  assert.equal(
+    await editedDuration(new Blob([bytes], { type: "video/mp4" }), 1),
+    1,
+  );
+});
