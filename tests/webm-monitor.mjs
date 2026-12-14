@@ -165,3 +165,21 @@ test("An unsupported container disables the counter without discarding the recor
   assert.match(health.status(), /Frame count unavailable/);
   assert.equal(health.warning(1, true), "");
 });
+
+test("Firefox's empty index and zero duration allow live counts without authorising recovery edits", async () => {
+  const recording = new Blob([
+    ...segment,
+    hex("114d9b740100000000000000"),
+    element(0x1549a966, [hex("2ad7b1830f4240"), hex("4489880000000000000000")]),
+    tracks,
+    ...cluster,
+    finite.subarray(272, 564),
+  ]);
+  const monitor = new WebmMonitor({ diagnostics: true });
+  await monitor.append(recording);
+  assert.equal(monitor.video.count, 3);
+  await assert.rejects(
+    new WebmMonitor().append(recording),
+    /Unsupported streaming WebM/,
+  );
+});

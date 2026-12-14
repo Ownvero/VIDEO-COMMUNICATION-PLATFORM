@@ -66,7 +66,7 @@ async function measure(
       throw Error(
         "This encoder cannot report frame counts. Review a short take in Studio.",
       );
-    const monitor = new WebmMonitor();
+    const monitor = new WebmMonitor({ diagnostics: true });
     let started = 0,
       elapsed = 0,
       next = 0,

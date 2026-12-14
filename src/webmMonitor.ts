@@ -60,6 +60,11 @@ export class WebmMonitor {
   private stage: "header" | "segment" | "metadata" | "cluster" = "header";
   private scale = 1;
   private clock?: number;
+  private readonly diagnostics: boolean;
+
+  constructor({ diagnostics = false } = {}) {
+    this.diagnostics = diagnostics;
+  }
 
   get incomplete() {
     return this.remaining > 0 || this.prefix.length > 0 || !this.completeBytes;
@@ -156,9 +161,21 @@ export class WebmMonitor {
         if (!doc || integer(data, doc.start, doc.end) !== 0x7765626d)
           throw invalid();
         this.stage = "segment";
+      } else if (this.stage === "metadata" && id === 0x114d9b74) {
+        // Firefox reserves an empty SeekHead and all-zero Duration.
+        // Count packets for live diagnostics only. Recovery still rejects
+        // any index or duration rather than attempting to rewrite offsets.
+        if (!this.diagnostics || start !== end) throw invalid();
       } else if (this.stage === "metadata" && id === 0x1549a966) {
         for (const f of fields(data, start, end)) {
-          if (f.id === 0x4489 || f.id === 0xbf) throw invalid();
+          if (f.id === 0xbf) throw invalid();
+          if (
+            f.id === 0x4489 &&
+            (!this.diagnostics ||
+              ![4, 8].includes(f.end - f.start) ||
+              data.subarray(f.start, f.end).some((n) => n !== 0))
+          )
+            throw invalid();
           if (f.id === 0x2ad7b1)
             this.scale = integer(data, f.start, f.end) / 1e6;
         }

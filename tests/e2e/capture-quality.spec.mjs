@@ -8,7 +8,9 @@ async function generated(page, rate = 30) {
       canvas.width = 480;
       canvas.height = 270;
       const ctx = canvas.getContext("2d", { alpha: false });
-      const stream = canvas.captureStream(0);
+      const stream = canvas.captureStream(
+        typeof CanvasCaptureMediaStreamTrack === "undefined" ? fps : 0,
+      );
       const [track] = stream.getVideoTracks();
       let frame = 0;
       const timer = setInterval(() => {
@@ -17,7 +19,7 @@ async function generated(page, rate = 30) {
         ctx.fillRect(0, 0, 480, 270);
         ctx.fillStyle = "#fafafa";
         ctx.fillRect((frame++ * 10) % 440, 35, 30, 200);
-        track.requestFrame();
+        track.requestFrame?.();
       }, 1000 / fps);
       return stream;
     };
@@ -73,7 +75,7 @@ test("Automatic falls back to VP8 when the preferred encoder rejects the track b
   await button(page, "Play").click();
   await expect(button(page, "Pause")).toBeVisible();
   const { projects } = await state(page);
-  expect(projects[0].sources[0].mime).toMatch(/vp8/);
+  expect(projects[0].sources[0].mime).toBe("video/webm;codecs=vp8");
 });
 
 test("An undersupplied 60 fps take reports saved cadence and opens without discarding media", async ({
@@ -156,11 +158,15 @@ test("Quality test encodes real canvas frames without permissions or library wri
       };
     const capture = HTMLCanvasElement.prototype.captureStream;
     HTMLCanvasElement.prototype.captureStream = function (...args) {
+      // Firefox exposes only browser-paced capture. Request a slow
+      // source there instead of calling a missing requestFrame method.
+      if (args[0] > 0) args[0] = 12;
       const stream = capture.apply(this, args);
       const [track] = stream.getVideoTracks();
       window.probeTrack = track;
       // Deliberately undersupply this test source. MediaRecorder, the
       // generated picture, parser, measurements and recommendations are real.
+      if (!track.requestFrame) return stream;
       let n = 0;
       const request = track.requestFrame.bind(track);
       track.requestFrame = () => {

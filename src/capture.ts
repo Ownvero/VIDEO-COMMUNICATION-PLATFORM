@@ -90,8 +90,17 @@ export async function createEncoder(
   let recorder: MediaRecorder | undefined;
   let format = "";
   for (const candidate of formats) {
+    // Firefox accepts a VP8/Opus declaration for a video-only stream,
+    // then waits indefinitely for the missing audio track on stop.
+    const formatOnly = candidate.replace(/,opus$/, "");
+    const mimeType =
+      video &&
+      !stream.getAudioTracks().length &&
+      MediaRecorder.isTypeSupported(formatOnly)
+        ? formatOnly
+        : candidate;
     const options = {
-      mimeType: candidate,
+      mimeType,
       videoBitsPerSecond: profile?.bitrate,
     };
     try {
@@ -103,7 +112,7 @@ export async function createEncoder(
           recorder = new MediaRecorder(stream, options);
         }
       } else recorder = new MediaRecorder(stream, options);
-      format = candidate;
+      format = mimeType;
       break;
     } catch {
       // Continue to another supported container only in automatic mode.
@@ -113,7 +122,14 @@ export async function createEncoder(
     throw Error(
       "The video or audio encoder could not start. Choose Automatic or a lower resolution.",
     );
-  return { recorder, format, profile, video, fallback: format !== formats[0] };
+  return {
+    recorder,
+    format,
+    profile,
+    video,
+    fallback:
+      format !== formats[0] && format !== formats[0].replace(/,opus$/, ""),
+  };
 }
 export function supportsVp9() {
   return (

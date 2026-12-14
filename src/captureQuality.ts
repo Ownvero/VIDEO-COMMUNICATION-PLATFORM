@@ -145,16 +145,15 @@ export class CaptureQuality {
       this.track?.getSettings().frameRate || fps,
     );
     this.limit = limit;
-    this.label =
-      mime === vp9
-        ? "VP9"
-        : mime === vp8
-          ? "VP8"
-          : mime.startsWith("video/mp4")
-            ? "MP4"
-            : "WebM";
+    this.label = mime.startsWith("video/webm;codecs=vp9")
+      ? "VP9"
+      : mime.startsWith("video/webm;codecs=vp8")
+        ? "VP8"
+        : mime.startsWith("video/mp4")
+          ? "MP4"
+          : "WebM";
     if (/^(audio|video)\/webm(?:;|$)/i.test(mime))
-      this.monitor = new WebmMonitor();
+      this.monitor = new WebmMonitor({ diagnostics: true });
   }
 
   // Device counters continue while paused. Sample only active intervals.
