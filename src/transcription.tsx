@@ -1,7 +1,14 @@
 import { AudioLines, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Cue, Project } from "./contracts.ts";
-import { duration, fmt, parseCues } from "./model.ts";
+import { duration, fmt } from "./model.ts";
+import {
+  appendWindow,
+  maxSpeechSeconds,
+  speechRate,
+  speechWindows,
+  type Scores,
+} from "./transcriptionWindows.ts";
 import { mixer } from "./mixer.ts";
 import { media } from "./store.ts";
 import "./transcription.css";
@@ -47,61 +54,6 @@ const languageName = (value: string) =>
     ? "Detect automatically"
     : (new Intl.DisplayNames(["en"], { type: "language" }).of(value) ?? value);
 
-// Use the export mixer directly at the model rate. Keep only the bounded
-// mono request and a one-second stereo window, without a full WAV round trip.
-async function prepare(
-  p: Project,
-  signal: AbortSignal,
-  progress: (n: number) => void,
-) {
-  const rate = 16000;
-  signal.throwIfAborted();
-  const mix = mixer(p, rate, media);
-  if (!mix.length || mix.length > rate * 600)
-    throw Error(
-      "Cannot prepare this mix. Choose a cut of ten minutes or less.",
-    );
-  const buffer = new ArrayBuffer(44 + mix.length * 2);
-  const b = new DataView(buffer);
-  const text = (i: number, s: string) => {
-    for (const c of s) b.setUint8(i++, c.charCodeAt(0));
-  };
-  text(0, "RIFF");
-  b.setUint32(4, buffer.byteLength - 8, true);
-  text(8, "WAVEfmt ");
-  b.setUint32(16, 16, true);
-  b.setUint16(20, 1, true);
-  b.setUint16(22, 1, true);
-  b.setUint32(24, rate, true);
-  b.setUint32(28, rate * 2, true);
-  b.setUint16(32, 2, true);
-  b.setUint16(34, 16, true);
-  text(36, "data");
-  b.setUint32(40, buffer.byteLength - 44, true);
-  let peak = 0;
-  try {
-    while (mix.position < mix.length) {
-      signal.throwIfAborted();
-      const at = mix.position;
-      const [left, right] = await mix.next(Math.min(rate, mix.length - at));
-      signal.throwIfAborted();
-      for (let i = 0; i < left.length; i++) {
-        const v = Math.max(-1, Math.min(1, (left[i] + right[i]) / 2));
-        peak = Math.max(peak, Math.abs(v));
-        b.setInt16(44 + 2 * (at + i), Math.round(v * 32767), true);
-      }
-      progress(mix.position / mix.length);
-    }
-  } finally {
-    mix.close();
-  }
-  if (peak <= 32 / 32767)
-    throw Error(
-      "The edited audio is silent or too quiet. Check your mix and volume.",
-    );
-  return new Blob([buffer], { type: "audio/wav" });
-}
-
 export function Transcription({ p, setCues }: Props) {
   if (!["http:", "https:"].includes(location.protocol)) return null;
   if (
@@ -131,7 +83,15 @@ export function Transcription({ p, setCues }: Props) {
   return <LocalSpeech p={p} setCues={setCues} key={key} />;
 }
 
-function JobStatus({ mix, progress }: { mix: boolean; progress: number }) {
+function JobStatus({
+  mix,
+  progress,
+  section,
+}: {
+  mix: boolean;
+  progress: number;
+  section: string;
+}) {
   const [elapsed, show] = useState(0);
   useEffect(() => {
     const start = performance.now();
@@ -147,6 +107,7 @@ function JobStatus({ mix, progress }: { mix: boolean; progress: number }) {
         <p role="status">{mix ? "Preparing audio…" : "Transcribing audio…"}</p>
         <time aria-label="Elapsed time">{fmt(elapsed)}</time>
       </div>
+      {!mix && section && <p>{section}</p>}
       <progress
         aria-label="Caption generation"
         max={1}
@@ -156,7 +117,6 @@ function JobStatus({ mix, progress }: { mix: boolean; progress: number }) {
   );
 }
 
-type Scores = { score: number; words: { word: string; score: number }[] };
 const percent = (value: number) => Math.round(value * 100) + "%";
 
 function Confidence({ scores }: { scores: Scores }) {
@@ -196,6 +156,7 @@ function LocalSpeech({ p, setCues }: Props) {
   const [draft, preview] = useState<Cue[]>([]);
   const [phase, stage] = useState<"mix" | "speech" | null>(null);
   const [progress, report] = useState(0);
+  const [section, showSection] = useState("");
   const [error, warn] = useState("");
   const [message, announce] = useState("");
   const running = useRef<AbortController | null>(null);
@@ -237,58 +198,67 @@ function LocalSpeech({ p, setCues }: Props) {
     if (running.current || service !== "ready") return;
     const controller = new AbortController();
     running.current = controller;
-    const timeout = AbortSignal.timeout(360000);
-    const signal = AbortSignal.any([controller.signal, timeout]);
+    const { signal } = controller;
+    let timeout: AbortSignal | undefined;
+    let range = "";
     announce("");
     warn("");
+    showSection("");
     report(0);
     stage("mix");
     try {
-      const audio = await prepare(p, signal, (n) => {
-        if (!signal.aborted) report(n);
-      });
-      signal.throwIfAborted();
-      stage("speech");
-      const response = await fetch(endpoint, {
-        ...request,
-        method: "POST",
-        body: audio,
-        signal,
-        headers: {
-          "X-Ownvero": "1",
-          "X-Ownvero-Language": language,
-          ...(model ? { "X-Ownvero-Model": model } : {}),
-        },
-      });
-      if (response.status === 401) {
-        connect("locked");
-        return;
+      const mix = mixer(p, speechRate, media);
+      const draft: { cues: Cue[]; scores: (Scores | null)[] } = {
+        cues: [],
+        scores: [],
+      };
+      for await (const window of speechWindows(mix, signal, report)) {
+        signal.throwIfAborted();
+        range =
+          total > 600
+            ? fmt(window.start) + " – " + fmt(window.start + window.length)
+            : "";
+        showSection(range);
+        stage("speech");
+        timeout = AbortSignal.timeout(360000);
+        const response = await fetch(endpoint, {
+          ...request,
+          method: "POST",
+          body: window.audio,
+          signal: AbortSignal.any([signal, timeout]),
+          headers: {
+            "X-Ownvero": "1",
+            "X-Ownvero-Language": language,
+            ...(model ? { "X-Ownvero-Model": model } : {}),
+          },
+        });
+        signal.throwIfAborted();
+        if (response.status === 401) {
+          connect("locked");
+          return;
+        }
+        const result = await response.json();
+        signal.throwIfAborted();
+        if (!response.ok) throw Error(result.error || offline);
+        appendWindow(draft, window, result, total);
+        timeout = undefined;
+        range = "";
+        stage("mix");
       }
-      const result = await response.json();
       signal.throwIfAborted();
-      if (!response.ok) throw Error(result.error || offline);
-      if (
-        typeof result.captions !== "string" ||
-        result.captions.length > 1024 ** 2
-      )
-        throw Error("Unexpected result from the local service.");
-      const next = parseCues(result.captions, total);
-      if (next.length > 3000)
-        throw Error("Too many captions. Try a shorter cut.");
-      setScores(
-        result.confidence?.length === next.length ? result.confidence : [],
-      );
-      preview(next);
+      setScores(draft.scores);
+      preview(draft.cues);
     } catch (e) {
       if (!controller.signal.aborted)
         warn(
-          timeout.aborted
-            ? "Local recognition timed out. Try a shorter cut."
-            : e instanceof TypeError || e instanceof SyntaxError
-              ? offline
-              : e instanceof Error
-                ? e.message
-                : "Recognition failed. Check the audio and local setup.",
+          (range ? range + " · " : "") +
+            (timeout?.aborted
+              ? "Local recognition timed out. Try a shorter cut."
+              : e instanceof TypeError || e instanceof SyntaxError
+                ? offline
+                : e instanceof Error
+                  ? e.message
+                  : "Recognition failed. Check the audio and local setup."),
         );
     } finally {
       if (running.current === controller) {
@@ -298,8 +268,8 @@ function LocalSpeech({ p, setCues }: Props) {
     }
   }
   const limit =
-    total > 600
-      ? "Choose a cut of ten minutes or less to generate captions."
+    total > maxSpeechSeconds
+      ? "Choose a cut of 90 minutes or less to generate captions."
       : total < 0.25
         ? "Choose a longer clip with speech."
         : "";
@@ -392,7 +362,11 @@ function LocalSpeech({ p, setCues }: Props) {
         </>
       ) : phase ? (
         <>
-          <JobStatus mix={phase === "mix"} progress={progress} />
+          <JobStatus
+            mix={phase === "mix"}
+            progress={progress}
+            section={section}
+          />
           <button
             onClick={() => {
               running.current?.abort();
@@ -458,7 +432,7 @@ function LocalSpeech({ p, setCues }: Props) {
           </button>
           <div className="speechMeta">
             {multi ? "Whisper" : languageName(language)} · {fmt(total, true)} of
-            audio
+            audio{total > 600 ? " · Processed in sections" : ""}
           </div>
         </>
       )}
