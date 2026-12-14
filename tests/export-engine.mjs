@@ -5,7 +5,12 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ratio, resample, inputSpan, taps } from "../src/resample.ts";
-import { matroskaAudio, mp4Audio, audioIndex } from "../src/demux.ts";
+import {
+  matroskaAudio,
+  mp4Audio,
+  audioIndex,
+  opusSamples,
+} from "../src/demux.ts";
 import { MovieWriter } from "../src/movie.ts";
 import { WebmWriter } from "../src/matroska.ts";
 
@@ -386,3 +391,78 @@ test("writers reject a stream that does not start with a keyframe or mismatches 
   assert.throws(() => w.video(Uint8Array.of(1), 0, false), /keyframe/);
   assert.throws(() => w.audio(Uint8Array.of(1), 0), /audio/);
 });
+
+test("opusSamples decodes RFC 6716 frame sizes and frame counts deterministically", () => {
+  // Config 12 (hybrid 10 ms = 480), code 0 (1 frame) -> 480
+  assert.equal(opusSamples(Uint8Array.of((12 << 3) | 0)), 480);
+  // Config 16 (CELT 2.5 ms = 120), code 1 (2 frames) -> 240
+  assert.equal(opusSamples(Uint8Array.of((16 << 3) | 1)), 240);
+  // Config 31 (CELT 20 ms = 960), code 0 (1 frame) -> 960
+  assert.equal(opusSamples(Uint8Array.of((31 << 3) | 0)), 960);
+  // Config 3 (SILK 60 ms = 2880), code 3 (3 frames in byte 1) -> 8640
+  assert.equal(opusSamples(Uint8Array.of((3 << 3) | 3, 3)), 8640);
+  assert.equal(opusSamples(new Uint8Array(0)), undefined);
+});
+
+test(
+  "MP4 empty edit lists and B-frame composition offsets match FFprobe start times",
+  { skip },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "ownvero-elst-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const ff = (...args) =>
+      execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
+    const base = join(dir, "base.mp4");
+    const offsetFile = join(dir, "offset.mp4");
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black:s=160x90:r=30:d=2",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=f=440:r=48000:d=2",
+      "-c:v",
+      "libx264",
+      "-profile:v",
+      "main",
+      "-bf",
+      "2",
+      "-preset",
+      "ultrafast",
+      "-c:a",
+      "libopus",
+      base,
+    );
+    ff(
+      "-itsoffset",
+      "0.033333",
+      "-i",
+      base,
+      "-i",
+      base,
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+      "-c",
+      "copy",
+      offsetFile,
+    );
+    const blob = new Blob([readFileSync(offsetFile)]);
+    const v = await mp4Audio(blob, "vide");
+    const a = await mp4Audio(blob, "soun");
+    const vPackets = probePackets(offsetFile, "v");
+    assert.equal(v.count, vPackets.length);
+    const minV = Math.min(...v.times.subarray(0, v.count));
+    const probeMinV = Math.min(...vPackets.map((p) => Number(p.pts_time)));
+    assert.ok(
+      Math.abs(minV - probeMinV) < 0.002,
+      `video start ${minV} vs ffprobe ${probeMinV}`,
+    );
+    assert.ok(minV >= 0.03, `expected ~33 ms empty edit delay, got ${minV}`);
+    assert.ok(a.times[0] <= 0.001, `expected audio at 0, got ${a.times[0]}`);
+  },
+);
+

@@ -12,12 +12,37 @@ export type AudioIndex = {
   // Samples at sampleRate to discard from the decoded start (Opus pre-skip).
   // Applied by the reader, since decoders differ in whether they trim it.
   skip: number;
+  // Container timestamp resolution in microseconds (e.g. 1000 for 1 ms WebM).
+  tickUs: number;
   times: Float64Array; // presentation start of each packet in seconds
   offsets: Float64Array;
   sizes: Uint32Array;
   keys: Uint8Array; // 1 for a random access point
   count: number;
 };
+
+// Exact 48 kHz sample count of an Opus packet from its TOC byte (RFC 6716 §3.1).
+export function opusSamples(packet: Uint8Array): number | undefined {
+  if (!packet.length) return undefined;
+  const toc = packet[0];
+  const cfg = toc >> 3;
+  const code = toc & 3;
+  const frameSize =
+    cfg < 12
+      ? [480, 960, 1920, 2880][cfg & 3]
+      : cfg < 16
+        ? [480, 960][cfg & 1]
+        : [120, 240, 480, 960][cfg & 3];
+  const frames =
+    code === 0
+      ? 1
+      : code === 1 || code === 2
+        ? 2
+        : packet.length >= 2
+          ? packet[1] & 0x3f
+          : 0;
+  return frames > 0 ? frames * frameSize : undefined;
+}
 
 const window = 4 * 1024 * 1024;
 export class BlobReader {
@@ -180,6 +205,8 @@ export async function matroskaAudio(blob: Blob, type = 2): Promise<AudioIndex> {
     found:
       | Omit<AudioIndex, "times" | "offsets" | "sizes" | "keys" | "count">
       | undefined;
+  const trackDelays = new Map<number, number>(); // trackNumber -> delay in seconds
+  let earliest = Infinity;
   const list = new Growable();
   let at = segment.body;
   while (at < end) {
@@ -190,12 +217,23 @@ export async function matroskaAudio(blob: Blob, type = 2): Promise<AudioIndex> {
         if (c.id === ID.TimestampScale) scale = uintOf(c.data);
     } else if (h.id === ID.Tracks && h.size !== unknownSize) {
       for (const entry of children(await r.bytes(h.body, h.size))) {
-        if (entry.id !== ID.TrackEntry || found) continue;
+        if (entry.id !== ID.TrackEntry) continue;
         const fields = children(entry.data);
         const get = (id: number) => fields.find((f) => f.id === id)?.data;
-        if (uintOf(get(ID.TrackType) ?? new Uint8Array()) !== type) continue;
-        const codecId = new TextDecoder().decode(get(ID.CodecID));
+        const num = uintOf(get(ID.TrackNumber) ?? new Uint8Array());
+        const delayBytes = get(ID.CodecDelay);
+        const delayNs = delayBytes ? uintOf(delayBytes) : 0;
         const priv0 = get(ID.CodecPrivate);
+        const codecId = new TextDecoder().decode(get(ID.CodecID));
+        const trackDelaySec =
+          delayNs > 0
+            ? delayNs / 1e9
+            : codecId === "A_OPUS" && priv0 && priv0.length >= 12
+              ? (priv0[10] | (priv0[11] << 8)) / 48000
+              : 0;
+        if (num) trackDelays.set(num, trackDelaySec);
+        if (found || uintOf(get(ID.TrackType) ?? new Uint8Array()) !== type)
+          continue;
         const codec =
           type !== 2
             ? videoCodec(codecId, priv0)
@@ -208,21 +246,20 @@ export async function matroskaAudio(blob: Blob, type = 2): Promise<AudioIndex> {
         const audio = children(get(ID.Audio) ?? new Uint8Array());
         const rate = audio.find((a) => a.id === ID.SamplingFrequency);
         const channels = audio.find((a) => a.id === ID.Channels);
-        const priv = get(ID.CodecPrivate);
-        const description = priv ? new Uint8Array(priv) : undefined;
-        // Opus always decodes at 48 kHz; pre-skip lives in the OpusHead.
+        const description = priv0 ? new Uint8Array(priv0) : undefined;
+        // Opus always decodes at 48 kHz; CodecDelay / OpusHead carry pre-skip.
+        const sampleRate =
+          codec === "opus" ? 48000 : rate ? floatOf(rate.data) : 48000;
         const skip =
-          codec === "opus" && description && description.length >= 12
-            ? description[10] | (description[11] << 8)
-            : 0;
-        track = uintOf(get(ID.TrackNumber) ?? new Uint8Array());
+          codec === "opus" ? Math.round(trackDelaySec * sampleRate) : 0;
+        track = num;
         found = {
           codec,
-          sampleRate:
-            codec === "opus" ? 48000 : rate ? floatOf(rate.data) : 48000,
+          sampleRate,
           channels: channels ? uintOf(channels.data) : 2,
           description,
           skip,
+          tickUs: Math.max(1, Math.round(scale / 1000)),
         };
       }
     } else if (h.id === ID.Cluster) {
@@ -261,22 +298,27 @@ export async function matroskaAudio(blob: Blob, type = 2): Promise<AudioIndex> {
           }
           const head = await r.bytes(block.body, Math.min(12, block.size));
           const number = vint(head, 0, false);
-          if (number.value === track && found) {
-            const flags = head[number.length + 2];
-            if (flags & 0x06 && type === 2)
-              throw Error("Laced Matroska audio is not supported.");
+          if (head.length >= number.length + 3) {
             const rel = new DataView(
               head.buffer,
               head.byteOffset + number.length,
               2,
             ).getInt16(0);
-            const offset = block.body + number.length + 3;
-            list.push(
-              ((base + rel) * scale) / 1e9,
-              offset,
-              block.body + block.size - offset,
-              e.id === ID.SimpleBlock ? !!(flags & 0x80) : groupKey,
-            );
+            const rawSec = ((base + rel) * scale) / 1e9;
+            const ptsSec = rawSec - (trackDelays.get(number.value) ?? 0);
+            if (ptsSec < earliest) earliest = ptsSec;
+            if (number.value === track && found) {
+              const flags = head[number.length + 2];
+              if (flags & 0x06 && type === 2)
+                throw Error("Laced Matroska audio is not supported.");
+              const offset = block.body + number.length + 3;
+              list.push(
+                rawSec,
+                offset,
+                block.body + block.size - offset,
+                e.id === ID.SimpleBlock ? !!(flags & 0x80) : groupKey,
+              );
+            }
           }
         }
         c = e.body + e.size;
@@ -288,6 +330,12 @@ export async function matroskaAudio(blob: Blob, type = 2): Promise<AudioIndex> {
     at = h.body + h.size;
   }
   if (!found) throw Error(type === 2 ? "No audio track." : "No video track.");
+  // Normalize non-zero stream-copied container origins across all tracks so
+  // relative A/V offsets are preserved while the timeline begins at 0.
+  const origin = Number.isFinite(earliest) && earliest > 0.05 ? earliest : 0;
+  if (origin > 0) {
+    for (let i = 0; i < list.count; i++) list.times[i] -= origin;
+  }
   return { ...found, ...list };
 }
 
@@ -383,6 +431,13 @@ export async function mp4Audio(
     at += size;
   }
   if (!moov) throw Error("Missing movie index.");
+  const mvhd = find(moov, "mvhd");
+  const movieScale =
+    (mvhd
+      ? mvhd[0] === 1
+        ? dv(mvhd).getUint32(20)
+        : dv(mvhd).getUint32(12)
+      : 1000) || 1000;
   for (const trak of boxes(moov).filter((b) => b.type === "trak")) {
     const hdlr = find(trak.body, "mdia.hdlr");
     if (!hdlr || String.fromCharCode(...hdlr.subarray(8, 12)) !== handler)
@@ -451,23 +506,46 @@ export async function mp4Audio(
       description = head;
       codec = "opus";
     } else throw Error("Unsupported audio sample entry " + entry.type + ".");
-    // Edit list start (media time) for the first non-empty edit.
-    let start = 0;
+    // Parse ISO BMFF edit list, including leading/mid empty edits (media_time == -1).
+    type EditSeg = { outStart: number; outEnd: number; mediaStart: number };
+    const edits: EditSeg[] = [];
     const elst = find(trak.body, "edts.elst");
     if (elst) {
       const v = dv(elst),
         wide = elst[0] === 1,
         n = v.getUint32(4);
+      let timeline = 0;
       for (let i = 0, p = 8; i < n; i++, p += wide ? 20 : 12) {
+        const segDurRaw = wide ? Number(v.getBigUint64(p)) : v.getUint32(p);
         const media = wide ? Number(v.getBigInt64(p + 8)) : v.getInt32(p + 4);
-        if (media >= 0) {
-          start = media;
-          break;
+        const segDur = segDurRaw > 0 ? segDurRaw / movieScale : Infinity;
+        if (media < 0) {
+          if (Number.isFinite(segDur)) timeline += segDur;
+        } else {
+          edits.push({
+            outStart: timeline,
+            outEnd: timeline + segDur,
+            mediaStart: media,
+          });
+          if (Number.isFinite(segDur)) timeline += segDur;
         }
       }
     }
-    // Opus pre-skip is applied by the edit list in ISO BMFF.
-    if (codec === "opus") skip = 0;
+    const mapTime = (mediaTicks: number) => {
+      if (!edits.length) return mediaTicks / scale;
+      if (edits.length === 1)
+        return edits[0].outStart + (mediaTicks - edits[0].mediaStart) / scale;
+      for (const seg of edits) {
+        const rel = (mediaTicks - seg.mediaStart) / scale;
+        if (rel >= -1e-6 && seg.outStart + rel < seg.outEnd - 1e-6)
+          return seg.outStart + rel;
+      }
+      const fallback =
+        mediaTicks < edits[0].mediaStart ? edits[0] : edits[edits.length - 1];
+      return fallback.outStart + (mediaTicks - fallback.mediaStart) / scale;
+    };
+    // Opus pre-skip is applied by the edit list in ISO BMFF when an edit list exists.
+    if (codec === "opus" && edits.length > 0) skip = 0;
     const table = (t: string) => find(stbl, t);
     const stts = table("stts"),
       stsc = table("stsc"),
@@ -522,7 +600,7 @@ export async function mp4Audio(
           while (!sttsLeft && sttsEntry + 1 < tv.getUint32(4))
             sttsLeft = tv.getUint32(8 + ++sttsEntry * 8);
           list.push(
-            (dts + (shifts?.[sample] ?? 0) - start) / scale,
+            mapTime(dts + (shifts?.[sample] ?? 0)),
             offset,
             size,
             !syncs || syncs.has(sample),
@@ -533,7 +611,15 @@ export async function mp4Audio(
         }
       }
     }
-    return { codec, sampleRate, channels, description, skip, ...list };
+    return {
+      codec,
+      sampleRate,
+      channels,
+      description,
+      skip,
+      tickUs: Math.max(1, Math.round(1e6 / scale)),
+      ...list,
+    };
   }
   throw Error(handler === "soun" ? "No audio track." : "No video track.");
 }

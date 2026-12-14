@@ -47,12 +47,14 @@ export class FrameReader {
     if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
     for (const f of this.frames) f.close();
     this.frames = [];
+    this.current?.close();
+    this.current = undefined;
     // Latest random access point at or before the target. Pictures may be
     // reordered, so start a little earlier than the presentation time.
     let k = 0;
     for (let i = 0; i < this.index.count; i++) {
-      if (this.index.times[i] > time + 0.5) break;
-      if (this.index.keys[i] && this.index.times[i] <= time) k = i;
+      if (this.index.times[i] > time + 0.5 && this.index.keys[i]) break;
+      if (this.index.keys[i] && this.index.times[i] <= time + 0.001) k = i;
     }
     this.next = k;
     this.ended = false;
@@ -96,7 +98,10 @@ export class FrameReader {
   }
   // The picture presented at `time` seconds, or undefined before the first.
   async at(time: number): Promise<Picture | undefined> {
-    const us = time * 1e6 + 1; // tolerate rounding in stored timestamps
+    // Tolerate container timestamp quantization (e.g. 1 ms Matroska ticks where
+    // 2/30 s = 66.67 ms is stored as 67 ms) so 30/24/60 fps sources never drop frames.
+    const tol = Math.min(1500, Math.max(100, this.index.tickUs));
+    const us = Math.round(time * 1e6) + tol;
     const fed =
       this.next < this.index.count ? this.index.times[this.next] : Infinity;
     // Restart for a backward move, or at a keyframe for a jump far ahead.
@@ -104,7 +109,7 @@ export class FrameReader {
     if (this.decoder && time - fed > 3)
       for (
         let i = this.next;
-        i < this.index.count && this.index.times[i] <= time;
+        i < this.index.count && this.index.times[i] <= time + 0.001;
         i++
       )
         if (this.index.keys[i]) jump = true;

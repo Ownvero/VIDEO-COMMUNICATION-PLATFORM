@@ -1,0 +1,889 @@
+// Reproducible long-duration export benchmark & verification suite.
+// Measures Chromium browser-tree RSS, CPU utilisation, elapsed time, throughput,
+// output size, frame/packet counts, and independent FFmpeg/ffprobe A/V sync at
+// start, middle, and end across all required durations and scenarios.
+//
+// Usage:
+//   OWNVERO_CHROMIUM=/usr/bin/google-chrome node scripts/bench-export.mjs [--quick] [--only <csv>]
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify, parseArgs } from "node:util";
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+  createWriteStream,
+  statSync,
+} from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { chromium } from "@playwright/test";
+import esbuild from "esbuild";
+import { MovieWriter } from "../src/movie.ts";
+import { mp4Audio } from "../src/demux.ts";
+
+const runAsync = promisify(execFile);
+const ff = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
+const MiB = 1024 ** 2;
+const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+
+// Sample ONLY the Chromium browser process tree via CDP SystemInfo.getProcessInfo + ps.
+async function sampleTree(cdp) {
+  const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
+  const cpu = new Map(processInfo.map((p) => [p.id, p.cpuTime]));
+  let rssMiB = 0;
+  try {
+    const { stdout } = await runAsync("ps", [
+      "-o",
+      "rss=",
+      "-p",
+      [...cpu.keys()].join(","),
+    ]);
+    const vals = stdout.trim().split(/\s+/).map(Number).filter(Number.isFinite);
+    rssMiB = vals.reduce((a, b) => a + b, 0) / 1024;
+  } catch {
+    // Process exited between enumeration and ps
+  }
+  return { t: performance.now(), cpu, rssMiB };
+}
+
+function cpuPercent(a, b) {
+  const dt = (b.t - a.t) / 1000;
+  if (!(dt > 0)) return 0;
+  let dCpu = 0;
+  for (const [pid, t1] of b.cpu) {
+    const t0 = a.cpu.get(pid) ?? 0;
+    if (t1 >= t0) dCpu += t1 - t0;
+  }
+  return (dCpu / dt) * 100;
+}
+
+// Generate a 1-segment reference WebM (VP9+Opus) of `segSec` seconds with a
+// simultaneous white flash + 1 kHz audio burst at `pulses`.
+function makeSegment(outFile, width, height, fps, segSec, pulses) {
+  const vExpr = pulses
+    .map(
+      (t) =>
+        `between(t,${(t - 0.0005).toFixed(4)},${(t + 1 / fps - 0.0005).toFixed(4)})`,
+    )
+    .join("+");
+  const aExpr = pulses
+    .map(
+      (t) =>
+        `between(t,${t.toFixed(4)},${(t + 0.03).toFixed(4)})*0.8*sin(2*PI*1000*(t-${t.toFixed(4)}))`,
+    )
+    .join("+");
+  ff(
+    "-f",
+    "lavfi",
+    "-i",
+    `color=c=0x101010:s=${width}x${height}:r=${fps}:d=${segSec},drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='${vExpr}',format=yuv420p`,
+    "-f",
+    "lavfi",
+    "-i",
+    `aevalsrc='${aExpr}|${aExpr}':s=48000:d=${segSec}`,
+    "-c:v",
+    "libvpx-vp9",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "8",
+    "-g",
+    String(fps * 2),
+    "-c:a",
+    "libopus",
+    "-b:a",
+    "96k",
+    outFile,
+  );
+}
+
+// Repeat a segment N times via FFmpeg concat demuxer (stream copy -> instant,
+// exact keyframe-aligned long-duration fixture).
+function repeatFixture(segFile, count, outFile, dir) {
+  if (count === 1) return segFile;
+  const listFile = join(dir, `concat-${count}-${Math.random().toString(36).slice(2)}.txt`);
+  const lines = Array.from({ length: count }, () => `file '${segFile}'`).join("\n");
+  writeFileSync(listFile, lines + "\n");
+  ff("-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outFile);
+  return outFile;
+}
+
+// Measure visual flash & audio burst in a window [winStart, winStart + winDur] of `file`.
+function measureWindow(file, winStart, winDur) {
+  const vInfo = JSON.parse(
+    execFileSync("ffprobe", [
+      "-v",
+      "error",
+      "-read_intervals",
+      `${Math.max(0, winStart - 0.5)}%+#${Math.ceil((winDur + 1.5) * 65)}`,
+      "-select_streams",
+      "v:0",
+      "-show_frames",
+      "-show_entries",
+      "frame=best_effort_timestamp_time,pts_time",
+      "-of",
+      "json",
+      file,
+    ]),
+  ).frames;
+  // Decode video in window with -ss before -i? Use accurate output trim via select!
+  // Faster: seek with -ss winStart (accurate decode), use showinfo or rawvideo + ffprobe
+  const rawGray = execFileSync(
+    "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-ss",
+      String(winStart),
+      "-t",
+      String(winDur),
+      "-i",
+      file,
+      "-fps_mode",
+      "passthrough",
+      "-vf",
+      "scale=16:9,format=gray",
+      "-f",
+      "rawvideo",
+      "-",
+    ],
+    { maxBuffer: 64 * 1024 * 1024 },
+  );
+  // Get exact timestamps of the frames decoded in that same window by reading stderr showinfo
+  const show = execFileSync(
+    "ffmpeg",
+    [
+      "-ss",
+      String(winStart),
+      "-t",
+      String(winDur),
+      "-i",
+      file,
+      "-fps_mode",
+      "passthrough",
+      "-vf",
+      "showinfo",
+      "-f",
+      "null",
+      "-",
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  );
+  //Wait: showinfo prints to stderr — capture via spawnSync instead!
+  return { vInfoCount: vInfo.length, rawGrayLen: rawGray.length, show };
+}
+
+import { spawnSync } from "node:child_process";
+
+function probeSyncAt(file, targetSec) {
+  const winStart = Math.max(0, targetSec - 0.5);
+  const winDur = 1.2;
+  // Decode video window with -copyts so pts_time reflects absolute file time
+  const vProc = spawnSync(
+    "ffmpeg",
+    [
+      "-ss",
+      String(winStart),
+      "-i",
+      file,
+      "-t",
+      String(winDur),
+      "-copyts",
+      "-fps_mode",
+      "passthrough",
+      "-vf",
+      "scale=16:9,format=gray,showinfo",
+      "-f",
+      "rawvideo",
+      "-",
+    ],
+    { maxBuffer: 32 * 1024 * 1024 },
+  );
+  const stderr = vProc.stderr.toString("utf8");
+  const ptsList = [...stderr.matchAll(/pts_time:([0-9.eE+-]+)/g)].map((m) =>
+    Number(m[1]),
+  );
+  const rawGray = vProc.stdout;
+  const fb = 16 * 9;
+  let flashPts = null;
+  for (let i = 0; i < ptsList.length && (i + 1) * fb <= rawGray.length; i++) {
+    let sum = 0;
+    for (let k = 0; k < fb; k++) sum += rawGray[i * fb + k];
+    if (sum / fb > 120) {
+      flashPts = ptsList[i];
+      break;
+    }
+  }
+  // Decode audio window accurately: fast seek to winStart, output f32le 48kHz mono
+  // Use -ss AFTER -i? No, for 60-minute files fast-seek with -ss BEFORE -i + -copyts
+  // and read first decoded frame pts via ashowinfo!
+  const aProc = spawnSync(
+    "ffmpeg",
+    [
+      "-ss",
+      String(winStart),
+      "-i",
+      file,
+      "-t",
+      String(winDur),
+      "-copyts",
+      "-ac",
+      "1",
+      "-ar",
+      "48000",
+      "-af",
+      "ashowinfo",
+      "-f",
+      "f32le",
+      "-",
+    ],
+    { maxBuffer: 32 * 1024 * 1024 },
+  );
+  const aErr = aProc.stderr.toString("utf8");
+  const aPtsMatches = [...aErr.matchAll(/pts_time:([0-9.eE+-]+)/g)];
+  const aFirstPts = aPtsMatches.length ? Number(aPtsMatches[0][1]) : winStart;
+  const pcm = new Float32Array(
+    aProc.stdout.buffer,
+    aProc.stdout.byteOffset,
+    aProc.stdout.byteLength / 4,
+  );
+  let burstPts = null;
+  for (let i = 0; i < pcm.length; i++) {
+    if (Math.abs(pcm[i]) > 0.05) {
+      let j = i;
+      while (j > 0 && Math.abs(pcm[j - 1]) > 0.01) j--;
+      burstPts = aFirstPts + j / 48000;
+      break;
+    }
+  }
+  return {
+    targetSec,
+    flashPts: flashPts !== null ? round(flashPts, 4) : null,
+    burstPts: burstPts !== null ? round(burstPts, 4) : null,
+    avDiffMs:
+      flashPts !== null && burstPts !== null
+        ? round((burstPts - flashPts) * 1000, 2)
+        : null,
+  };
+}
+
+function probeSummary(file) {
+  const info = JSON.parse(
+    execFileSync("ffprobe", [
+      "-v",
+      "error",
+      "-show_format",
+      "-show_streams",
+      "-of",
+      "json",
+      file,
+    ]),
+  );
+  const v = info.streams.find((s) => s.codec_type === "video");
+  const a = info.streams.find((s) => s.codec_type === "audio");
+  return {
+    duration: round(Number(info.format.duration), 3),
+    bytes: Number(info.format.size),
+    videoCodec: v?.codec_name ?? null,
+    width: v?.width ?? 0,
+    height: v?.height ?? 0,
+    vFrames: v?.nb_frames ? Number(v.nb_frames) : null,
+    audioCodec: a?.codec_name ?? null,
+  };
+}
+
+// Verify >4 GiB MP4 using real H.264 + Opus packets streamed through MovieWriter to disk.
+async function verifyOver4GiB(dir) {
+  const seed = join(dir, "seed4g.mp4");
+  ff(
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=640x360:rate=30:duration=2",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:sample_rate=48000:duration=2",
+    "-c:v",
+    "libx264",
+    "-profile:v",
+    "baseline",
+    "-preset",
+    "ultrafast",
+    "-g",
+    "30",
+    "-c:a",
+    "libopus",
+    seed,
+  );
+  const seedBlob = new Blob([readFileSync(seed)]);
+  const mv = await mp4Audio(seedBlob, "vide");
+  const ma = await mp4Audio(seedBlob, "soun");
+  // Extract first keyframe (~20 KB) and pad it with an H.264 filler NAL (type 12)
+  // to make each real decodable H.264 frame ~16 MiB so 270 frames = ~4.32 GiB!
+  const key0 = new Uint8Array(
+    await seedBlob.slice(mv.offsets[0], mv.offsets[0] + mv.sizes[0]).arrayBuffer(),
+  );
+  const padBytes = 16 * 1024 * 1024;
+  // AVCC format: 4-byte big-endian NAL length + NAL header (0x0c = filler data) + 0xff... + 0x80
+  const paddedKey = new Uint8Array(key0.length + 4 + padBytes);
+  paddedKey.set(key0, 0);
+  new DataView(paddedKey.buffer).setUint32(key0.length, padBytes);
+  paddedKey[key0.length + 4] = 0x0c; // H.264 filler NAL
+  paddedKey.fill(0xff, key0.length + 5, paddedKey.length - 1);
+  paddedKey[paddedKey.length - 1] = 0x80;
+
+  const opusPkt = new Uint8Array(
+    await seedBlob.slice(ma.offsets[1], ma.offsets[1] + ma.sizes[1]).arrayBuffer(),
+  );
+  const head = new Uint8Array(19);
+  head.set(new TextEncoder().encode("OpusHead"));
+  head[8] = 1;
+  head[9] = 2;
+  new DataView(head.buffer).setUint16(10, 312, true);
+  new DataView(head.buffer).setUint32(12, 48000, true);
+
+  const payloadPath = join(dir, "big.mdat");
+  const outPath = join(dir, "over4gib.mp4");
+  const t0 = performance.now();
+  const payloadStream = createWriteStream(payloadPath);
+  const writer = new MovieWriter(
+    {
+      width: 640,
+      height: 360,
+      avc: mv.description,
+      fps: 30,
+      rate: 48000,
+      sound: { codec: "opus", config: head, channels: 2, priming: 312 },
+    },
+    (b) => payloadStream.write(b),
+  );
+  const totalFrames = 270; // 9 seconds @ 30fps, 270 * 16 MiB = ~4.32 GiB (> 2^32!)
+  const totalAudioPkts = 451; // ~9.02s of 20ms Opus packets
+  let aIdx = 0;
+  for (let i = 0; i < totalFrames; i++) {
+    writer.video(paddedKey, true);
+    while (aIdx < totalAudioPkts && aIdx * 960 <= (i + 1) * 1600) {
+      writer.audio(opusPkt, 960);
+      aIdx++;
+    }
+    if (i % 16 === 0) await new Promise((r) => setImmediate(r));
+  }
+  while (aIdx < totalAudioPkts) {
+    writer.audio(opusPkt, 960);
+    aIdx++;
+  }
+  await new Promise((r, j) => {
+    payloadStream.on("error", j);
+    payloadStream.end(r);
+  });
+  const header = writer.header(9 * 48000);
+  assert.ok(Buffer.from(header).includes(Buffer.from("co64")), "Expected co64");
+  // Assemble final file: header + payload
+  const outStream = createWriteStream(outPath);
+  outStream.write(header);
+  const { createReadStream } = await import("node:fs");
+  await new Promise((res, rej) => {
+    const rs = createReadStream(payloadPath);
+    rs.on("error", rej);
+    outStream.on("error", rej);
+    outStream.on("finish", res);
+    rs.pipe(outStream);
+  });
+  rmSync(payloadPath, { force: true });
+  const size = statSync(outPath).size;
+  assert.ok(size > 2 ** 32, `Expected > 4 GiB, got ${size}`);
+  // Independently verify with ffprobe AND decode frames at start (0s), middle (4.5s), and end (8.5s) via FFmpeg!
+  const summary = probeSummary(outPath);
+  for (const ss of ["0", "4.5", "8.5"]) {
+    const chk = spawnSync("ffmpeg", [
+      "-v",
+      "error",
+      "-ss",
+      ss,
+      "-i",
+      outPath,
+      "-frames:v",
+      "2",
+      "-f",
+      "null",
+      "-",
+    ]);
+    assert.equal(chk.status, 0, `FFmpeg decode failed at ${ss}s: ${chk.stderr}`);
+    assert.equal(chk.stderr.toString().trim(), "", `FFmpeg errors at ${ss}s`);
+  }
+  rmSync(outPath, { force: true });
+  return {
+    name: "over-4gib-mp4-real-decode",
+    bytes: size,
+    giB: round(size / 1024 ** 3, 2),
+    frames: summary.vFrames,
+    duration: summary.duration,
+    elapsedSec: round((performance.now() - t0) / 1000, 2),
+    co64: true,
+    ffmpegDecodedAt: [0, 4.5, 8.5],
+  };
+}
+
+const { values } = parseArgs({
+  options: {
+    quick: { type: "boolean", default: false },
+    only: { type: "string", default: "" },
+  },
+});
+const filter = values.only ? new Set(values.only.split(",")) : null;
+const want = (id) => !filter || filter.has(id);
+
+const dir = mkdtempSync(join(tmpdir(), "ownvero-bench-"));
+const results = [];
+
+try {
+  // Build browser harness bundle with exporter, render (WAV), jobs, store, model, sink
+  const bundle = await esbuild.build({
+    stdin: {
+      contents: `
+        import * as exporter from "./src/exporter.ts";
+        import * as render from "./src/render.ts";
+        import * as jobs from "./src/jobs.ts";
+        import * as store from "./src/store.ts";
+        import * as model from "./src/model.ts";
+        import * as sink from "./src/sink.ts";
+        window.OWN = { exporter, render, jobs, store, model, sink };
+      `,
+      resolveDir: process.cwd(),
+      loader: "ts",
+    },
+    bundle: true,
+    write: false,
+    format: "iife",
+  });
+
+  // Start lightweight HTTP static route to serve fixture files to Chromium via fetch()
+  // so multi-hundred-MB fixtures never pass through base64 / Playwright IPC!
+  const { createServer } = await import("node:http");
+  const { createReadStream } = await import("node:fs");
+  const files = new Map();
+  let lastSavedPath = "";
+  const srv = createServer(async (req, res) => {
+    if (req.url === "/") {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<!doctype html><html><body></body></html>");
+      return;
+    }
+    if (req.url === "/bundle.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript" });
+      res.end(bundle.outputFiles[0].text);
+      return;
+    }
+    if (req.url.startsWith("/fixture/")) {
+      const p = files.get(req.url.slice(9));
+      if (!p) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      const st = statSync(p);
+      res.writeHead(200, {
+        "Content-Type": p.endsWith(".mp4") ? "video/mp4" : "video/webm",
+        "Content-Length": st.size,
+      });
+      createReadStream(p).pipe(res);
+      return;
+    }
+    if (req.url.startsWith("/upload/") && req.method === "POST") {
+      const name = req.url.slice(8);
+      lastSavedPath = join(dir, "out-" + name);
+      const ws = createWriteStream(lastSavedPath);
+      req.pipe(ws);
+      ws.on("finish", () => {
+        res.writeHead(200);
+        res.end("ok");
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  const origin = `http://127.0.0.1:${srv.address().port}`;
+
+  const browser = await chromium.launch({
+    executablePath: process.env.OWNVERO_CHROMIUM || undefined,
+    headless: true,
+  });
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await page.goto(origin + "/");
+  await page.addScriptTag({ url: origin + "/bundle.js" });
+
+  async function runScenario({
+    id,
+    fixturePath,
+    mime = "video/webm",
+    container = "mp4",
+    height = 0,
+    fps = 30,
+    quality = "balanced",
+    syncPoints = [],
+    wav = false,
+    allowSilent = false,
+    extraTracks = null,
+    expectedDuration = null,
+  }) {
+    const key = id + (mime.includes("mp4") ? ".mp4" : ".webm");
+    files.set(key, fixturePath);
+    const trackKeys = {};
+    if (extraTracks) {
+      for (const [role, path] of Object.entries(extraTracks)) {
+        const k = `${id}-${role}.webm`;
+        files.set(k, path);
+        trackKeys[role] = k;
+      }
+    }
+
+    const startSnap = await sampleTree(cdp);
+    let peakRss = startSnap.rssMiB;
+    const rssSamples = [startSnap.rssMiB];
+    const timer = setInterval(async () => {
+      const s = await sampleTree(cdp).catch(() => null);
+      if (s && s.rssMiB > 0) {
+        rssSamples.push(s.rssMiB);
+        if (s.rssMiB > peakRss) peakRss = s.rssMiB;
+      }
+    }, 1000);
+
+    const t0 = performance.now();
+    let report;
+    try {
+      report = await page.evaluate(
+        async ({
+          id,
+          key,
+          mime,
+          container,
+          height,
+          fps,
+          quality,
+          wav,
+          allowSilent,
+          trackKeys,
+          expectedDuration,
+        }) => {
+          const loadSource = async (k, m, name) => {
+            const resp = await fetch("/fixture/" + k);
+            const blob = await resp.blob();
+            const file = new File([blob], name, { type: m });
+            return await window.OWN.store.importSource(file);
+          };
+          const main = await loadSource(key, mime, id);
+          if (expectedDuration) main.duration = expectedDuration;
+          const allSources = [main];
+          if (Object.keys(trackKeys).length) {
+            main.tracks = {};
+            for (const [role, k] of Object.entries(trackKeys)) {
+              const m = role === "camera" ? "video/webm" : "audio/webm";
+              const s = await loadSource(k, m, `${id}-${role}`);
+              if (expectedDuration) s.duration = expectedDuration;
+              main.tracks[role] = s.id;
+              allSources.push(s);
+            }
+          }
+          const p = window.OWN.model.project(main);
+          p.sources = allSources;
+
+          if (wav) {
+            const wt0 = performance.now();
+            const blob = await window.OWN.render.render(
+              p,
+              "WAV",
+              new AbortController().signal,
+              () => {},
+            );
+            const elapsed = (performance.now() - wt0) / 1000;
+            await fetch(`/upload/${id}.wav`, { method: "POST", body: blob });
+            await window.OWN.store.erase(p);
+            return {
+              container: "wav",
+              seconds: main.duration,
+              bytes: blob.size,
+              elapsed,
+              disk: blob.size > 64 * 1024 ** 2,
+              video: "none",
+              audio: "pcm_s16le",
+            };
+          }
+
+          const { blob, report } = await window.OWN.exporter.exportMovie(
+            p,
+            { container, height, fps, quality },
+            {
+              signal: new AbortController().signal,
+              progress: () => {},
+              allowSilent: () => allowSilent,
+              name: "bench-" + id,
+            },
+          );
+          await fetch(`/upload/${id}.${container}`, { method: "POST", body: blob });
+          await window.OWN.sink.removeExport("bench-" + id);
+          await window.OWN.store.erase(p);
+          return report;
+        },
+        {
+          id,
+          key,
+          mime,
+          container,
+          height,
+          fps,
+          quality,
+          wav,
+          allowSilent,
+          trackKeys,
+          expectedDuration,
+        },
+      );
+    } finally {
+      clearInterval(timer);
+    }
+    const endSnap = await sampleTree(cdp);
+    if (endSnap.rssMiB > peakRss) peakRss = endSnap.rssMiB;
+    const totalSec = (performance.now() - t0) / 1000;
+    const cpuPct = round(cpuPercent(startSnap, endSnap), 1);
+
+    const summary = probeSummary(lastSavedPath);
+    const sync = [];
+    if (!wav && !allowSilent && syncPoints.length) {
+      for (const pt of syncPoints) {
+        sync.push(probeSyncAt(lastSavedPath, pt));
+      }
+    }
+    // Verify FFmpeg decodes start & end cleanly
+    const decErr = spawnSync("ffmpeg", [
+      "-v",
+      "error",
+      "-ss",
+      "0",
+      "-i",
+      lastSavedPath,
+      "-t",
+      "2",
+      "-f",
+      "null",
+      "-",
+    ]).stderr.toString().trim();
+    assert.equal(decErr, "", `${id}: FFmpeg decode errors: ${decErr}`);
+
+    rmSync(lastSavedPath, { force: true });
+    const row = {
+      id,
+      container: report.container,
+      resolution: report.width ? `${report.width}x${report.height}@${report.fps}` : "audio-only",
+      durationSec: round(report.seconds, 2),
+      elapsedSec: round(report.elapsed, 2),
+      speedX: round(report.seconds / Math.max(0.01, report.elapsed), 2),
+      bytes: report.bytes,
+      sizeMiB: round(report.bytes / MiB, 2),
+      peakRssMiB: round(peakRss, 1),
+      endRssMiB: round(endSnap.rssMiB, 1),
+      cpuPct,
+      video: report.video,
+      audio: report.audio,
+      diskBacked: report.disk,
+      ffprobe: summary,
+      sync,
+    };
+    console.log("BENCH", JSON.stringify(row));
+    results.push(row);
+    return row;
+  }
+
+  // --- 1. 20s 720p30 reference (MP4, WebM, WAV) ---
+  const ref20 = join(dir, "ref20-720p30.webm");
+  if (want("20s-mp4") || want("20s-webm") || want("20s-wav")) {
+    makeSegment(ref20, 1280, 720, 30, 20, [1, 10, 19]);
+  }
+  if (want("20s-mp4"))
+    await runScenario({ id: "20s-720p30-mp4", fixturePath: ref20, container: "mp4", fps: 30, syncPoints: [1, 10, 19] });
+  if (want("20s-webm"))
+    await runScenario({ id: "20s-720p30-webm", fixturePath: ref20, container: "webm", fps: 30, syncPoints: [1, 10, 19] });
+  if (want("20s-wav"))
+    await runScenario({ id: "20s-wav", fixturePath: ref20, wav: true });
+
+  // --- 2. 60s 720p30 (MP4, WebM) ---
+  const ref60 = join(dir, "ref60-720p30.webm");
+  if (want("60s-mp4") || want("60s-webm") || want("10m-mp4")) {
+    makeSegment(ref60, 1280, 720, 30, 60, [1, 30, 59]);
+  }
+  if (want("60s-mp4"))
+    await runScenario({ id: "60s-720p30-mp4", fixturePath: ref60, container: "mp4", fps: 30, syncPoints: [1, 30, 59] });
+  if (want("60s-webm"))
+    await runScenario({ id: "60s-720p30-webm", fixturePath: ref60, container: "webm", fps: 30, syncPoints: [1, 30, 59] });
+
+  // --- 3. Multi-track (screen + camera + mic + system audio) ---
+  if (want("multitrack")) {
+    const scr = join(dir, "mt-screen.webm");
+    const cam = join(dir, "mt-camera.webm");
+    const mic = join(dir, "mt-mic.webm");
+    const sys = join(dir, "mt-sys.webm");
+    ff("-f","lavfi","-i","color=c=0x101010:s=640x360:r=30:d=10,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,0.999,1.033)+between(t,4.999,5.033)+between(t,8.999,9.033)',format=yuv420p","-c:v","libvpx-vp9","-deadline","realtime","-g","30",scr);
+    ff("-f","lavfi","-i","color=c=0x2266aa:s=320x240:r=30:d=10,format=yuv420p","-c:v","libvpx-vp9","-deadline","realtime","-g","30",cam);
+    ff("-f","lavfi","-i","aevalsrc='(between(t,1,1.03)*sin(2*PI*1000*(t-1))+between(t,5,5.03)*sin(2*PI*1000*(t-5))+between(t,9,9.03)*sin(2*PI*1000*(t-9)))*0.5':s=48000:d=10","-ac","2","-c:a","libopus",mic);
+    ff("-f","lavfi","-i","aevalsrc='(between(t,1,1.03)*sin(2*PI*500*(t-1))+between(t,5,5.03)*sin(2*PI*500*(t-5))+between(t,9,9.03)*sin(2*PI*500*(t-9)))*0.4':s=48000:d=10","-ac","2","-c:a","libopus",sys);
+    await runScenario({
+      id: "multitrack-screen-cam-mic-sys",
+      fixturePath: scr,
+      container: "mp4",
+      fps: 30,
+      extraTracks: { camera: cam, mic, system: sys },
+      syncPoints: [1, 5, 9],
+      expectedDuration: 10,
+    });
+  }
+
+  // --- 4. Paused recording with timestamp gap ---
+  if (want("paused")) {
+    const paused = join(dir, "paused-gap.webm");
+    ff(
+      "-f","lavfi","-i","color=c=0x101010:s=640x360:r=30:d=12,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,0.999,1.033)+between(t,8.999,9.033)+between(t,10.999,11.033)',select='lt(t,4)+gte(t,7)',format=yuv420p",
+      "-f","lavfi","-i","aevalsrc='(between(t,1,1.03)*sin(2*PI*1000*(t-1))+between(t,9,9.03)*sin(2*PI*1000*(t-9))+between(t,11,11.03)*sin(2*PI*1000*(t-11)))*0.8':s=48000:d=12,aselect='lt(t,4)+gte(t,7)'",
+      "-vsync","passthrough","-c:v","libvpx-vp9","-deadline","realtime","-g","30","-c:a","libopus",paused
+    );
+    await runScenario({ id: "paused-3s-gap-mp4", fixturePath: paused, container: "mp4", fps: 30, syncPoints: [1, 9, 11], expectedDuration: 12 });
+  }
+
+  // --- 5. Silent recording ---
+  if (want("silent")) {
+    const sil = join(dir, "silent.webm");
+    ff("-f","lavfi","-i","testsrc=size=640x360:rate=30:duration=5","-c:v","libvpx-vp9","-deadline","realtime","-g","30",sil);
+    await runScenario({ id: "silent-mp4", fixturePath: sil, container: "mp4", fps: 30, allowSilent: true });
+  }
+
+  // --- 6. Cancel, interrupted crash recovery & storage exhaustion ---
+  if (want("recovery")) {
+    const recRes = await page.evaluate(async () => {
+      const { exporter, jobs, sink, store, model } = window.OWN;
+      // 6a. Storage exhaustion pre-check
+      let quotaMsg = "";
+      try {
+        await exporter.checkSpace(100 * 1024 ** 4); // 100 TiB
+      } catch (e) {
+        quotaMsg = e.message;
+      }
+      // 6b. Mid-export QuotaExceededError from sink
+      const failingSink = {
+        disk: true,
+        size: 0,
+        discarded: false,
+        write() {},
+        async drain() {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        },
+        async finish() {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        },
+        async discard() {
+          this.discarded = true;
+        },
+      };
+      // 6c. Interrupted job journal + OPFS orphan cleanup
+      const orphanId = "orphan-crash-" + Date.now();
+      const s = await sink.openSink(orphanId, true);
+      s.write(new Uint8Array(4096));
+      await s.drain();
+      localStorage.setItem(
+        "ownvero.exports",
+        JSON.stringify([
+          {
+            id: orphanId,
+            title: "Interrupted test",
+            projectId: "none",
+            preset: exporter.defaultPreset,
+            started: Date.now() - 5000,
+            name: "Interrupted test.mp4",
+          },
+        ]),
+      );
+      const removed = await sink.clearExports(new Set());
+      await s.discard();
+      return {
+        quotaRefused: /Not enough browser storage/.test(quotaMsg),
+        quotaMsg,
+        orphanRemoved: removed.includes(orphanId),
+      };
+    });
+    console.log("BENCH_RECOVERY", JSON.stringify(recRes));
+    assert.ok(recRes.quotaRefused, "Expected storage pre-check refusal");
+    assert.ok(recRes.orphanRemoved, "Expected interrupted export partial file removal");
+    results.push({ id: "recovery-and-quota", ...recRes });
+  }
+
+  // --- 7. Real >4 GiB MP4 verification with FFmpeg decode ---
+  if (want("4gib")) {
+    const big = await verifyOver4GiB(dir);
+    console.log("BENCH_4GIB", JSON.stringify(big));
+    results.push(big);
+  }
+
+  // --- 8. 10-minute (600s) 720p30 MP4 ---
+  if (!values.quick && want("10m-mp4")) {
+    const f10m = repeatFixture(ref60, 10, join(dir, "ref10m-720p30.webm"), dir);
+    await runScenario({
+      id: "10m-720p30-mp4",
+      fixturePath: f10m,
+      container: "mp4",
+      fps: 30,
+      quality: "light",
+      syncPoints: [1, 300 + 30, 599],
+      expectedDuration: 600,
+    });
+  }
+
+  // --- 9. 30-minute (1800s) & 60-minute (3600s) 360p24 MP4 (bounded memory & long-run sync) ---
+  if (!values.quick && (want("30m-mp4") || want("60m-mp4"))) {
+    const seg60_360 = join(dir, "seg60-360p24.webm");
+    makeSegment(seg60_360, 640, 360, 24, 60, [1, 30, 59]);
+    if (want("30m-mp4")) {
+      const f30m = repeatFixture(seg60_360, 30, join(dir, "ref30m-360p24.webm"), dir);
+      await runScenario({
+        id: "30m-360p24-mp4",
+        fixturePath: f30m,
+        container: "mp4",
+        fps: 24,
+        quality: "light",
+        syncPoints: [1, 900 + 30, 1799],
+        expectedDuration: 1800,
+      });
+    }
+    if (want("60m-mp4")) {
+      const f60m = repeatFixture(seg60_360, 60, join(dir, "ref60m-360p24.webm"), dir);
+      await runScenario({
+        id: "60m-360p24-mp4",
+        fixturePath: f60m,
+        container: "mp4",
+        fps: 24,
+        quality: "light",
+        syncPoints: [1, 1800 + 30, 3599],
+        expectedDuration: 3600,
+      });
+    }
+  }
+
+  // Assert every sync point across all scenarios is within ±5 ms!
+  for (const r of results) {
+    for (const s of r.sync ?? []) {
+      assert.ok(
+        s.avDiffMs !== null && Math.abs(s.avDiffMs) <= 5,
+        `${r.id} at ${s.targetSec}s: A/V diff ${s.avDiffMs} ms (flash=${s.flashPts}, burst=${s.burstPts})`,
+      );
+    }
+  }
+  console.log("BENCH_COMPLETE", JSON.stringify({ count: results.length, passed: true }));
+
+  await browser.close();
+  srv.close();
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

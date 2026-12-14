@@ -14,7 +14,7 @@ import { MovieWriter } from "./movie.ts";
 import { WebmWriter } from "./matroska.ts";
 import { mixer, type Processor } from "./mixer.ts";
 import { openSink, type Sink } from "./sink.ts";
-import { packetCounts } from "./demux.ts";
+import { opusSamples, packetCounts } from "./demux.ts";
 import { StreamReader, tick } from "./pcm.ts";
 
 export type Container = "mp4" | "webm";
@@ -482,15 +482,17 @@ export async function exportMovie(
           const desc = bytesOf(meta?.decoderConfig?.description);
           if (desc && sound === "aac") aac = desc;
           lastAudio = chunk.timestamp;
+          const data = copy(chunk);
           queue.push({
             audio: true,
             us: chunk.timestamp,
-            data: copy(chunk),
+            data,
             key: true,
             samples:
               sound === "aac"
                 ? 1024
-                : Math.round(((chunk.duration ?? 20000) * rate) / 1e6),
+                : opusSamples(data) ??
+                  Math.round(((chunk.duration ?? 20000) * rate) / 1e6),
           });
         },
         error: (e) => (failure = e),
@@ -531,7 +533,7 @@ export async function exportMovie(
     const picture = async (t: number) => {
       if (deck) return paint(deck, g, p.edit, t, signal);
       const { clip, at } = locate(p.edit.clips, t);
-      const target = Math.max(clip.start, Math.min(at, clip.end - 0.01));
+      const target = Math.max(clip.start, Math.min(at, clip.end - 1e-6));
       const main = await readers.get(clip.source)!.at(target);
       const camera = p.sources.find((s) => s.id === clip.source)?.tracks
         ?.camera;

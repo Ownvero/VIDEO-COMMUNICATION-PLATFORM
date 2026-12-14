@@ -48,6 +48,33 @@ export function bufferReader(buffer: AudioBuffer): PcmReader {
 
 const preroll = 0.1; // seconds decoded before a seek target (Opus needs 80 ms)
 
+// Zero OpusHead pre-skip before handing it to WebCodecs AudioDecoder.
+// Chromium trims OpusHead pre-skip on every configure() (including seeks),
+// which causes double subtraction and mid-stream truncation. StreamReader
+// accounts for container pre-skip / edit lists explicitly instead.
+function decoderDescription(index: AudioIndex) {
+  const desc = index.description;
+  if (
+    index.codec === "opus" &&
+    desc &&
+    desc.length >= 12 &&
+    desc[0] === 0x4f &&
+    desc[1] === 0x70 &&
+    desc[2] === 0x75 &&
+    desc[3] === 0x73 &&
+    desc[4] === 0x48 &&
+    desc[5] === 0x65 &&
+    desc[6] === 0x61 &&
+    desc[7] === 0x64
+  ) {
+    const copy = new Uint8Array(desc);
+    copy[10] = 0;
+    copy[11] = 0;
+    return copy;
+  }
+  return desc;
+}
+
 export class StreamReader implements PcmReader {
   readonly rate: number;
   readonly heavy = false;
@@ -57,6 +84,9 @@ export class StreamReader implements PcmReader {
   private ended = false;
   private failure: unknown;
   private waiting?: () => void;
+  // Expected presentation sample start for each queued chunk, and running cursor.
+  private pending: number[] = [];
+  private cursor?: number;
   // Decoded audio at the source rate for samples [start, start + length).
   private start = 0;
   private length = 0;
@@ -87,10 +117,30 @@ export class StreamReader implements PcmReader {
   }
   private store(frame: AudioData) {
     try {
-      const at =
+      const expected = this.pending.shift();
+      const fallback =
         Math.round((frame.timestamp * this.index.sampleRate) / 1e6) -
         this.index.skip;
+      // Preserve contiguous PCM across sub-2 ms container timestamp rounding
+      // (e.g. 1 ms Matroska ticks), while snapping to exact container positions
+      // across pauses, dropped packets, or cumulative clock drift.
+      const tol = Math.max(
+        2,
+        Math.ceil(
+          (this.index.sampleRate * Math.max(2000, this.index.tickUs * 2)) / 1e6,
+        ),
+      );
+      if (this.cursor === undefined) {
+        this.cursor = expected ?? fallback;
+      } else if (
+        expected !== undefined &&
+        Math.abs(expected - this.cursor) > tol
+      ) {
+        this.cursor = expected;
+      }
+      const at = this.cursor;
       const n = frame.numberOfFrames;
+      this.cursor += n;
       if (at + n <= this.start) return;
       this.reserve(at + n);
       const channels = frame.numberOfChannels;
@@ -125,6 +175,8 @@ export class StreamReader implements PcmReader {
     }
     this.next = Math.max(0, lo);
     this.ended = this.index.count === 0;
+    this.pending = [];
+    this.cursor = undefined;
     this.start = this.index.count
       ? Math.min(target, this.position(this.next))
       : target;
@@ -145,7 +197,7 @@ export class StreamReader implements PcmReader {
       codec: this.index.codec,
       sampleRate: this.index.sampleRate,
       numberOfChannels: this.index.channels,
-      description: this.index.description,
+      description: decoderDescription(this.index),
     });
     this.decoder = decoder;
   }
@@ -185,12 +237,14 @@ export class StreamReader implements PcmReader {
       }
       // Feed a few packets ahead, then wait for decoded output.
       const before = this.length;
+      const beforeCursor = this.cursor;
       for (let i = 0; i < 8 && this.next < this.index.count; i++, this.next++) {
         const at = this.index.offsets[this.next],
           size = this.index.sizes[this.next];
         const data = new Uint8Array(
           await this.blob.slice(at, at + size).arrayBuffer(),
         );
+        this.pending.push(this.position(this.next));
         decoder.decode(
           new EncodedAudioChunk({
             type: "key",
@@ -200,9 +254,9 @@ export class StreamReader implements PcmReader {
         );
       }
       while (decoder.decodeQueueSize > 0) await tick();
-      if (this.length === before) {
+      if (this.length === before && this.cursor === beforeCursor) {
         await this.output();
-        if (this.length === before && ++stalled > 50)
+        if (this.length === before && this.cursor === beforeCursor && ++stalled > 50)
           throw Error("The audio decoder stopped producing output.");
       } else stalled = 0;
     }
@@ -219,12 +273,14 @@ export class StreamReader implements PcmReader {
   close() {
     if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
     this.decoder = undefined;
+    this.pending = [];
+    this.cursor = undefined;
     this.data = [new Float32Array(0), new Float32Array(0)];
     this.length = 0;
   }
 }
 
-// Within these limits the established decoder path is used unchanged.
+// Within these limits unsupported containers fall back to decodeAudioData.
 export const smallSource = { bytes: 150 * 1024 ** 2, seconds: 600 };
 
 export async function openReader(
@@ -236,35 +292,31 @@ export async function openReader(
 ): Promise<PcmReader> {
   const small =
     blob.size <= smallSource.bytes && duration <= smallSource.seconds;
-  if (!options.stream && small) {
-    const context = new OfflineAudioContext(2, 1, rate);
-    return bufferReader(
-      await context.decodeAudioData(await blob.arrayBuffer()),
-    );
-  }
-  let index: AudioIndex;
-  try {
-    index = await audioIndex(blob, mime);
-  } catch (e) {
-    if (small) {
-      const context = new OfflineAudioContext(2, 1, rate);
-      return bufferReader(
-        await context.decodeAudioData(await blob.arrayBuffer()),
-      );
+  if (globalThis.AudioDecoder) {
+    try {
+      const index = await audioIndex(blob, mime);
+      const supported = await AudioDecoder.isConfigSupported({
+        codec: index.codec,
+        sampleRate: index.sampleRate,
+        numberOfChannels: index.channels,
+        description: decoderDescription(index),
+      });
+      if (supported.supported) return new StreamReader(blob, index, rate);
+      if (options.stream || !small)
+        throw Error("This browser cannot decode " + index.codec + " audio.");
+    } catch (e) {
+      if (options.stream || !small)
+        throw Error(
+          "Cannot stream audio from this file (" +
+            (e instanceof Error ? e.message : String(e)) +
+            "). Files over 150 MB or 10 minutes need WebM or MP4 audio.",
+        );
     }
+  } else if (options.stream || !small) {
     throw Error(
-      "Cannot stream audio from this file (" +
-        (e instanceof Error ? e.message : String(e)) +
-        "). Files over 150 MB or 10 minutes need WebM or MP4 audio.",
+      "This browser has no WebCodecs audio decoder for streaming large files.",
     );
   }
-  const supported = await AudioDecoder.isConfigSupported({
-    codec: index.codec,
-    sampleRate: index.sampleRate,
-    numberOfChannels: index.channels,
-    description: index.description,
-  });
-  if (!supported.supported)
-    throw Error("This browser cannot decode " + index.codec + " audio.");
-  return new StreamReader(blob, index, rate);
+  const context = new OfflineAudioContext(2, 1, rate);
+  return bufferReader(await context.decodeAudioData(await blob.arrayBuffer()));
 }
