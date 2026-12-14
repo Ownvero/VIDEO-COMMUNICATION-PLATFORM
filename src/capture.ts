@@ -6,6 +6,7 @@ import type { Project, Source, Tracks } from "./contracts.ts";
 export type Mode = "Screen" | "Screen + camera" | "Camera" | "Audio";
 export type CaptureOptions = {
   mode: Mode;
+  codec: "auto" | "vp9";
   separate: boolean;
   markup: boolean;
   cleanupMic: boolean;
@@ -23,6 +24,7 @@ export type CaptureOptions = {
 };
 export const initial: CaptureOptions = {
   mode: "Screen",
+  codec: "auto",
   separate: false,
   markup: false,
   cleanupMic: true,
@@ -50,6 +52,12 @@ export function mimeFor(audio = false, mp4 = false) {
         ]
       : ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
   return options.find((option) => MediaRecorder.isTypeSupported(option)) ?? "";
+}
+const vp9 = "video/webm;codecs=vp9,opus";
+export function supportsVp9() {
+  return (
+    typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(vp9)
+  );
 }
 export function release(stream?: MediaStream | null) {
   stream?.getTracks().forEach((t) => t.stop());
@@ -158,7 +166,11 @@ export async function record(
   const audio = o.mode === "Audio",
     display = o.mode.startsWith("Screen"),
     webcam = o.mode.includes("camera") || o.mode === "Camera";
-  const mime = mimeFor(audio);
+  if (!audio && o.codec === "vp9" && !supportsVp9())
+    throw Error(
+      "VP9 recording is unavailable. Select Automatic in Recording settings.",
+    );
+  const mime = !audio && o.codec === "vp9" ? vp9 : mimeFor(audio);
   if (!navigator.mediaDevices || !mime)
     throw Error(
       "Recording requires a supported browser on HTTPS or localhost.",
@@ -373,7 +385,7 @@ export async function record(
         timeStyle: "short",
       });
     function channel(stream: MediaStream, name: string) {
-      const format = mimeFor(!stream.getVideoTracks().length);
+      const format = stream.getVideoTracks().length ? mime : mimeFor(true);
       if (!format)
         throw Error("Separate audio recording is unavailable in this browser.");
       // Frequent seek points keep visual analysis and scrubbing responsive.

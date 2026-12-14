@@ -22,6 +22,7 @@ import {
   release,
   initial,
   micConstraints,
+  supportsVp9,
   permissionError,
   type Preparation,
 } from "./capture.ts";
@@ -225,6 +226,29 @@ function Options({
             </select>
           </label>
         </div>
+        {o.mode !== "Audio" && (supportsVp9() || o.codec === "vp9") && (
+          <div className="recordFeature">
+            <label>
+              Video codec
+              <select
+                value={o.codec}
+                aria-describedby="codecHelp"
+                onChange={(e) =>
+                  change({ codec: e.target.value as CaptureOptions["codec"] })
+                }
+              >
+                <option value="auto">Automatic</option>
+                <option value="vp9" disabled={!supportsVp9()}>
+                  VP9 · WebM
+                </option>
+              </select>
+            </label>
+            <small id="codecHelp">
+              If recording skips frames, try VP9 or lower the resolution. CPU
+              use varies by device. Check a short take before a long session.
+            </small>
+          </div>
+        )}
         {o.mode !== "Audio" && (
           <div className="recordFeature">
             <label className="check">
@@ -768,6 +792,7 @@ export function Recorder({
             <small>
               {o.mode !== "Audio" && o.height + "p · " + o.fps + " fps"}
               {o.mode === "Audio" && "Microphone"}
+              {o.mode !== "Audio" && o.codec === "vp9" && " · VP9"}
               {o.countdown > 0 && " · " + o.countdown + "s delay"}
               {o.mode !== "Audio" && o.markup && " · Markup"}
             </small>

@@ -4,6 +4,8 @@
 
 Choose **Screen**, **Screen + camera**, **Camera** or **Audio** in the library. Open **Recording settings** to choose devices, request shared audio, set a countdown and add speaker notes. **Test selected devices** lets you check a camera preview and microphone meter. This opens the selected devices until you stop previewing or leave settings. Noise reduction, automatic gain and echo cancellation are requests to the browser. Resolution and frame rate depend on the source, browser and available processing power.
 
+**Video codec** appears for video modes when the browser supports VP9 and Opus recording in WebM. **Automatic** retains the previous codec selection, preferring VP8 with Opus when available. **VP9 · WebM** applies to the main video and any separate camera, leaving standalone audio selection unchanged. Try a short take and check the result in Studio on the intended machine. CPU use and hardware acceleration vary by codec, browser and device. Lower resolution or frame rate when the encoder cannot keep up.
+
 The device list refreshes when the browser reports a change. If a selected camera or microphone disappears, reconnect it or choose another device. Ownvero keeps the selection explicit so the recording does not silently switch to an unintended input.
 
 For a screen demo, close private windows, silence notifications and choose the smallest suitable source in the browser picker. Share a different tab or window from the recorder to keep your notes, controls and preview out of the recording. Shared audio is optional and some browsers or picker choices supply none. Watch for the warning and check the individual meters. Use headphones to reduce feedback.

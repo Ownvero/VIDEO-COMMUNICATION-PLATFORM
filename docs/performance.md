@@ -12,6 +12,7 @@ npx playwright install chromium
 npm run build
 node scripts/soak.mjs --seconds 15
 node scripts/soak.mjs --seconds 15 --recover
+node scripts/soak.mjs --seconds 15 --codec vp9 --probe
 ```
 
 Set `OWNVERO_CHROMIUM=/path/to/chromium` to select an installed browser for this harness and avoid downloading Playwright’s Chromium build.
@@ -24,6 +25,8 @@ node scripts/soak.mjs --seconds 7200 --height 1080 --fps 30 > two-hour.json
 ```
 
 - Duration is required in whole seconds from 5 to 86,400. Supported heights are 720 and 1080 at 16:9. Frame rates are 24, 30 and 60. Defaults are 720p and 30 fps.
+- `--codec vp9` selects the optional VP9 control in Recording settings. The default is `auto`. Use `--software` to pass Chromium `--disable-gpu` for comparison. It does not certify which encoder ran.
+- `--probe` requires FFmpeg and FFprobe on PATH. After playback it downloads Studio’s editable project into the throwaway profile, checks the OVR1 payload length, compares both FFprobe packet counts with the IndexedDB block counts, checks dimensions and an explicit VP9 selection, and decodes both tracks with FFmpeg and `-xerror`. The measurement excludes this verification from recording CPU and memory samples. Allow space for the additional archive. A partial recovery tail can fail strict decoding.
 - The initial disk check budgets 1.1 MB per second for media, twice that amount plus 1 GiB for the temporary filesystem, and one media allocation plus 128 MiB against the [browser storage estimate](https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/estimate). For two hours, allow more than 17 GB of free space and 8.1 GB of available browser quota. Estimates are approximate. During capture the harness checks both at least every five seconds under normal scheduling. It aborts below 1 GiB free disk or 128 MiB browser quota remaining.
 - A normal run clicks Start and Stop, waits for Studio and reads the persisted recording. With `--recover`, the test closes the recording tab without Stop, immediately opens the library in a new tab and clicks Recover. Chromium releases the recorder’s Web Lock when the original tab closes. The last in-flight fragment can be lost. In recovery mode the block counter reports incomplete trailing bytes separately. Normal completion rejects any incomplete trailing block. Both runs reload the library and play the saved project near the beginning and near the end.
 - A nonzero exit indicates a failed check, browser problem, unsupported format, cancellation or insufficient storage. The acceptance checks require stored bytes to match catalogue size, audio and video blocks, correct dimensions, advancing playback after reopening and at least the requested duration minus one second on both encoded tracks. Recovery allows 2.5 seconds of tail loss. The temporary profile, media and local service are removed at normal exit, including handled failures. A forced process kill can leave a temporary directory.

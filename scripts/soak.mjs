@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
-import { access, mkdtemp, rm, statfs } from "node:fs/promises";
+import { access, mkdtemp, open, rm, statfs } from "node:fs/promises";
 import { tmpdir, cpus, platform, release, totalmem } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -18,6 +18,9 @@ const { values } = parseArgs({
     height: { type: "string", default: "720" },
     fps: { type: "string", default: "30" },
     recover: { type: "boolean", default: false },
+    probe: { type: "boolean", default: false },
+    codec: { type: "string", default: "auto" },
+    software: { type: "boolean", default: false },
   },
 });
 const seconds = Number(values.seconds),
@@ -28,10 +31,11 @@ if (
   seconds < 5 ||
   seconds > 86400 ||
   ![720, 1080].includes(height) ||
+  !["auto", "vp9"].includes(values.codec) ||
   ![24, 30, 60].includes(fps)
 ) {
   throw new Error(
-    "Usage: node scripts/soak.mjs --seconds 15 [--recover] [--height 720|1080] [--fps 24|30|60]. Duration must be 5–86400 whole seconds.",
+    "Usage: node scripts/soak.mjs --seconds 15 [--recover] [--probe] [--codec auto|vp9] [--software] [--height 720|1080] [--fps 24|30|60]. Duration must be 5–86400 whole seconds.",
   );
 }
 const MiB = 1024 ** 2;
@@ -340,6 +344,76 @@ async function verifyStudio(page) {
   return total;
 }
 
+// Ask Studio for its real editable archive. This harness records exactly one
+// source, so FFmpeg can read the entire WebM directly after the OVR1 manifest.
+async function probeArchive(page, saved, signal) {
+  await button(page, "Export").click();
+  const downloading = page.waitForEvent("download", { timeout: 120000 });
+  await button(page, "Editable project").click();
+  const path = await (await downloading).path();
+  const file = await open(path, "r");
+  let offset;
+  try {
+    const prefix = Buffer.alloc(8);
+    assert.equal((await file.read(prefix)).bytesRead, 8);
+    assert.equal(prefix.toString("ascii", 0, 4), "OVR1");
+    offset = 8 + prefix.readUInt32BE(4);
+    assert.equal((await file.stat()).size - offset, saved.bytes);
+  } finally {
+    await file.close();
+  }
+  const args = [
+    "-v",
+    "error",
+    "-skip_initial_bytes",
+    String(offset),
+    "-f",
+    "matroska",
+  ];
+  const { stdout } = await run(
+    "ffprobe",
+    [
+      ...args,
+      "-count_packets",
+      "-show_entries",
+      "stream=codec_name,codec_type,width,height,nb_read_packets",
+      "-of",
+      "json",
+      path,
+    ],
+    { signal },
+  );
+  const { streams } = JSON.parse(stdout);
+  const video = streams.find((s) => s.codec_type === "video");
+  const audio = streams.find((s) => s.codec_type === "audio");
+  assert.equal(streams.length, 2);
+  if (values.codec === "vp9") assert.equal(video.codec_name, "vp9");
+  assert.equal(video.width, saved.width);
+  assert.equal(video.height, saved.height);
+  assert.equal(Number(video.nb_read_packets), saved.video.count);
+  assert.equal(Number(audio.nb_read_packets), saved.audio.count);
+  await run(
+    "ffmpeg",
+    [
+      ...args,
+      "-xerror",
+      "-threads",
+      "2",
+      "-i",
+      path,
+      "-map",
+      "0:v",
+      "-map",
+      "0:a",
+      "-f",
+      "null",
+      "-",
+    ],
+    { signal },
+  );
+  return { streams, decoded: true };
+}
+
 async function measure(dir, origin, context, signal) {
   const cdp = await context.browser().newBrowserCDPSession();
   const errors = [];
@@ -366,6 +440,8 @@ async function measure(dir, origin, context, signal) {
   const before = await capacity(page, dir, true);
   await page.getByLabel("Recording mode").selectOption("Screen");
   await button(page, "Recording settings").click();
+  if (values.codec !== "auto")
+    await page.getByLabel("Video codec").selectOption(values.codec);
   await page.getByLabel("Resolution").selectOption(String(height));
   await page.getByLabel("Frame rate").selectOption(String(fps));
   await page.getByLabel("Request shared audio").check();
@@ -430,12 +506,16 @@ async function measure(dir, origin, context, signal) {
   );
   const finalizeMs = round(clock() - stopped);
   const saved = await studio.evaluate(inspectSaved, values.recover);
+  if (values.codec === "vp9") assert.match(saved.mime, /vp9/);
   assert.equal(saved.height, height);
   assert.equal(saved.width, (height * 16) / 9);
   await studio.reload();
   await studio.locator("article .open").click();
   const replaySeconds = await verifyStudio(studio);
   const after = await capacity(studio, dir, false);
+  const archive = values.probe
+    ? await probeArchive(studio, saved, signal)
+    : undefined;
   assert.deepEqual(errors, []);
   const report = {
     device: {
@@ -445,7 +525,15 @@ async function measure(dir, origin, context, signal) {
       node: process.version,
       chromium: context.browser().version(),
     },
-    requested: { seconds, height, fps, recover: values.recover },
+    requested: {
+      seconds,
+      height,
+      fps,
+      recover: values.recover,
+      codec: values.codec,
+      software: values.software,
+      probe: values.probe,
+    },
     timing: {
       loadMs,
       recordingUiMs,
@@ -455,6 +543,7 @@ async function measure(dir, origin, context, signal) {
     },
     recording,
     saved,
+    archive,
     resources: {
       samples: observations,
       chromiumCpuPercentOneCore: round(
@@ -509,7 +598,11 @@ try {
     headless: true,
     executablePath: process.env.OWNVERO_CHROMIUM || undefined,
     serviceWorkers: "block",
-    args: ["--use-fake-device-for-media-stream", "--mute-audio"],
+    args: [
+      "--use-fake-device-for-media-stream",
+      "--mute-audio",
+      ...(values.software ? ["--disable-gpu"] : []),
+    ],
   });
   await measure(dir, origin, context, controller.signal);
 } finally {

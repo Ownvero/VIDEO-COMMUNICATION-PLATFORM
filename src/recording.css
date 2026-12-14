@@ -11,11 +11,11 @@ dialog:has(.recordPreferences) {
   display: grid;
   gap: 6px;
 }
-.recordPreferences .recordFeature:has(:checked) {
+.recordPreferences .recordFeature:has(input:checked) {
   background: var(--highlight);
   border-color: var(--accent);
 }
-.recordPreferences .recordFeature small {
+.recordPreferences .recordFeature:has(input[type="checkbox"]) small {
   margin-left: 26px;
 }
 .recordPreferences textarea {
@@ -112,6 +112,12 @@ dialog.recordSession .captureFrame video {
   box-shadow: 0 0 0 1500px #080a1599;
   outline: 2px solid #ff826a;
   outline-offset: -2px;
+}
+/* The opaque recorder covers the full viewport. Blurring both the library
+   and the dialog backdrop wastes compositor time for every preview frame. */
+dialog.activeCapture.recordSession,
+dialog.activeCapture.recordSession::backdrop {
+  backdrop-filter: none;
 }
 dialog.activeCapture.recordSession {
   --frame-line: #ffffff24;

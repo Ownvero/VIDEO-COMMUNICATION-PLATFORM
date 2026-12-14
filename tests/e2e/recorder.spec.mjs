@@ -438,3 +438,49 @@ test("Low storage after startup stops safely and leaves a playable local project
   await click(page, "Open in Studio");
   await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
 });
+
+test("VP9 is an explicit recording choice and works with separate video and audio", async ({
+  page,
+}) => {
+  await setup(page);
+  await click(page, "Microphone");
+  await click(page, "Recording settings");
+  const supported = await page.evaluate(() =>
+    MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus"),
+  );
+  const codec = page.getByLabel("Video codec");
+  if (!supported) {
+    await expect(codec).toHaveCount(0);
+    test
+      .info()
+      .annotations.push({
+        type: "capability",
+        description: "VP9/Opus recording unavailable",
+      });
+    return;
+  }
+  await expect(codec).toHaveValue("auto");
+  await codec.selectOption("vp9");
+  await page.getByLabel("Record separate tracks").check();
+  await click(page, "Done");
+  await click(page, "Start recording");
+  await expect.poll(async () => (await persisted(page)).pending.length).toBe(2);
+  await page.keyboard.press("Alt+s");
+  await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
+  const { projects } = await persisted(page);
+  expect(projects).toHaveLength(1);
+  const [video, mic] = projects[0].sources;
+  expect(video.mime).toMatch(/^video\/webm;codecs=vp9/);
+  expect(mic.mime).toMatch(/^audio\//);
+  expect(video.tracks.mic).toBe(mic.id);
+  await click(page, "Play");
+  await expect
+    .poll(async () =>
+      Number(
+        await page
+          .getByRole("slider", { name: "Playhead", exact: true })
+          .inputValue(),
+      ),
+    )
+    .toBeGreaterThan(0.1);
+});
