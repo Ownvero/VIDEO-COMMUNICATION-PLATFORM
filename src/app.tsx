@@ -65,6 +65,7 @@ import {
 import type { Pending, Folder as Collection } from "./store.ts";
 import { bytes, duration, fmt, project, id } from "./model.ts";
 import { lessons, practice, walkthrough } from "./lessons.ts";
+import { forgetLive, resumeLive } from "./liveUpload.ts";
 import "./workspace.css";
 const pages = [
   "Library",
@@ -162,6 +163,14 @@ function App() {
       window.removeEventListener("focus", refresh);
     };
   }, [current, busy]);
+  // Opt-in staging continues after a reload or when the network returns.
+  useEffect(() => {
+    if (extension) return;
+    const resume = () => void resumeLive().catch(() => {});
+    resume();
+    window.addEventListener("online", resume);
+    return () => window.removeEventListener("online", resume);
+  }, []);
   useEffect(() => {
     palette.current
       ?.querySelectorAll("button")
@@ -612,6 +621,7 @@ function App() {
                         confirm("Permanently delete these local fragments?")
                       ) {
                         await discard(s);
+                        void forgetLive([s.id]).catch(() => {});
                         refresh();
                       }
                     })
@@ -833,6 +843,9 @@ function App() {
                                           )
                                         ) {
                                           await erase(p);
+                                          void forgetLive(
+                                            p.sources.map((s) => s.id),
+                                          ).catch(() => {});
                                           refresh();
                                         }
                                       })

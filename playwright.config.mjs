@@ -3,6 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const port = 4398;
+// Workers load this file again. Inherit the directory the server received.
+process.env.OWNVERO_E2E_DATA ??= mkdtempSync(join(tmpdir(), "ownvero-e2e-"));
 const url = "http://127.0.0.1:" + port;
 export default defineConfig({
   testDir: "tests",
@@ -32,7 +34,7 @@ export default defineConfig({
     url: url + "/healthz",
     env: {
       PORT: String(port),
-      DATA_DIR: mkdtempSync(join(tmpdir(), "ownvero-e2e-")),
+      DATA_DIR: process.env.OWNVERO_E2E_DATA,
     },
   },
   reporter: "list",

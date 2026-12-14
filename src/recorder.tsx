@@ -37,8 +37,12 @@ import {
   Slider,
   errorText,
   useEscapeError,
+  extension,
 } from "./ui.tsx";
+import { nativeStudio } from "./runtime.ts";
 const modes: Mode[] = ["Screen", "Screen + camera", "Camera", "Audio"];
+// Only the web Studio has a same-origin publishing server.
+const canStage = !extension && !nativeStudio;
 function Options({
   o,
   change,
@@ -214,6 +218,24 @@ function Options({
             <small>
               Choose a region and cover private details before recording. Draw
               and highlight live in the preview.
+            </small>
+          </div>
+        )}
+        {canStage && (
+          <div className="recordFeature">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={o.liveUpload}
+                onChange={(e) => change({ liveUpload: e.target.checked })}
+              />
+              Upload to this server while recording
+            </label>
+            <small>
+              Off by default. Sends each second to this Ownvero server as a
+              private staging copy so sharing starts sooner. Nobody can view it
+              until you publish from Share. Discarding the take deletes it.
+              Requires publishing access. Separate tracks are not staged.
             </small>
           </div>
         )}
@@ -432,6 +454,7 @@ function Active({ session, script }: { session: Session; script: string }) {
     [speed, rate] = useState(20),
     [stopped, stop] = useState(false),
     [warning, warn] = useState(""),
+    [staging, report] = useState(""),
     [resolution, setResolution] = useState("");
   const video = useRef<HTMLVideoElement>(null),
     notes = useRef<HTMLDivElement>(null);
@@ -455,6 +478,7 @@ function Active({ session, script }: { session: Session; script: string }) {
     const interval = window.setInterval(() => {
       show(session.elapsed());
       warn(session.interrupted());
+      report(session.staging?.() ?? "");
       if (notes.current && scroll && !paused && !stopped)
         notes.current.scrollTop += speed / 10;
     }, 100);
@@ -526,6 +550,11 @@ function Active({ session, script }: { session: Session; script: string }) {
               {session.separate ? " · Separate tracks" : ""}
             </small>
           </div>
+          {staging && (
+            <small className="stagingStatus" role="status">
+              {staging}
+            </small>
+          )}
           {(warning || session.warning) && (
             <p className="hint" role="status">
               {warning || session.warning}
@@ -736,6 +765,7 @@ export function Recorder({
               {o.mode === "Audio" && "Microphone"}
               {o.countdown > 0 && " · " + o.countdown + "s delay"}
               {o.mode !== "Audio" && o.markup && " · Markup"}
+              {o.liveUpload && " · Private staging upload"}
             </small>
           </div>
         </div>

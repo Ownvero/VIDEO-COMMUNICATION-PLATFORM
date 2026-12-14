@@ -14,10 +14,12 @@ import {
 } from "./review.mjs";
 import { connect } from "./database.mjs";
 import { mkdirSync } from "node:fs";
-import { statfs, rm } from "node:fs/promises";
+import { statfs } from "node:fs/promises";
 import { resolve } from "node:path";
 import { check, randomId, digest, protect, verify } from "./auth.mjs";
-import { append, clean, publication, validateFile } from "./media.mjs";
+import { clean, publication } from "./media.mjs";
+import { ensureMedia, FileMedia, S3Media } from "./objects.mjs";
+import { ensureStaging, Staging } from "./staging.mjs";
 
 const absent = [404, "Not found."];
 const day = 86400000;
@@ -66,12 +68,37 @@ export class Store {
     mkdirSync(this.media, { recursive: true, mode: 0o700 });
     this.busy = new Set();
     this.streams = new Map();
+    this.files = new FileMedia(this.media);
+    this.objects = options.objectStore
+      ? new S3Media(this.media, options.objectStore, this)
+      : null;
+    this.staging = new Staging(this);
   }
   async open() {
     this.db = await connect(this.options);
     this.query = this.db.query;
     this.atomic = this.db.atomic;
+    const postgres = !!this.options.postgres;
     await this.atomic(ensureReviews);
+    await this.atomic((query) => ensureMedia(query, postgres));
+    await this.atomic((query) => ensureStaging(query, postgres));
+  }
+  // Recordings published before object storage was enabled stay on disk.
+  async backend(id) {
+    const state = await this.query(
+      "SELECT * FROM media_objects WHERE upload=?",
+    ).get(id);
+    if (!state) return { media: this.files };
+    check(
+      this.objects,
+      503,
+      "Object storage is not configured for this recording.",
+    );
+    return { media: this.objects, state };
+  }
+  async stream(row, start, end) {
+    const { media, state } = await this.backend(row.id);
+    return media.open(row, start, end, state);
   }
   async audit(user, event, id, query = this.query) {
     await query("INSERT INTO audit VALUES(?,?,?,?,?)").run(
@@ -87,9 +114,6 @@ export class Store {
     return await this.query(
       "SELECT * FROM audit WHERE workspace=? ORDER BY created DESC LIMIT 200",
     ).all(user.workspace);
-  }
-  path(id) {
-    return resolve(this.media, id + ".bin");
   }
   async space(bytes) {
     const stats = await statfs(this.media);
@@ -130,7 +154,7 @@ export class Store {
   }
   async create(user, info, key, passphrase, seed) {
     const password = passphrase ? await protect(passphrase) : null;
-    await this.space(info.size);
+    await this.space((this.objects ?? this.files).local(info.size));
     return await this.atomic(async (query) => {
       const { used } = await query(
         "SELECT coalesce(sum(size),0) AS used FROM uploads WHERE workspace=?",
@@ -159,6 +183,10 @@ export class Store {
         Date.now(),
         key ?? null,
       );
+      if (this.objects)
+        await query(
+          "INSERT INTO media_objects(upload,location) VALUES(?,?)",
+        ).run(id, this.objects.location(id));
       await initializeReview(query, id, seed);
       await this.audit(user, "upload.created", id, query);
       return { id, offset: 0 };
@@ -200,7 +228,8 @@ export class Store {
         "Invalid part size.",
       );
       await this.space(bytes.length);
-      await append(this.path(id), offset, bytes);
+      const { media, state } = await this.backend(id);
+      await media.write(upload, offset, bytes, state);
       await this.query(
         'UPDATE uploads SET "offset"=?, touched=? WHERE id=?',
       ).run(offset + bytes.length, Date.now(), id);
@@ -212,7 +241,8 @@ export class Store {
       const row = await this.owned(user, id);
       if (row.token) return present(await this.find(row.token));
       check(row.size === row.offset, 409, "Missing upload parts.");
-      await validateFile(this.path(id), row);
+      const { media, state } = await this.backend(id);
+      await media.seal(row, state);
       return await this.atomic(async (query) => {
         const now = Date.now();
         row.expiresAt = row.ttl ? now + row.ttl * 1000 : null;
@@ -385,10 +415,13 @@ export class Store {
   }
   async purge(id) {
     try {
-      await rm(this.path(id), { force: true });
+      const { media, state } = await this.backend(id);
+      await media.purge(id, state);
       await this.query("DELETE FROM purge WHERE id=?").run(id);
     } catch {
-      console.warn("Media deletion deferred. Check data permissions.");
+      console.warn(
+        "Media deletion deferred. Check data permissions and object storage.",
+      );
     }
   }
   async sweep() {
@@ -412,6 +445,7 @@ export class Store {
           "retention.deleted",
         );
     }
+    await this.staging.sweep(now);
     await this.query("DELETE FROM audit WHERE created<?").run(now - 90 * day);
   }
 }

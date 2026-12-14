@@ -64,6 +64,10 @@ export async function append(source: Source, blob: Blob) {
   });
   Object.assign(source, next);
 }
+export const fragment = (source: string, index: number) =>
+  transaction<Blob | undefined>(["chunks"], false, (t) =>
+    t("chunks").get([source, index]),
+  );
 export async function media(s: Source) {
   const chunks = await transaction<Blob[]>(["chunks"], false, (t) =>
     t("chunks").getAll(range(s.id)),

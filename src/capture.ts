@@ -2,6 +2,7 @@ import { append, inspect, playable, save, saveEdit } from "./store.ts";
 import { compositor, type Selection, type Board } from "./captureMarkup.ts";
 import { id, project, cut } from "./model.ts";
 import type { Project, Source, Tracks } from "./contracts.ts";
+import { startLive } from "./liveUpload.ts";
 export type Mode = "Screen" | "Screen + camera" | "Camera" | "Audio";
 export type CaptureOptions = {
   mode: Mode;
@@ -19,6 +20,7 @@ export type CaptureOptions = {
   shape: "Circle" | "Square";
   size: number;
   position: "Top left" | "Top right" | "Bottom left" | "Bottom right";
+  liveUpload: boolean;
 };
 export const initial: CaptureOptions = {
   mode: "Screen",
@@ -36,6 +38,7 @@ export const initial: CaptureOptions = {
   shape: "Circle",
   size: 22,
   position: "Bottom right",
+  liveUpload: false,
 };
 export function mimeFor(audio = false, mp4 = false) {
   if (!("MediaRecorder" in window)) return "";
@@ -145,6 +148,7 @@ export type Session = {
   done: Promise<Project>;
   level: () => number;
   warning: string;
+  staging?: () => string;
 };
 export async function record(
   o: CaptureOptions,
@@ -423,6 +427,8 @@ export async function record(
       attach("mic", devices?.getAudioTracks()[0], "Microphone");
       attach("system", shared, "Shared audio");
     }
+    // Opt-in private staging of the combined take while it records.
+    const live = o.liveUpload && !separate ? startLive(main.source) : undefined;
     const markers: number[] = [];
     let takeStart = 0;
     const rec = main.recorder;
@@ -451,6 +457,7 @@ export async function record(
                 if (failure) return;
                 source.duration = t;
                 await append(source, e.data);
+                if (source === main.source) live?.push();
                 if (
                   source.chunks % 8 === 0 &&
                   (await remaining()) < 16 * 1024 * 1024
@@ -513,6 +520,7 @@ export async function record(
         p.edit = cut(original, 0, takeStart);
         await saveEdit(p, [original]);
       } else await save(p);
+      void live?.finish();
       return p;
     });
     // A paused take may have no new fragments for hours. Browser locks are
@@ -574,6 +582,7 @@ export async function record(
           });
         }
       },
+      staging: live?.status,
       warning:
         display && o.system && !screen?.getAudioTracks().length
           ? "No shared audio was supplied by this source."
