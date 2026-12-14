@@ -746,11 +746,14 @@ export function Recorder({
             </label>
             {o.mode !== "Audio" && (
               <button
-                aria-label="Microphone"
                 aria-pressed={o.mic}
                 onClick={() => change({ mic: !o.mic })}
               >
-                {o.mic ? <Mic /> : <MicOff />}Mic {o.mic ? "on" : "off"}
+                {o.mic ? <Mic /> : <MicOff />}
+                <span>
+                  Microphone{" "}
+                  <span aria-hidden="true">{o.mic ? "on" : "off"}</span>
+                </span>
               </button>
             )}
             <Icon label="Recording settings" onClick={() => open(true)}>
@@ -772,7 +775,7 @@ export function Recorder({
         </div>
         <button
           className="tourLaunch"
-          aria-label="Try Smart edit"
+          aria-describedby="walkthroughDuration"
           onClick={tour}
         >
           <span>
@@ -780,7 +783,9 @@ export function Recorder({
           </span>
           <span>
             <strong>Try Smart edit</strong>
-            <small>16-second walkthrough</small>
+            <small id="walkthroughDuration" aria-hidden="true">
+              16-second walkthrough
+            </small>
           </span>
           <ArrowUpRight />
         </button>

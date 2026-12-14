@@ -65,6 +65,7 @@ async function envelope(s: Source) {
   return path;
 }
 const Film = memo(function Film({
+  clipNumber,
   clip: c,
   s,
   images,
@@ -72,6 +73,7 @@ const Film = memo(function Film({
   trackDuration,
   trackDelay,
 }: {
+  clipNumber: number;
   clip: Clip;
   s: Source;
   images?: string[];
@@ -111,7 +113,11 @@ const Film = memo(function Film({
             );
           })}
         <b>
-          {s.name} · {fmt(c.end - c.start, true)}
+          Clip {clipNumber}
+          <span aria-hidden="true" id={"film-" + clipNumber}>
+            {" · "}
+            {s.name} · {fmt(c.end - c.start, true)}
+          </span>
         </b>
       </div>
       <div className="wave">
@@ -300,7 +306,7 @@ export function Timeline({
             >
               <button
                 className="clip"
-                aria-label={"Clip " + (i + 1)}
+                aria-describedby={"film-" + (i + 1)}
                 aria-pressed={index === i}
                 draggable={clips.length > 1}
                 onDragStart={(e) => {
@@ -339,6 +345,7 @@ export function Timeline({
                 }}
               >
                 <Film
+                  clipNumber={i + 1}
                   clip={c}
                   s={get(c.source)}
                   images={strips[c.source]}

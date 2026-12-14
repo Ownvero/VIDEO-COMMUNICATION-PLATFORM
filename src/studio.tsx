@@ -277,7 +277,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
   const setCues = (c: Cue[]) => change({ ...edit, cues: c });
   const file = useRef<HTMLInputElement>(null);
   return (
-    <aside className="inspector stack">
+    <aside className="inspector stack" aria-label="Inspector">
       <div className="tabs">
         {["Canvas", "Captions", "Notes"].map((n) => (
           <button aria-pressed={n === tab} onClick={() => select(n)} key={n}>
@@ -1131,6 +1131,7 @@ export function Studio({
   return (
     <div className="studio">
       <header className="row">
+        <h1 className="srOnly">Studio · {p.title}</h1>
         <Icon
           label="Back to library"
           onClick={() => {
@@ -1228,9 +1229,9 @@ export function Studio({
         </div>
       )}
       <div className="desk">
-        <aside className="media stack">
+        <aside className="media stack" aria-label="Project media">
           <div className="between">
-            <h3>Media</h3>
+            <h2>Media</h2>
             <Icon
               label="Import clip"
               disabled={busy}
@@ -1346,7 +1347,7 @@ export function Studio({
             it.
           </small>
         </aside>
-        <section className="stage">
+        <main className="stage" aria-label="Preview">
           <div className="canvasWrap">
             <canvas
               aria-label="Video preview"
@@ -1414,10 +1415,10 @@ export function Studio({
               <Image />
             </Icon>
           </div>
-        </section>
+        </main>
         <Inspector {...{ p, update, change, jump, time }} />
       </div>
-      <section className="timeline">
+      <section className="timeline" aria-label="Timeline">
         <div className="row toolbar">
           <button
             disabled={

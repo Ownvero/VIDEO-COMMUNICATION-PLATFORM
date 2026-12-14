@@ -413,13 +413,17 @@ function App() {
             return (
               <button
                 key={n}
-                aria-label={n}
+                aria-describedby={n === "Library" ? "librarySize" : undefined}
                 aria-current={page === n ? "page" : undefined}
                 onClick={() => navigate(n)}
               >
                 <Glyph />
                 {n}
-                {n === "Library" && <span>{active.length}</span>}
+                {n === "Library" && (
+                  <span aria-hidden="true" id="librarySize">
+                    {active.length}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -494,12 +498,12 @@ function App() {
         <header className="between">
           <button
             className="command"
-            aria-label="Quick actions"
+            aria-keyshortcuts="Control+k Meta+k"
             onClick={command}
           >
             <Search />
             Quick actions{" "}
-            <kbd>
+            <kbd aria-hidden="true">
               {/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}
             </kbd>
           </button>
