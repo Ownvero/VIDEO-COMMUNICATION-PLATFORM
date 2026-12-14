@@ -15,7 +15,7 @@ Press **M** in Studio to add a chapter at the playhead. Open **Guide** to work t
 
 **Export guide** opens a review of the current draft. Check every picture, title and instruction. The image uses Studio framing and masks, including overlays and any visible camera picture. Exclude sensitive images individually. Recheck the pictures and pins after any changes to framing or timing. Download HTML for an offline, printable checklist with embedded pictures or Markdown for text and timestamps. Save the guide separately to keep your edits in Studio. Neither export includes raw media or private project notes.
 
-Sharing video is a separate action. **Include chapter titles and times** starts off. Review and edit those public titles in Share. Step instructions and guide pins stay in the project. Captions can be distributed separately or burned into the picture, so check both choices.
+Sharing video is a separate action. **Include chapter titles and times** starts off. Review and edit the titles your audience will see in Share. Step instructions and guide pins stay in the project. Captions can be distributed separately or burned into the picture, so check both choices.
 
 ## Explore the editing tools
 
@@ -26,7 +26,13 @@ In the web or extension library, open **Practice projects**. On a phone, use **Q
 3. Open **Style your canvas**. Choose a style, change the aspect ratio and adjust padding. Use the bookmark to keep one design in this browser profile. It saves the frame, colours, ratio and caption appearance. Your words, masks and source video stay separate.
 4. With the video paused, choose **Zoom to a point** next to the player and click a detail. Studio adds four editable keyframes to ease in, hold and ease out. Scrub back to preview the move. Leave a gap of at least 0.4 seconds between existing keys.
 5. Try **Edit your captions**. Click a caption on the timeline to jump to it, open **Captions** to change the words, and choose a style with **Burn into video** enabled. Export SRT or VTT to keep the words separate. **Cut this section** removes the matching part of the timeline.
-6. Choose **Edit history** to restore one of the last 40 edits. Undo and the current timeline persist together. Redo lasts only for the open editing session. Restoring a timeline does not change project notes or remove imported media.
+6. Open **Edit history**, name the cut and choose **Save version**. Studio keeps up to 50 named versions alongside the last 40 edits. **Restore** creates an undo step. Project notes and imported media stay in place. Wait for **Saved locally** before leaving. Redo lasts only for the open editing session.
+
+### Review the transcript
+
+Use **Captions → Import SRT or VTT** or, on a configured web server, **Generate captions**. Review the timed draft and any low-confidence words before applying it. **Search transcript** finds matching captions. Select a timestamp to check the audio, correct the text or adjust the start and end in seconds. **Cut this section** removes the corresponding video and audio as well as the caption.
+
+In **Notes**, use **Find an answer** to locate matching excerpts. Under **Draft from transcript**, choose **Summary**, **Meeting notes** or **Action items** and click **Append draft**. Check quotations and assignments before circulating them. See [local transcription and draft review](transcription.md) for model setup and limitations.
 
 ## Prepare a real recording
 
@@ -34,7 +40,7 @@ Use **Import** or drop one or more files into the library. A single file opens i
 
 Choose **Draw privacy mask** and drag over the video. A mask follows the unzoomed source coordinates across every clip. Adjust the sliders under Canvas. Review every scene and listen for private details. A mask added in Studio is reversible. Raw filmstrip thumbnails, project copies and individual source files can still show the original. To cover a fixed area before the main track is stored, use the [recording controls](recording.md).
 
-For a new cut, a missing file or sound that arrives late, see [versions, media relinking and track offsets](versions.md).
+To update a file, use **Media → Relink source**. A healthy original remains available for undo and saved versions. If the media is missing, **Reconnect all versions** repairs every reference. Use **Canvas → Linked tracks → Track timing** to align the microphone, shared audio and camera. A positive value delays that track. Review trim boundaries after changing sync. See [versions, media relinking and track offsets](versions.md) for recovery steps.
 
 ### Balance the audio
 
@@ -44,21 +50,45 @@ In browser or extension Studio, set the microphone, shared audio and master leve
 - **Compressor** reduces loud peaks with a 3:1 ratio. Start at −18 dB and listen to the loudest passage. Both effects use the same gain for left and right to preserve stereo placement.
 - **Measure loudness** scans the edited timeline locally, including cuts, volume, fades and dynamics. It needs at least 400 ms of audible material. Select a target, then choose **Normalise mix**. The meter uses BS.1770 K-weighting and gated, overlapping 400 ms blocks. The gain is capped at +24 dB and leaves 1 dB of sample headroom. Intersample peaks and codec changes can still affect playback levels.
 
-The gain is a saved edit. Remeasure after changing the cut or levels. Adjusting the gate or compressor clears the previous normalisation. Undo or **Reset audio processing** restores the unprocessed mix without changing the source. Preview and real-time WebM/MP4 use a local AudioWorklet on HTTPS or localhost. WAV, frame-by-frame movies and local transcription process the mix in windows. The native Mac editor keeps its existing volume and fade controls.
+The gain is a saved edit. Remeasure after changing the cut or levels. Adjusting the gate or compressor clears the previous normalisation. **Undo** reverses the last edit. **Reset audio processing** removes the effects and normalisation while retaining the volume and fade settings. Preview and real-time WebM/MP4 use a local AudioWorklet on HTTPS or localhost. WAV, frame-by-frame movies and local transcription process the mix in windows. The native Mac editor keeps its existing volume and fade controls.
 
 ### Choose an export
 
 **Precise MP4** or **Precise WebM** renders each frame through WebCodecs. Choose a size up to 3840 × 2160, frame rate (24, 30 or 60 fps) and quality. Check the encoder and size estimate before starting. MP4 uses H.264 and prefers AAC. If AAC is unavailable it can carry Opus, which some older players cannot open. WebM uses VP9 or VP8 with Opus. Large sources above 150 MiB or ten minutes need supported streaming decoders. If an audio input cannot be decoded, Studio asks before omitting **all** sound. Cancel to check the source or try a standard export.
 
-Keep the tab open while the job runs. Editing can continue during export. The browser needs enough site storage for temporary files, and a second copy of the final file may be needed in Downloads. Studio checks the result before downloading. If a job is interrupted, reopen Studio in the same browser profile to start it again. Check the downloaded movie, especially cuts, levels and privacy masks.
+Browser export duration depends on the codecs, container and available storage. The [recorded benchmark](evidence/export.json) includes a ten-minute 720p30 MP4 with all 18,000 frames. For a large export, enable site storage and leave space for both temporary output and the download. When the browser reports its quota, Studio requires the estimate plus 256 MiB free. The memory fallback is limited to 128 MiB.
 
-**WebM** and standard **MP4** render edits in real time. Playback and encoder delays can alter timing across cuts. In Chrome or Edge export the final movie with Studio in the foreground. Format availability depends on the browser. In native Mac Studio, **Export → MP4** uses the local encoder for edits up to five minutes, 1080p and 24 fps, 24 inputs, 500 clips and 1 GiB of used source files. Unchanged MP4s can be saved directly. To continue elsewhere, export **Editable project** and import that private file in browser Studio. Check the rendered file before publishing.
+Keep the tab open while a precise export runs. You can continue editing without changing the cut already rendering. Studio checks the result before downloading. Use **Save again** while the completed job remains available.
+
+If the tab closes during rendering, reopen Ownvero in the same browser profile and find the interrupted job under **Exports**. **Export again** renders from the first frame using the saved cut and preset. Earlier releases saved only job settings. Those retries and retries after a cancellation or failure use the latest saved project. Read the job message and check the downloaded movie, especially cuts, levels and privacy masks.
+
+**WebM** and standard **MP4** render edits in real time. Playback and encoder delays can alter timing across cuts. In Chrome or Edge export the final movie with Studio in the foreground. Format availability depends on the browser. In native Mac Studio, **Export → MP4** uses the local encoder for edits up to five minutes, 1080p and 24 fps, 24 inputs, 500 clips and 1 GiB of used source files. Unchanged MP4s can be saved directly. Use browser Studio for WebM and separate camera tracks.
+
+**WAV** exports stereo audio at 44.1 kHz with a 4 GiB file limit. **GIF** is available for timelines up to 30 seconds. **Editable project** creates a private archive with every original file and named version. Keep this backup separate from the rendered movie you share.
 
 ## Organize and review
 
 Use **Select recordings** to move a group into a folder, archive them or move them to the bin. Remove a folder to return its contents to the library root. Archive and Bin keep the local files. Permanent deletion removes local project media. Revoke shared copies separately.
 
-Press ⌘K or Ctrl+K to find a page, folder or project. Use the arrows and Enter to open a result. Search recordings also matches notes, tags, guide steps and transcript words. For an existing publication open **Shared links**. Edit the title, message, chapters, downloads or comment access while keeping the same link. Reactions use one choice per browser cookie. Viewer names are self-reported. Only publish a reviewed video and a transcript you intend to distribute.
+Press ⌘K or Ctrl+K to find a page, folder or project. Use the arrows and Enter to open a result. Search recordings also matches notes, tags, guide steps and transcript words. Add comma-separated tags under **Notes**.
+
+## Publish from web Studio
+
+Check the finished video, including any burned-in captions. In **Share → Who can watch**, choose an audience before publishing.
+
+| Audience | Who can view |
+| --- | --- |
+| Unlisted | Anyone with the link and optional password. This is the default. |
+| Private | Signed-in members of the publishing workspace. Available with configured workspace access. |
+| Public | Anyone can find the video in the public library, read the discussion and embed the player. |
+
+Set **Link expires** and **Show download button**. Hiding the button cannot prevent a viewer from saving playable media. **Include searchable transcript** shares caption text separately from any captions already visible in the video. Review the chapter titles and select **Publish link**.
+
+Keep the tab visible during upload. Reopen **Share** to resume a staged upload with its original settings. If the project has changed, discard the unfinished upload before publishing a new cut. If you closed the window during finalisation, check **Shared links** first.
+
+In **Shared links**, select **Edit shared link** to change the title, message, chapters, download button or comment access. Under **Brand and call to action**, enter a brand name, button label and HTTPS destination. **Copy embed code** is available for public links. To change the audience, revoke the old link and publish again. Revocation deletes the shared copy and its feedback.
+
+When counting is enabled, opens include repeat reads. Playback starts, finishes and action clicks count once each per review page load and exclude embedded players. These totals cannot identify unique viewers. Reactions use one choice per browser cookie. See [sharing and access controls](api.md) for roles, limits and retention.
 
 ## Ask for a decision
 
