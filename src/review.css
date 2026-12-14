@@ -1366,3 +1366,34 @@ form.reviewEdit small {
 .directoryVideo strong {
   font-size: 16px;
 }
+
+.directoryNav {
+  margin-bottom: 16px;
+}
+.reviewBrand {
+  font-size: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  margin-right: 8px;
+}
+.shareAppearance {
+  padding: 12px 15px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.shareAppearance summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.shareAppearance > div {
+  margin-top: 12px;
+}
+.review .reviewActionLink {
+  margin-top: 16px;
+  padding: 12px 18px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,186 @@
+import { test, expect } from "@playwright/test";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { config, randomId } from "../../server/auth.mjs";
+import { start } from "../../server/index.mjs";
+
+const click = (page, name) =>
+  page.getByRole("button", { name, exact: true }).click();
+const headers = { "X-Ownvero": "1" };
+
+async function importVideo(page) {
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles("tests/native-fixture.mp4");
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toBeEnabled();
+  await click(page, "Share");
+}
+
+test("publish a listed video, brand the viewer, count playback, embed across origins and revoke", async ({
+  page,
+  browser,
+}) => {
+  const frameHost = createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end("<!doctype html><title>Another origin</title>");
+  });
+  frameHost.listen(0, "127.0.0.1");
+  await once(frameHost, "listening");
+  const guest = await browser.newPage({
+    viewport: { width: 320, height: 700 },
+  });
+  let token;
+  try {
+    await page.goto("/");
+    await importVideo(page);
+    await expect(page.getByLabel("Who can watch")).toHaveValue("unlisted");
+    await page.getByLabel("Who can watch").selectOption("public");
+    await click(page, "Publish link");
+    const url = await page.getByLabel("Share URL").inputValue();
+    token = url.split("/").pop();
+    await page.goto(url);
+    await click(page, "Edit shared link");
+    await page.getByLabel("Published title").fill("New features");
+    await page.getByText("Brand and call to action").click();
+    await page.getByLabel("Brand name").fill("Studio & Co");
+    await page.getByLabel("Button label").fill("Book a demo");
+    await page.getByLabel("Destination URL").fill("https://example.org/demo");
+    await click(page, "Save changes");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await guest.goto(new URL("/public", url).href);
+    await guest.getByLabel("Filter loaded videos").fill("Studio & Co");
+    await guest.getByRole("link", { name: /New features/ }).click();
+    await expect(guest.getByText("Studio & Co", { exact: true })).toBeVisible();
+    const action = guest.getByRole("link", { name: "Book a demo" });
+    await expect(action).toHaveAttribute("href", "https://example.org/demo");
+    expect(
+      await guest.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(320);
+    const player = guest.locator("video");
+    await player.evaluate(async (v) => {
+      v.muted = true;
+      await v.play();
+      v.pause();
+      await v.play();
+    });
+    await expect.poll(() => player.evaluate((v) => v.ended)).toBe(true);
+    // Keep the external destination entirely off the network.
+    await guest
+      .context()
+      .route("https://example.org/demo", (route) =>
+        route.fulfill({ body: "Booked" }),
+      );
+    const popup = guest.waitForEvent("popup");
+    await action.click();
+    await (await popup).close();
+    await expect
+      .poll(async () => {
+        const links = await (await page.request.get("/api/shares")).json();
+        return links.find((link) => link.token === token).playback;
+      })
+      .toEqual({ plays: 1, finishes: 1, clicks: 1 });
+    await page.goto("/");
+    await click(page, "Shared links");
+    const item = page
+      .locator(".managedLink")
+      .filter({ hasText: "New features" });
+    await expect(
+      item.getByRole("button", { name: "Copy embed code" }),
+    ).toBeVisible();
+    await guest.goto("http://127.0.0.1:" + frameHost.address().port);
+    await guest.evaluate(
+      (src) => {
+        const iframe = document.createElement("iframe");
+        iframe.src = src;
+        document.body.append(iframe);
+      },
+      new URL("/embed/" + token, url).href,
+    );
+    const frame = guest.frameLocator("iframe");
+    await expect(
+      frame.getByRole("link", { name: /Studio & Co/ }),
+    ).toBeVisible();
+    await expect
+      .poll(() => frame.locator("video").evaluate((v) => v.readyState))
+      .toBeGreaterThanOrEqual(1);
+    await expect(frame.locator("button,form,script")).toHaveCount(0);
+    page.once("dialog", (dialog) => dialog.accept());
+    await item.getByRole("button", { name: "Revoke link" }).click();
+    await expect(item).toHaveCount(0);
+    await guest.reload();
+    expect(
+      (await guest.goto(new URL("/embed/" + token, url).href)).status(),
+    ).toBe(404);
+    token = null;
+  } finally {
+    if (token) await page.request.delete("/api/shares/" + token, { headers });
+    frameHost.close();
+    await guest.close();
+  }
+});
+
+test("a workspace video requires a team session before playback and remains absent from the public library", async ({
+  page,
+  browser,
+}) => {
+  const data = await mkdtemp(join(tmpdir(), "ownvero-team-e2e-"));
+  const path = join(data, "workspaces");
+  const keys = [randomId(), randomId()];
+  await writeFile(
+    path,
+    JSON.stringify(
+      keys.map((key, i) => ({
+        key,
+        workspace: "design",
+        actor: "member" + i,
+        role: "publisher",
+      })),
+    ),
+  );
+  const server = await start(
+    config({ PORT: "0", DATA_DIR: data, WORKSPACES_FILE: path }),
+  );
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const guest = await browser.newPage();
+  try {
+    await page.goto(origin);
+    await importVideo(page);
+    await page.getByLabel("Publishing key").fill(keys[0]);
+    await click(page, "Sign in to workspace");
+    await page.getByLabel("Who can watch").selectOption("team");
+    await click(page, "Publish link");
+    const url = await page.getByLabel("Share URL").inputValue();
+    await guest.goto(origin + "/public");
+    await expect(
+      guest.getByText("No videos have been published here yet."),
+    ).toBeVisible();
+    await guest.goto(url);
+    await expect(guest.locator("video")).toHaveCount(0);
+    await guest.getByLabel("Workspace key").fill(keys[1]);
+    await click(guest, "Sign in to workspace");
+    await expect
+      .poll(() => guest.locator("video").evaluate((v) => v.readyState))
+      .toBeGreaterThanOrEqual(1);
+    await expect(
+      guest.getByRole("button", { name: "Edit shared link" }),
+    ).toHaveCount(0);
+    await guest.goto(origin + "/team");
+    await expect(guest.locator(".directoryVideo")).toHaveAttribute("href", url);
+    await guest.request.delete(origin + "/api/session", { headers });
+    await guest.goto(url);
+    await expect(guest.getByLabel("Workspace key")).toBeVisible();
+  } finally {
+    await guest.close();
+    const closed = once(server, "close");
+    server.close();
+    await closed;
+    await server.closedDatabase;
+    await rm(data, { recursive: true, force: true });
+  }
+});

@@ -8,7 +8,7 @@ Successful JSON operations return HTTP 200. Errors return `{"error":"…"}`. Han
 
 | Method and path | Input and result |
 | --- | --- |
-| GET /api/session | Returns `{authorized}` plus `actor`, `role` and `workspace` when authenticated. |
+| GET /api/session | Returns `{authorized,teamAccess}` plus `actor`, `role` and `workspace` when authenticated. |
 | POST /api/session | Send `{key}` to establish a 12-hour HttpOnly cookie. Returns current identity. |
 | DELETE /api/session | Invalidates the current session. Loopback without configured keys remains open to local users. |
 | GET /api/audit | Owner only. Latest 200 workspace events with actor, time, event name and hashed object identifier. |
@@ -37,7 +37,25 @@ An example Publication for the WebM fixture in tests follows.
 }
 ```
 
-Supply an optional `password` of 8–256 characters over HTTPS. Omitted or empty passwords create unlisted links. Omit expiry or send 0 to use server retention. Positive `expiresIn` values count seconds from finalization and respect the server cap. Responses use Unix milliseconds for timestamps. Titles allow 256 characters, cues allow 8,192 characters each, and the complete publication metadata must fit 2 MiB. Accepts up to 20,000 cues, 24 hours and 20 GiB per upload. Use audio or video MP4 or WebM. Verify playback in target browsers before sending a link. Duration and cue content come from the publisher.
+### Who can watch
+
+Choose **Share → Who can watch** in Studio. In the API set the optional `audience` field on the initial Publication. The audience forms part of the idempotency check. To change it, revoke and publish again. This avoids exposing an existing discussion or a previously circulated URL.
+
+| Audience | Visibility and access |
+| --- | --- |
+| `unlisted` (default) | Excluded from both directories. Anyone who has the URL and any required password can watch. Supply an optional `password` of 8–256 characters over HTTPS. |
+| `team` | Available only when workspace credentials are configured and GET `/api/session` returns `teamAccess: true`. Only members signed into the publishing workspace may view, discuss, react or play media. Other publishers in the workspace gain no management rights. Use a separate key per member. |
+| `public` | Anyone can find and watch the video, read its discussion and embed the player. This applies across workspaces on this server. Publish only content cleared for public distribution. |
+
+Public and team publications reject passwords. A team link requires a valid session even when the token is known. Requests without that session return 403 and a different workspace receives 404. Old links stay unlisted. The new tables are additive. A team-only upload also has an unrecognised password format for older servers so after a rollback the server still blocks unauthenticated playback.
+
+From **Shared links**, open **Public library** (`/public`) or **Workspace library** (`/team`). GET `/api/library/public` and GET `/api/library/team` return `{items,next}` ordered by most recent publication. Supply `?offset=` with the returned non-null next value for another 50 items. Each item includes only the title, token, brand, publication time and duration. The team directory requires a workspace session.
+
+**Copy embed code** on a public link gives an iframe for `/embed/{token}`. The script-free native player shows optional captions, a link to the review page and any configured call to action. Expiry and revocation apply on each request. A reverse proxy must preserve the embed route’s CSP and allow framing there only. Keep `X-Frame-Options: DENY` and `frame-ancestors 'none'` on the app and other pages.
+
+### Limits
+
+Omit expiry or send 0 to use server retention. Positive `expiresIn` values count seconds from finalization and respect the server cap. Responses use Unix milliseconds for timestamps. Titles allow 256 characters, cues allow 8,192 characters each, and the complete publication metadata must fit 2 MiB. Accepts up to 20,000 cues, 24 hours and 20 GiB per upload. Use audio or video MP4 or WebM. Verify playback in target browsers before sending a link. Duration and cue content come from the publisher.
 
 ## Viewer access and review
 
@@ -48,6 +66,7 @@ Paths below are relative to `/api/shares/{token}`. Treat the token as confidenti
 | GET (no suffix) | Returns Share metadata. Increments the optional anonymous opens counter, including refreshes and API reads. |
 | POST /unlock | Send `{password}` after a 401, then repeat the original GET. Returns `{unlocked:true}` and a link-scoped HttpOnly cookie for a protected link. |
 | GET or HEAD /media | 200 for the file or 206 for one byte range. Supports open-ended and suffix ranges. Append `?download=1` for an attachment if enabled. Disabling the button cannot prevent copying a stream. |
+| GET or HEAD /captions | WebVTT cues under the same viewer access controls as media. |
 | GET /comments | Chronological Discussion records. |
 | POST /comments | Send `{author,body,time,parent?}`. Use seconds within the recording. Set parent to a root comment ID for a reply. Returns the comment. Display names are unverified. |
 | PATCH /comments/{id} | Send `{resolved:true}` or `{resolved:false}` for a root comment. Requires management permission as well as viewer access. |
@@ -78,7 +97,11 @@ Send the full settings object to PATCH `/api/shares/{token}` as the original pub
 
 The body is limited to 64 KiB. Titles allow 256 characters and descriptions allow 1,500. Supply at most 80 chapters with titles of up to 120 characters and strictly increasing times in seconds from zero to just before the end. The response contains the revised Share. A stale revision returns 409. Reload settings before retrying. Disabling comments preserves existing threads and prevents new comments and replies with 403. A settings update preserves the URL, original media, captions, password and expiry. The audit event is `share.updated`.
 
+In **Edit shared link → Brand and call to action**, set a display name and optional HTTPS button. PATCH accepts `brand` (up to 64 characters) and `action` such as `{"label":"Book a meeting","url":"https://example.org/calendar"}`. Labels allow up to 60 characters and URLs up to 2,048. Usernames and passwords in URLs are rejected. Links open without a referrer. Omitted fields keep existing values. Send an empty brand or a null action to clear them.
+
 ## Feedback and aggregate activity
+
+With counting enabled, POST `/api/shares/{token}/event` takes `{"event":"play"}`, `"finish"` or `"click"` under the same viewer controls and a separate limit of 300 events per minute per socket peer. GET `/api/shares` includes publisher-only `playback` totals (`plays`, `finishes`, `clicks`). The review page sends each event at most once per page load at playback start, media end or action click. Reloads, seeks and client-submitted events can affect totals. Embedded playback is excluded. No viewer identifier or additional cookie is used. Set `COUNT_VIEWS=0` to stop counting opens and events. Existing totals remain stored until revocation or expiry cleanup.
 
 POST `/api/shares/{token}/reaction` with `{"reaction":"helpful"}`, `"love"` or `"idea"` as the reaction value. Use `{"reaction":null}` to clear it. Protected links require viewer access. Responses contain the selected reaction. Reactions and discussion writes share a limit of 60 requests per minute. Each recording accepts up to 10,000 reactions.
 

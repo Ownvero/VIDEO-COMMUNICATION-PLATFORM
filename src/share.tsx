@@ -74,12 +74,29 @@ import {
 import type { Annotated as Discussion } from "./reviewPlayer.tsx";
 import { MapPin } from "lucide-react";
 const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-function Gate({ children }: { children: React.ReactNode }) {
+type Audience = NonNullable<Publication["audience"]>;
+const audiences = {
+  unlisted: "Unlisted",
+  public: "Public",
+  team: "Workspace only",
+};
+function Gate({
+  children,
+  onTeam,
+}: {
+  children: React.ReactNode;
+  onTeam?: (enabled: boolean) => void;
+}) {
   const { error, run } = useEscapeError();
   const [key, set] = useState(""),
     [authorized, allow] = useState<boolean>();
-  const status = async () =>
-    allow((await api<{ authorized: boolean }>("session")).authorized);
+  const status = async () => {
+    const session = await api<{ authorized: boolean; teamAccess: boolean }>(
+      "session",
+    );
+    onTeam?.(session.teamAccess);
+    allow(session.authorized);
+  };
   useEffect(() => {
     run(status);
   }, []);
@@ -111,7 +128,7 @@ function Gate({ children }: { children: React.ReactNode }) {
           </label>
           <button className="primary">
             <Unlock />
-            Sign in to publish
+            Sign in to workspace
           </button>
         </form>
       ) : error ? (
@@ -122,7 +139,13 @@ function Gate({ children }: { children: React.ReactNode }) {
     </div>
   );
 }
-type Upload = { id: string; file: Blob; title: string; updated: number };
+type Upload = {
+  id: string;
+  file: Blob;
+  title: string;
+  updated: number;
+  audience?: Audience;
+};
 async function send(
   p: Project,
   job: Upload,
@@ -188,6 +211,8 @@ async function send(
   }
 }
 export function Publish({ p, close }: { p: Project; close: () => void }) {
+  const [team, enableTeam] = useState(false);
+  const [audience, chooseAudience] = useState<Audience>("unlisted");
   const [password, protect] = useState(""),
     [expiry, expire] = useState(0),
     [download, enable] = useState(false),
@@ -239,6 +264,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             chapters?: Chapter[];
             requestReview?: string | null;
           } = {
+            audience,
             ...review.request,
             ...(withChapters ? { chapters } : {}),
             title: p.title,
@@ -256,7 +282,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             meta,
             signal,
           );
-          job = { id, file, title: p.title, updated: p.updated };
+          job = { id, file, title: p.title, updated: p.updated, audience };
           try {
             await put("uploads", p.id, job);
           } catch (e) {
@@ -280,7 +306,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
   };
   return (
     <Modal title={link ? "Link ready" : "Share video"} close={cancel}>
-      <Gate>
+      <Gate onTeam={enableTeam}>
         <div className="stack">
           {local && (
             <p className="hint">
@@ -325,7 +351,8 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             <>
               <p>
                 Resume the previous upload of “{pending.title}” with its
-                original edits and access settings.
+                original edits and access settings (
+                {audiences[pending.audience ?? "unlisted"]}).
               </p>
               {pending.updated !== p.updated ? (
                 <p className="hint">
@@ -375,23 +402,52 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                 {original(p)
                   ? "the original file, including embedded metadata"
                   : "a rendered copy of your edit"}{" "}
-                to <b>{location.host}</b>. Anyone with the link{" "}
-                {password ? "and password " : ""}can watch and comment.
+                to <b>{location.host}</b>.
               </p>
               <label>
-                <span>
-                  <Lock /> Password (optional)
-                </span>
-                <input
-                  placeholder="At least 8 characters"
-                  autoComplete="new-password"
-                  type="password"
-                  minLength={8}
-                  maxLength={256}
-                  value={password}
-                  onChange={(e) => protect(e.target.value)}
-                />
+                Who can watch
+                <select
+                  value={audience}
+                  onChange={(e) => chooseAudience(e.target.value as Audience)}
+                >
+                  <option value="unlisted">
+                    Unlisted · Anyone with the link
+                  </option>
+                  {team && (
+                    <option disabled={!!password} value="team">
+                      Private · Workspace only
+                    </option>
+                  )}
+                  <option disabled={!!password} value="public">
+                    Public · Listed and embeddable
+                  </option>
+                </select>
               </label>
+              <small>
+                {audience === "public"
+                  ? "Anyone can find this video in the public library, embed it and read comments."
+                  : audience === "team"
+                    ? "Only signed-in members of this workspace can find this video, watch and comment."
+                    : password
+                      ? "Viewers need the link and password. Clear the password to change the audience."
+                      : "Anyone with the link can watch and comment. The video stays out of shared directories."}
+              </small>
+              {audience === "unlisted" && (
+                <label>
+                  <span>
+                    <Lock /> Password (optional)
+                  </span>
+                  <input
+                    placeholder="At least 8 characters"
+                    autoComplete="new-password"
+                    type="password"
+                    minLength={8}
+                    maxLength={256}
+                    value={password}
+                    onChange={(e) => protect(e.target.value)}
+                  />
+                </label>
+              )}
               <label>
                 Link expires
                 <select
@@ -478,9 +534,20 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
   );
 }
 export function Links() {
+  const [team, enableTeam] = useState(false);
   return (
-    <Gate>
-      <LinkList />
+    <Gate onTeam={enableTeam}>
+      <nav aria-label="Video directories" className="row wrap directoryNav">
+        <a className="button" href="/public" target="_blank" rel="noreferrer">
+          Public library <ArrowUpRight />
+        </a>
+        {team && (
+          <a className="button" href="/team" target="_blank" rel="noreferrer">
+            Workspace library <ArrowUpRight />
+          </a>
+        )}
+      </nav>
+      <LinkList team={team} />
     </Gate>
   );
 }
@@ -493,6 +560,10 @@ const responses = [
 ] as const;
 type ResponseKind = (typeof responses)[number][0];
 type Review = Share & {
+  audience: Audience;
+  brand: string;
+  action: { label: string; url: string } | null;
+  countViews?: boolean;
   decision: Decision | null;
   revision: number;
   description: string;
@@ -505,6 +576,7 @@ type Review = Share & {
   audioOnly: boolean;
 };
 type Managed = Review & {
+  playback: { plays: number; finishes: number; clicks: number } | null;
   activity: Record<ResponseKind | "comments" | "open", number>;
   countViews: boolean;
 };
@@ -544,6 +616,9 @@ function ReviewEditor({
   requestNow?: boolean;
 }) {
   const review = useRequest(link.decision, requestNow);
+  const [brand, setBrand] = useState(link.brand);
+  const [label, setLabel] = useState(link.action?.label ?? "");
+  const [url, setUrl] = useState(link.action?.url ?? "");
   const [title, rename] = useState(link.title),
     [description, describe] = useState(link.description);
   const [allowComments, discuss] = useState(link.allowComments),
@@ -585,6 +660,11 @@ function ReviewEditor({
       try {
         const updated = await api<Review>("shares/" + link.token, "PATCH", {
           revision: link.revision,
+          brand: brand.trim(),
+          action:
+            label.trim() || url.trim()
+              ? { label: label.trim(), url: url.trim() }
+              : null,
           ...review.request,
           title,
           description,
@@ -625,6 +705,45 @@ function ReviewEditor({
           onChange={(e) => describe(e.target.value)}
         />
       </label>
+      <details className="shareAppearance">
+        <summary>Brand and call to action</summary>
+        <div className="stack">
+          <label>
+            Brand name
+            <input
+              placeholder="Ownvero"
+              value={brand}
+              maxLength={64}
+              onChange={(e) => setBrand(e.target.value)}
+            />
+          </label>
+          <label>
+            Button label
+            <input
+              placeholder="Book a demo"
+              value={label}
+              required={!!url.trim()}
+              maxLength={60}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+          </label>
+          <label>
+            Destination URL
+            <input
+              type="url"
+              placeholder="https://example.org/book"
+              value={url}
+              required={!!label.trim()}
+              maxLength={2048}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+          </label>
+          <small>
+            Use an HTTPS destination. Clear both button fields to remove the
+            link.
+          </small>
+        </div>
+      </details>
       <div className="stack tight">
         <div className="between">
           <strong>Chapters</strong>
@@ -744,7 +863,7 @@ function ReviewEditor({
     </form>
   );
 }
-function LinkList() {
+function LinkList({ team }: { team: boolean }) {
   const [links, set] = useState<Managed[]>(),
     [query, search] = useState(""),
     [onlyOpen, filter] = useState(false);
@@ -848,7 +967,7 @@ function LinkList() {
                   </>
                 ) : (
                   <>
-                    <Link2 /> Unlisted
+                    <Link2 /> {audiences[link.audience]}
                   </>
                 )}{" "}
                 · {fmt(link.duration)} ·{" "}
@@ -867,6 +986,12 @@ function LinkList() {
                 >
                   Request review
                 </button>
+              )}
+              {link.audience === "public" && (
+                <CopyText
+                  title="Copy embed code"
+                  value={`<iframe title="Video player" src="${location.origin}/embed/${link.token}" width="640" height="400" loading="lazy" allowfullscreen></iframe>`}
+                />
               )}
               <CopyText value={href(link.token)} />
               <Icon
@@ -911,6 +1036,24 @@ function LinkList() {
                 <Eye /> {link.views} open{link.views === 1 ? "" : "s"}
               </span>
             )}
+            {link.countViews && link.playback && (
+              <>
+                <span>
+                  <Play /> {link.playback.plays} start
+                  {link.playback.plays === 1 ? "" : "s"}
+                </span>
+                <span>
+                  <CheckCircle2 /> {link.playback.finishes} finish
+                  {link.playback.finishes === 1 ? "" : "es"}
+                </span>
+                {(link.action || !!link.playback.clicks) && (
+                  <span>
+                    <ArrowUpRight /> {link.playback.clicks} action click
+                    {link.playback.clicks === 1 ? "" : "s"}
+                  </span>
+                )}
+              </>
+            )}
             <span>
               <MessagesSquare /> {link.activity.comments} comment
               {link.activity.comments === 1 ? "" : "s"}
@@ -929,7 +1072,8 @@ function LinkList() {
       ))}
       {!!links?.length && (
         <small>
-          Opens count successful page and API reads, including repeats.
+          {links[0].countViews &&
+            "Opens include repeat API reads. Starts, finishes and action clicks count once each per page load and exclude embedded players. "}
           Reactions are anonymous.
         </small>
       )}
@@ -953,7 +1097,7 @@ function LinkList() {
           />
         </Modal>
       )}
-      {!local && (
+      {team && (
         <button
           onClick={() =>
             run(async () => {
@@ -1468,6 +1612,14 @@ function Watch({
   const [broken, fail] = useState("");
   const { error, run } = useEscapeError();
   const base = "shares/" + link.token;
+  const sent = useRef(new Set<string>());
+  function count(event: "play" | "finish" | "click") {
+    if (!link.countViews || sent.current.has(event)) return;
+    sent.current.add(event);
+    void api(base + "/event", "POST", { event }).catch(() =>
+      sent.current.delete(event),
+    );
+  }
   const guest = useState("");
   const [placing, place] = useState(false);
   const [draft, mark] = useState<DraftMark>();
@@ -1534,7 +1686,7 @@ function Watch({
       delay(false);
     } catch (e) {
       if (request !== lastRequest.current) return;
-      if (e instanceof HttpError && [401, 404].includes(e.status)) {
+      if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
         video.current?.pause();
         video.current?.removeAttribute("src");
         video.current?.load();
@@ -1733,7 +1885,13 @@ function Watch({
   return (
     <div className="review">
       <header className="reviewTop">
-        <Logo />
+        {link.brand ? (
+          <strong className="reviewBrand" title={link.brand}>
+            {link.brand}
+          </strong>
+        ) : (
+          <Logo />
+        )}
         <div className="row tight">
           <Icon
             className="desktopOnly"
@@ -1774,6 +1932,8 @@ function Watch({
                     "This media could not be loaded. Check your access and browser format support.",
                   )
                 }
+                onPlaying={() => count("play")}
+                onEnded={() => count("finish")}
                 onPlay={() => {
                   play(true);
                   place(false);
@@ -1980,7 +2140,7 @@ function Watch({
                 </>
               ) : (
                 <>
-                  <Link2 /> Unlisted
+                  <Link2 /> {audiences[link.audience]}
                 </>
               )}
               <span>·</span>
@@ -2024,6 +2184,17 @@ function Watch({
           <h1>{link.title}</h1>
           {link.description && (
             <p className="reviewDescription">{link.description}</p>
+          )}
+          {link.action && (
+            <a
+              className="button primary reviewActionLink"
+              href={link.action.url}
+              rel="noreferrer"
+              target="_blank"
+              onClick={() => count("click")}
+            >
+              {link.action.label} <ArrowUpRight />
+            </a>
           )}
           <Feedback share={link} onChange={(reaction) => amend({ reaction })} />
         </section>
@@ -2151,7 +2322,7 @@ function Watch({
 export function Viewer({ token }: { token: string }) {
   const base = "shares/" + token;
   const [share, set] = useState<Review>(),
-    [locked, lock] = useState(false),
+    [locked, lock] = useState<"team" | "password" | false>(false),
     [password, pass] = useState(""),
     [busy, work] = useState(false);
   const { error, run } = useEscapeError();
@@ -2161,10 +2332,14 @@ export function Viewer({ token }: { token: string }) {
       lock(false);
       pass("");
     } catch (e) {
-      if (e instanceof HttpError && e.status === 401) lock(true);
-      else if (e instanceof HttpError && e.status === 404)
-        throw Error("This link has expired, was revoked or is unavailable.");
-      else throw e;
+      if (e instanceof HttpError && e.status === 401) lock("password");
+      else if (e instanceof HttpError && e.status === 403) lock("team");
+      else if (e instanceof HttpError && e.status === 404) {
+        lock(false);
+        throw Error(
+          "This link has expired, was revoked or is unavailable to your account.",
+        );
+      } else throw e;
     }
   }
   useEffect(() => {
@@ -2186,7 +2361,10 @@ export function Viewer({ token }: { token: string }) {
               run(async () => {
                 work(true);
                 try {
-                  await api(base + "/unlock", "POST", { password });
+                  if (locked === "team")
+                    await api("session", "POST", { key: password });
+                  else await api(base + "/unlock", "POST", { password });
+                  pass("");
                   await open();
                 } finally {
                   work(false);
@@ -2198,13 +2376,17 @@ export function Viewer({ token }: { token: string }) {
               <Lock />
             </div>
             <h1>Private video</h1>
-            <p>Enter the password from the person who shared this recording.</p>
+            <p>
+              {locked === "team"
+                ? "Sign in with a key for the workspace that published this video."
+                : "Enter the password from the person who shared this recording."}
+            </p>
             <label>
-              Password
+              {locked === "team" ? "Workspace key" : "Password"}
               <input
                 type="password"
                 required
-                maxLength={256}
+                maxLength={locked === "team" ? undefined : 256}
                 value={password}
                 onChange={(e) => pass(e.target.value)}
               />
@@ -2212,7 +2394,11 @@ export function Viewer({ token }: { token: string }) {
             <Notice error={error} />
             <button className="primary" disabled={busy}>
               <Unlock />
-              {busy ? "Checking…" : "Unlock video"}
+              {busy
+                ? "Checking…"
+                : locked === "team"
+                  ? "Sign in to workspace"
+                  : "Unlock video"}
             </button>
           </form>
         ) : error ? (

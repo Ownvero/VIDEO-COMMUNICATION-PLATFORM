@@ -79,6 +79,7 @@ export type Project = {
   notes: string;
 };
 export type Publication = {
+  audience?: "unlisted" | "team" | "public";
   title: string;
   mime: string;
   size: number;
