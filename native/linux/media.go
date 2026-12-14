@@ -32,10 +32,11 @@ type TrackInfo struct {
 }
 
 type MediaInfo struct {
-	Path      string      `json:"path"`
-	Container string      `json:"container"`
-	Tracks    []TrackInfo `json:"tracks"`
-	Truncated bool        `json:"truncated"`
+	corrections []clusterCorrection
+	Path        string      `json:"path"`
+	Container   string      `json:"container"`
+	Tracks      []TrackInfo `json:"tracks"`
+	Truncated   bool        `json:"truncated"`
 }
 
 func (m *MediaInfo) Kind(kind string) []TrackInfo {
@@ -199,6 +200,13 @@ func inspectMatroska(path string, f *os.File) (*MediaInfo, error) {
 		switch uint32(id) {
 		case mkvTimecode:
 			cluster = int64(beUint(buf))
+			if scale == 1e6 && cluster >= pulseWrapMS {
+				pos, err := f.Seek(0, io.SeekCurrent)
+				if err != nil {
+					return nil, err
+				}
+				info.corrections = append(info.corrections, clusterCorrection{pos - int64(r.Buffered()+len(buf)), len(buf), cluster})
+			}
 		case mkvTimecodeSc:
 			scale = float64(beUint(buf))
 		case mkvTrackNumber, mkvTrackType, mkvCodecID, mkvPixelWidth, mkvPixelHeight:

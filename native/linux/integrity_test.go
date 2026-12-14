@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -295,5 +296,41 @@ func TestOnlyAShortSealedTailMayHaveNoNewAudioBlock(t *testing.T) {
 		if shortTailFrames(30, v[0], v[1], v[2]) != 0 {
 			t.Fatalf("empty audio accepted in an unsafe position: %v", v)
 		}
+	}
+}
+
+func TestPulseClockWrapRepairsOnlyStagedCopy(t *testing.T) {
+	j := &MediaInfo{Tracks: []TrackInfo{{Kind: "video", Last: 2.6}, {Kind: "audio", Codec: "flac", Samples: 21, First: 42949672.970, Last: 42949674.890}}, corrections: []clusterCorrection{{offset: 1, width: 5, value: pulseWrapMS + 10}}}
+	if err := j.correctPulseWrap(); err != nil || math.Abs(j.Tracks[1].First-0.01) > 0.000001 {
+		t.Fatal(err, j.Tracks)
+	}
+	dir := t.TempDir()
+	file := "seg-003-00000.mkv"
+	original := []byte{0xe7, 10, 0, 0, 0, 10, 0xff}
+	if err := os.WriteFile(filepath.Join(dir, file), original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(dir, "copy")
+	if err := stageSegment(dir, file, staged, j.corrections); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(staged)
+	if err != nil || !bytes.Equal(data, []byte{0xe7, 0, 0, 0, 0, 10, 0xff}) {
+		t.Fatal(err, data)
+	}
+	data, err = os.ReadFile(filepath.Join(dir, file))
+	if err != nil || !bytes.Equal(data, original) {
+		t.Fatal("original altered", err)
+	}
+	j.Tracks[1].First = 42949682.97
+	if j.correctPulseWrap() == nil {
+		t.Fatal("accepted unrelated invalid timeline")
+	}
+}
+
+func TestPulseClockCapturePolicy(t *testing.T) {
+	p := strings.Join(PartPipeline(PartSpec{FPS: 30, Encoder: encoders[2], Audio: []AudioInput{{Kind: "mic", Device: "default"}}}), " ")
+	if !strings.Contains(p, "provide-clock=false slave-method=re-timestamp") {
+		t.Fatal(p)
 	}
 }

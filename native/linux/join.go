@@ -120,6 +120,9 @@ func (g *Gst) checkSegment(dir, file string, closed bool, audioTracks int, tailL
 	if err != nil {
 		return nil, err
 	}
+	if err := info.correctPulseWrap(); err != nil {
+		return nil, err
+	}
 	v := info.Kind("video")
 	if len(v) != 1 || v[0].Codec != "h264" || v[0].Samples == 0 {
 		return nil, fmt.Errorf("expected one non-empty H.264 video track")
@@ -157,6 +160,9 @@ func (g *Gst) run(dir string, timeout time.Duration, args ...string) (string, er
 	cmd := exec.CommandContext(ctx, g.Launch, args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return string(out), ctx.Err()
+	}
 	if err == nil && strings.Contains(string(out), "ERROR:") {
 		err = errors.New("pipeline reported an error")
 	}
@@ -192,6 +198,7 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 	}
 	exp := expectation{fps: j.Request.FPS}
 	byPart := map[int]*partPlan{}
+	corrections := map[string][]clusterCorrection{}
 	var bytes int64
 	for i, f := range files {
 		seg := j.segment(f)
@@ -211,6 +218,12 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 		if err != nil {
 			report.Skipped[f] = err.Error()
 			continue
+		}
+		if len(info.corrections) > 0 {
+			corrections[f] = info.corrections
+			j.issue("%s had a wrapped PulseAudio timestamp, corrected only in a temporary copy and kept originals", f)
+			opt.KeepSegments = true
+			bytes += size
 		}
 		v := info.Kind("video")[0]
 		for idx, a := range info.Kind("audio") {
@@ -309,7 +322,7 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 			return report, err
 		}
 		for i, f := range p.files {
-			if err := os.Symlink(filepath.Join("..", "..", f), filepath.Join(sub, fmt.Sprintf("%06d.mkv", i))); err != nil {
+			if err := stageSegment(dir, f, filepath.Join(sub, fmt.Sprintf("%06d.mkv", i)), corrections[f]); err != nil {
 				return report, err
 			}
 		}
@@ -334,7 +347,14 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 	// pipeline from hanging stop or recovery. Segments are kept if it is reached.
 	limit := 5*time.Minute + 2*time.Duration(float64(exp.video)/float64(exp.fps)*float64(time.Second))
 	// Pass 1: video, copied. Its sample table tells where each part landed.
-	if out, err := g.run(dir, limit, VideoJoinPipeline(globs, len(j.Audio), exp.fps, videoOnly)...); err != nil {
+	videoArgs := VideoJoinPipeline(globs, len(j.Audio), exp.fps, videoOnly)
+	videoLimit := 30*time.Second + 2*time.Duration(float64(exp.video)/float64(exp.fps)*float64(time.Second))
+	out, err := g.run(dir, videoLimit, videoArgs...)
+	if errors.Is(err, context.DeadlineExceeded) {
+		j.issue("video join timed out, retrying once from original segments")
+		out, err = g.run(dir, videoLimit, videoArgs...)
+	}
+	if err != nil {
 		return report, fmt.Errorf("video join failed (%v): %s; segments kept", err, lastLine(out))
 	}
 	if err := normaliseVideoTicks(filepath.Join(dir, videoOnly), exp.fps, exp.video); err != nil {

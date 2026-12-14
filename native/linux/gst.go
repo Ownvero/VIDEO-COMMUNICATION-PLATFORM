@@ -176,9 +176,9 @@ func PartPipeline(s PartSpec) []string {
 			dev = " device=" + a.Device
 		}
 		// Lossless in segments: a single AAC encode happens on join, after pauses are aligned.
-		// No do-timestamp: the audio base class derives timestamps from the sample position and
-		// the capture latency, where arrival times would add scheduling jitter.
-		p += fmt.Sprintf(" pulsesrc%s provide-clock=false client-name=ownvero-%s ! capsfilter name=ov%s caps=audio/x-raw"+
+		// Timestamp against the pipeline clock with capture latency compensation.
+		// The default skew correction can wrap a 32-bit PulseAudio period counter.
+		p += fmt.Sprintf(" pulsesrc%s provide-clock=false slave-method=re-timestamp client-name=ownvero-%s ! capsfilter name=ov%s caps=audio/x-raw"+
 			" ! audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! flacenc ! queue max-size-time=3000000000 ! sm.audio_%d",
 			dev, a.Kind, a.Kind, i)
 	}
@@ -199,7 +199,7 @@ func VideoJoinPipeline(parts []string, audio, fps int, out string) []string {
 	// The source is constant frame rate. Quantise Matroska's millisecond PTS
 	// to integer frame ticks before remux. Otherwise a fractional final sample
 	// can fall outside the AAC/video edit list despite a correct MP4 sample count.
-	p := fmt.Sprintf("concat name=c ! h264parse ! mp4mux trak-timescale=%d movie-timescale=%d ! filesink location=%s", fps, fps, out)
+	p := fmt.Sprintf("concat name=c ! h264parse ! mp4mux trak-timescale=%d movie-timescale=%d ! filesink async=false location=%s", fps, fps, out)
 	for i, glob := range parts {
 		p += fmt.Sprintf(" splitmuxsrc location=%s name=s%d s%d.video_0 ! queue ! c.sink_%d", glob, i, i, i)
 		for a := 0; a < audio; a++ {
@@ -214,7 +214,7 @@ func VideoJoinPipeline(parts []string, audio, fps int, out string) []string {
 // capture timestamps, so output sample n is n/48000 s after the track's first buffer.
 func AudioDecodePipeline(glob string, track, audio int) []string {
 	p := fmt.Sprintf("splitmuxsrc location=%s name=s s.audio_%d ! queue ! flacparse ! flacdec ! audioconvert ! audioresample"+
-		" ! audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved ! audiorate skip-to-first=true ! fdsink fd=1 sync=false", glob, track)
+		" ! audio/x-raw,format=S16LE,rate=48000,channels=2,layout=interleaved ! audiorate skip-to-first=true ! fdsink fd=1 sync=false async=false", glob, track)
 	p += discard("s.video_0")
 	for a := 0; a < audio; a++ {
 		if a != track {
