@@ -32,9 +32,16 @@ The diagnostics sampled Linux `RssAnon` and Chromium `Runtime.getHeapUsage` abou
 
 ## Long exports
 
-The [60-minute release benchmark](evidence/rc3/export-60m.txt) ran revision `2e1e286` in an isolated checkout with Node 24.22.3, Chrome for Testing 160.0.8195.19 and FFmpeg 7.1.5. It reused the finished input from a [low-priority attempt](evidence/rc3/export-60m-low-priority.txt) stopped before the first progress marker during integration. That earlier attempt has no export result. The completed test retained the input SHA-256, exact harness diff and every source frame timestamp check. It produced all 86,400 frames and passed all three source and output timing windows.
+The release benchmarks ran revision `2e1e286` in isolated browser processes with Node 24.22.3, Chrome for Testing 160.0.8195.19 and FFmpeg 7.1.5. The hour test reused the finished input from a [low-priority attempt](evidence/rc3/export-60m-low-priority.txt) stopped before the first progress marker during integration. That earlier attempt has no export result. The completed test retained the input SHA-256, exact harness diff and every source frame timestamp check.
 
-As contention varied, aggregate renderer anonymous memory also varied. In the hour run the median rose from 147.94 MiB during 10–20% of elapsed browser time to 291.31 MiB during 90–100%. The final reading was 244.43 MiB. This comparison uses wall time across all renderers. The controlled diagnostic comparison above uses media progress and the largest single renderer. The hour test removes the per-packet I/O pattern but still shows changes in allocation rate, garbage collection and browser memory pools.
+| Input and log | Frames | Render s | Speed | Blob slices | Disk writes | Peak PSS MiB | Peak heap MiB | Max A/V ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [60 min 360p24](evidence/rc3/export-60m.txt) | 86,400 | 440.68 | 8.17× | 73 | 19 | 990.04 | 22.41 | 0.021 |
+| [30 min 360p24](evidence/rc3/export-30m.txt) | 43,200 | 138.20 | 13.02× | 41 | 10 | 909.15 | 17.47 | 0.021 |
+
+Both runs produced every expected frame. Across the six timing windows the largest source-relative placement errors were 1 ms for audio and 0 ms for video.
+
+As contention varied, aggregate renderer anonymous memory also varied. In the hour run the median rose from 147.94 MiB during 10–20% of elapsed browser time to 291.31 MiB during 90–100%. The final reading was 244.43 MiB. During the same elapsed-time ranges of the half-hour run, the medians were 196.08 and 222.40 MiB and the final reading was 192.30 MiB. These comparisons use wall time across all renderers. The controlled diagnostic comparison above uses media progress and the largest single renderer. The per-packet I/O pattern is absent in both release tests. Total process memory varies with the workload and the browser's allocation and collection behaviour.
 
 ## Reproduction and gates
 
