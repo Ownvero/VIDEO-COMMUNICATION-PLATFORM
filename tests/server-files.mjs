@@ -106,3 +106,37 @@ test("The release manifest only admits a single versioned Windows x64 installer"
     await assert.rejects(downloads(dir), /Unexpected release manifest/);
   }
 });
+
+test("Release manifest pins only one Linux recorder, alongside Windows", async (t) => {
+  const { downloads } = await import("../server/downloads.mjs");
+  const { createHash } = await import("node:crypto");
+  const dir = await mkdtemp(join(tmpdir(), "ownvero-native-assets-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bytes = Buffer.from("test download");
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const linux = "Ownvero-0.4.0-rc.3-linux-x64.tar.gz",
+    win = "Ownvero-0.4.0-rc.3-windows-x64-setup.exe";
+  const write = async (...names) => {
+    for (const name of names) await writeFile(join(dir, name), bytes);
+    await writeFile(
+      join(dir, "SHA256SUMS"),
+      names.map((n) => hash + "  " + n + "\n").join(""),
+    );
+  };
+  await write(win, linux);
+  const files = await downloads(dir);
+  assert.equal(files.get(linux).type, "application/gzip");
+  assert.equal(
+    files.get(win).type,
+    "application/vnd.microsoft.portable-executable",
+  );
+  for (const bad of [
+    linux.replace("rc.3", "rc.2"),
+    linux + ".bak",
+    "private.tar.gz",
+    linux.replace("0.4.0", "0.4.00"),
+  ]) {
+    await write(linux, bad);
+    await assert.rejects(downloads(dir), /Unexpected release manifest/);
+  }
+});

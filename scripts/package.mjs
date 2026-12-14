@@ -166,6 +166,7 @@ try {
     "src/audio.ts",
     "src/model.ts",
     "scripts/transcribe.mjs",
+    "scripts/whisper-models.mjs",
     "node_modules/postgres/package.json",
     "node_modules/postgres/UNLICENSE",
   ])
@@ -185,11 +186,14 @@ try {
     "audience",
     "storage",
     "whisperModels",
+    "whisperDetails",
+    "staging",
   ])
     await copy("server/" + name + ".mjs", web);
   for (const name of [
     "handoff",
     "install",
+    "import-media",
     "license",
     "mcp",
     "ownvero",
@@ -236,6 +240,8 @@ try {
     "performance",
     "protocol",
     "recording",
+    "rc3-audio",
+    "rc3-exports",
     "studio",
     "versions",
     "transcription",
@@ -341,6 +347,18 @@ command line tools and docs/transcription.md for optional local speech tools.
     )
       throw Error("Rebuild and verify the Windows installer before packaging.");
     assets.push(installer);
+  }
+  if (process.env.OWNVERO_INCLUDE_LINUX === "1") {
+    const archive = "Ownvero-" + pkg.version + "-linux-x64.tar.gz";
+    const bytes = await readFile(join(output, archive));
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    if (
+      bytes.readUInt16LE(0) !== 0x8b1f ||
+      (await readFile(join(output, archive + ".sha256"), "utf8")).trim() !==
+        sha + "  " + archive
+    )
+      throw Error("Build and verify the Linux archive before packaging.");
+    assets.push(archive);
   }
   const sums = [];
   for (const file of assets.sort())
