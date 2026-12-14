@@ -1,5 +1,5 @@
 import { duration, locate, quietSpans } from "./model.ts";
-import type { Project } from "./contracts.ts";
+import type { Project, Source } from "./contracts.ts";
 import {
   chooseMoves,
   chooseGaps,
@@ -10,6 +10,28 @@ import {
 } from "./smart.ts";
 import { decoded, type Deck } from "./render.ts";
 import { seek } from "./store.ts";
+import { audioInputs } from "./mixer.ts";
+
+// Both the inspector and Smart edit analyse the same source-clock windows.
+// Check every channel conservatively, even if a track is currently muted.
+export async function silenceReader(p: Project, source: Source) {
+  const inputs = audioInputs(p, source);
+  if (!inputs.length) return;
+  const buffers = await Promise.all(
+    inputs.map(({ source }) => decoded(source)),
+  );
+  const rate = buffers[0].sampleRate;
+  if (buffers.some((b) => b.sampleRate !== rate)) return;
+  const channels = buffers.flatMap((b) =>
+    Array.from({ length: b.numberOfChannels }, (_, k) => b.getChannelData(k)),
+  );
+  const offsets = buffers.flatMap((b, i) =>
+    Array(b.numberOfChannels).fill(Math.round(inputs[i].delay * rate)),
+  );
+  if (channels.length)
+    return (start: number, end: number) =>
+      quietSpans(channels, rate, start, end, offsets);
+}
 
 export async function inspectTimeline(
   p: Project,
@@ -59,32 +81,14 @@ export async function inspectTimeline(
   const ids = [...new Set(edit.clips.map((c) => c.source))];
   for (const [i, id] of ids.entries()) {
     signal.throwIfAborted();
-    const s = source(id);
-    const inputs = s.tracks
-      ? [s.tracks.mic, s.tracks.system].flatMap((k) => (k ? [source(k)] : []))
-      : [s];
-    if (inputs.some((a) => a.duration > 600 || a.bytes > 150 * 1024 ** 2)) {
-      limited = true;
-      continue;
-    }
     try {
-      if (!inputs.length) continue;
-      const buffers = await Promise.all(inputs.map(decoded));
-      const channels = buffers.flatMap((b) =>
-        Array.from({ length: b.numberOfChannels }, (_, k) =>
-          b.getChannelData(k),
-        ),
-      );
-      if (
-        !channels.length ||
-        buffers.some((b) => b.sampleRate !== buffers[0].sampleRate)
-      )
-        continue;
+      const gapsFor = await silenceReader(p, source(id));
+      if (!gapsFor) continue;
       hasAudio = true;
       let offset = 0;
       for (const c of edit.clips) {
         if (c.source === id) {
-          const a = quietSpans(channels, buffers[0].sampleRate, c.start, c.end);
+          const a = gapsFor(c.start, c.end);
           if (!a.some((g) => g.start <= c.start + 0.1 && g.end >= c.end - 0.12))
             for (const g of a)
               gaps.push({

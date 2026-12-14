@@ -20,3 +20,19 @@ Use **Export → Editable project** for a private backup. The file contains name
 For a recording with separate tracks, expand **Canvas → Linked tracks → Track timing**. Enter a whole number from −5000 to +5000 milliseconds and press Enter. A positive number delays a track. For example, if speech arrives 120 ms before the matching picture, enter **120** for the microphone. If the camera lags by 80 ms, enter **−80** for the camera.
 
 Timing is applied to each linked source before the timeline cuts. The setting applies to that role throughout the cut. Outside the available track duration, sound is silent and the camera overlay disappears. Moving a track can expose material from just before or after a trim. Check each boundary and regenerate captions as necessary. Preview and standard real-time export follow browser playback clocks. Use WAV or frame-by-frame export for deterministic mixdown. A fixed offset cannot correct accumulating clock drift.
+
+## Verification on Linux
+
+On 14 December 2026, Chromium 156 and the independent FFmpeg decoder reproduced these two-second reference cuts. The fixture uses the repository's red and blue test video and generated mono impulses. The acceptance limit for the decoded impulse times is 2.5 ms. These measurements cover deterministic edits, not a live device clock.
+
+| Export checked with FFprobe | Requested impulse positions | Measured by FFmpeg |
+| --- | --- | --- |
+| MP4 with H.264 and Opus, speech delayed 300 ms and shared audio advanced 250 ms | 0.550 s, 1.250 s | 0.550 s, 1.250 s |
+| WebM with VP9 and Opus, legacy job retried after replacing the microphone | 0.750 s, 1.500 s | 0.750 s, 1.500 s |
+
+The WAV samples matched the requested positions at 44.1 kHz. With a 500 ms camera delay, Chromium decoded the expected red camera over the blue screen at 1.2 s in the preview and exported MP4. The retry test also checks the old microphone impulse at 0.250 s is absent. To repeat after building the app, install FFmpeg on PATH and run the following commands.
+
+```sh
+node --experimental-strip-types --test tests/versions.mjs tests/track-time.mjs
+npm run test:e2e -- studio-versions
+```

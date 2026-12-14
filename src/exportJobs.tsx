@@ -1,3 +1,4 @@
+import { resolveSources } from "./relink.ts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Download, X, RotateCcw } from "lucide-react";
 import type { Project } from "./contracts.ts";
@@ -253,7 +254,14 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
                     return;
                   }
                   jobs.dismiss(j.id);
-                  jobs.start(j.original ?? project, j.preset, silent);
+                  const retry = j.original ?? {
+                    ...project,
+                    sources: resolveSources(
+                      project.sources,
+                      project.edit.trackOverrides,
+                    ),
+                  };
+                  jobs.start(retry, j.preset, silent);
                   open?.(project);
                 }}
               >

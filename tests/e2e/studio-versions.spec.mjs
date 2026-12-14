@@ -1,3 +1,4 @@
+import { spawnSync, execFileSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
@@ -117,6 +118,69 @@ test("a malicious clip reference in a saved version fails archive import atomica
   await expect(button(page, "Recover")).toHaveCount(0);
 });
 
+function verifyPulses(file, targets) {
+  if (
+    spawnSync("ffmpeg", ["-version"]).status !== 0 ||
+    spawnSync("ffprobe", ["-version"]).status !== 0
+  ) {
+    test
+      .info()
+      .annotations.push({
+        type: "capability",
+        description:
+          "FFmpeg and FFprobe unavailable for independent pulse check",
+      });
+    return;
+  }
+  const codecs = JSON.parse(
+    execFileSync("ffprobe", [
+      "-v",
+      "error",
+      "-show_entries",
+      "stream=codec_name,codec_type",
+      "-of",
+      "json",
+      file,
+    ]),
+  ).streams;
+  expect(codecs.map((s) => s.codec_type).sort()).toEqual(["audio", "video"]);
+  const pcm = execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-i",
+    file,
+    "-vn",
+    "-ac",
+    "1",
+    "-ar",
+    "48000",
+    "-f",
+    "f32le",
+    "-",
+  ]);
+  const measured = [];
+  for (const target of targets) {
+    let peak = 0,
+      at = 0;
+    const center = Math.round(target * 48000);
+    for (let i = center - 4800; i < center + 4800; i++) {
+      const v = Math.abs(pcm.readFloatLE(i * 4));
+      if (v > peak) {
+        peak = v;
+        at = i / 48000;
+      }
+    }
+    expect(peak).toBeGreaterThan(0.05);
+    expect(Math.abs(at - target)).toBeLessThanOrEqual(0.0025);
+    measured.push(at);
+  }
+  console.log(
+    "FFmpeg pulse positions (s)",
+    codecs.map((s) => s.codec_name),
+    measured,
+  );
+}
+
 function pulse(at) {
   const rate = 44100;
   const b = Buffer.alloc(44 + rate * 4);
@@ -225,7 +289,9 @@ test("independent microphone, system and camera shifts survive autosave and rend
   if (await button(page, "Precise MP4").isEnabled()) {
     const file = page.waitForEvent("download");
     await click(page, "Precise MP4");
-    const result = await readFile(await (await file).path());
+    const path = await (await file).path();
+    verifyPulses(path, [0.55, 1.25]);
+    const result = await readFile(path);
     const colours = await page.evaluate(async (data) => {
       const v = document.createElement("video");
       v.src = URL.createObjectURL(
@@ -360,4 +426,93 @@ test("reconnecting missing source fragments repairs saved versions and undo hist
   await click(page, "Play");
   await expect(button(page, "Pause")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("retrying an older interrupted job exports the relinked microphone without exposing prior speech", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await upload(page, await linkedArchive());
+  await expect(button(page, "Play")).toBeEnabled();
+  await click(page.locator(".asset").nth(2), "Relink source");
+  await page.getByLabel("Replacement file").setInputFiles({
+    name: "dub.wav",
+    mimeType: "audio/wav",
+    buffer: pulse(0.75),
+  });
+  await click(page, "Update current cut");
+  await expect(page.locator(".asset")).toHaveCount(5);
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open("ownvero");
+        request.onsuccess = () => {
+          const projects = request.result
+            .transaction("projects")
+            .objectStore("projects")
+            .getAll();
+          projects.onsuccess = () => {
+            const [p] = projects.result;
+            localStorage.setItem(
+              "ownvero.exports",
+              JSON.stringify([
+                {
+                  id: "prior",
+                  title: p.title,
+                  projectId: p.id,
+                  started: Date.now(),
+                  name: "retry.webm",
+                  preset: {
+                    container: "webm",
+                    height: 0,
+                    fps: 30,
+                    quality: "balanced",
+                  },
+                },
+              ]),
+            );
+            resolve();
+          };
+          projects.onerror = () => reject(projects.error);
+        };
+      }),
+  );
+  await page.reload();
+  await expect(page.locator(".exportJob")).toContainText(
+    "latest saved timeline",
+  );
+  const file = page.waitForEvent("download", { timeout: 18000 });
+  await click(page, "Export again");
+  const path = await (await file).path();
+  verifyPulses(path, [0.75, 1.5]);
+  const result = await readFile(path);
+  await expect(page.getByText("Checks passed")).toBeVisible();
+  const seen = await page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const audio = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(
+      bytes.buffer,
+    );
+    const pcm = audio.getChannelData(0);
+    return [0.25, 0.75, 1.5].map((at) => {
+      let peak = 0,
+        time = 0;
+      const center = at * 48000;
+      for (let i = center - 4800; i < center + 4800; i++) {
+        const v = Math.abs(pcm[i]);
+        if (v > peak) {
+          peak = v;
+          time = i / 48000;
+        }
+      }
+      return { peak, time };
+    });
+  }, result.toString("base64"));
+  expect(seen[0].peak).toBeLessThan(0.001);
+  for (const [row, t] of [
+    [seen[1], 0.75],
+    [seen[2], 1.5],
+  ]) {
+    expect(row.peak).toBeGreaterThan(0.05);
+    expect(Math.abs(row.time - t)).toBeLessThanOrEqual(0.0025);
+  }
 });

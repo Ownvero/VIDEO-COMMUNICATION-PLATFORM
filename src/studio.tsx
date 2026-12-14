@@ -1,6 +1,7 @@
 import { RelinkPanel } from "./relinkPanel.tsx";
 import { resolveSources } from "./relink.ts";
-import { roles, maximumDelay, delay } from "./trackTime.ts";
+import { silenceReader } from "./analyze.ts";
+import { roles, maximumDelay } from "./trackTime.ts";
 import { Versions } from "./versionsPanel.tsx";
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
@@ -61,19 +62,10 @@ import {
   defaults,
   defaultMix,
   focusAt,
-  quietSpans,
   excerpts,
 } from "./model.ts";
 import { Publish } from "./share.tsx";
-import {
-  load,
-  paint,
-  play,
-  render,
-  dimensions,
-  decoded,
-  original,
-} from "./render.ts";
+import { load, paint, play, render, dimensions, original } from "./render.ts";
 import type { Deck, Format } from "./render.ts";
 import {
   saveEdit,
@@ -220,6 +212,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
   const [question, ask] = useState("");
   const [analysis, setAnalysis] = useState<{
     clip: typeof part;
+    mix: Layout["mix"];
     gaps: { start: number; end: number }[];
   }>();
   const [checking, check] = useState(false);
@@ -240,35 +233,12 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
       check(true);
       try {
         const src = p.sources.find((s) => s.id === part.source)!;
-        const tracks = src.tracks
-          ? (["mic", "system"] as const).flatMap((key) =>
-              src.tracks?.[key]
-                ? [{ id: src.tracks[key], delay: delay(l.mix, key) }]
-                : [],
-            )
-          : [{ id: src.id, delay: 0 }];
-        if (!tracks.length) throw Error("No audio track to analyse.");
-        const inputs = await Promise.all(
-          tracks.map(({ id }) => decoded(p.sources.find((s) => s.id === id)!)),
-        );
-        const samples = inputs.flatMap((b) =>
-          Array.from({ length: b.numberOfChannels }, (_, i) =>
-            b.getChannelData(i),
-          ),
-        );
+        const gapsFor = await silenceReader(p, src);
+        if (!gapsFor) throw Error("No audio track to analyse.");
         setAnalysis({
           clip: part,
-          gaps: quietSpans(
-            samples,
-            inputs[0].sampleRate,
-            part.start,
-            part.end,
-            inputs.flatMap((b, i) =>
-              Array(b.numberOfChannels).fill(
-                Math.round(tracks[i].delay * b.sampleRate),
-              ),
-            ),
-          ),
+          mix: l.mix,
+          gaps: gapsFor(part.start, part.end),
         });
       } finally {
         check(false);
@@ -562,6 +532,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                 {checking ? "Checking audio…" : "Find quiet sections"}
               </button>
               {analysis?.clip === part &&
+                analysis.mix === l.mix &&
                 (analysis.gaps.length ? (
                   analysis.gaps.map((g) => {
                     const a = g.start - part.start + offset,
