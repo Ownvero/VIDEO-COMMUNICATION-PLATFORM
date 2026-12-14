@@ -23,6 +23,7 @@ import { chromium } from "@playwright/test";
 import esbuild from "esbuild";
 import { MovieWriter } from "../src/movie.ts";
 import { mp4Audio } from "../src/demux.ts";
+import { measureMemory, memoryReport } from "./bench-memory.mjs";
 
 const runAsync = promisify(execFile);
 const ff = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
@@ -30,7 +31,7 @@ const MiB = 1024 ** 2;
 const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
 // Sample ONLY the Chromium browser process tree via CDP SystemInfo.getProcessInfo + ps.
-async function sampleTree(cdp) {
+async function sampleTree(cdp, pageCDP) {
   const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
   const cpu = new Map(processInfo.map((p) => [p.id, p.cpuTime]));
   let rssMiB = 0;
@@ -46,7 +47,8 @@ async function sampleTree(cdp) {
   } catch {
     // Process exited between enumeration and ps
   }
-  return { t: performance.now(), cpu, rssMiB };
+  const memory = await measureMemory(processInfo, pageCDP);
+  return { t: performance.now(), cpu, rssMiB, memory };
 }
 
 function cpuPercent(a, b) {
@@ -171,7 +173,7 @@ function repeatFixture(segFile, count, outFile, dir, fps) {
   return outFile;
 }
 
-function probeSyncAt(file, targetSec) {
+function probeSyncAt(file, targetSec, audioFile = file) {
   const winStart = Math.max(0, targetSec - 0.5);
   const winDur = 1.2;
   // Decode video window with -copyts so pts_time reflects absolute file time
@@ -220,7 +222,7 @@ function probeSyncAt(file, targetSec) {
       "-ss",
       String(winStart),
       "-i",
-      file,
+      audioFile,
       "-to",
       String(winStart + winDur),
       "-copyts",
@@ -257,8 +259,8 @@ function probeSyncAt(file, targetSec) {
   }
   return {
     targetSec,
-    flashPts: flashPts !== null ? round(flashPts, 4) : null,
-    burstPts: burstPts !== null ? round(burstPts, 4) : null,
+    flashPts,
+    burstPts,
     avDiffMs:
       flashPts !== null && burstPts !== null
         ? (burstPts - flashPts) * 1000
@@ -573,8 +575,24 @@ try {
     if (m.type() === "log") console.error(m.text());
   });
   const cdp = await browser.newBrowserCDPSession();
+  const pageCDP = await context.newCDPSession(page);
   await page.goto(origin + "/");
   await page.addScriptTag({ url: origin + "/bundle.js" });
+  // Test realm only. Count packet I/O without retaining references to
+  // source blobs or queued writes. D-021 used a read and write per packet.
+  await page.evaluate(() => {
+    const count = (prototype, name) => {
+      const original = prototype[name];
+      prototype[name] = function (...args) {
+        window.__io[name]++;
+        return original.apply(this, args);
+      };
+    };
+    window.__io = { slice: 0, write: 0 };
+    count(Blob.prototype, "slice");
+    if (globalThis.FileSystemWritableFileStream)
+      count(FileSystemWritableFileStream.prototype, "write");
+  });
 
   async function runScenario({
     id,
@@ -601,15 +619,20 @@ try {
       }
     }
 
-    const startSnap = await sampleTree(cdp);
-    let peakRss = startSnap.rssMiB;
-    const rssSamples = [startSnap.rssMiB];
-    const timer = setInterval(async () => {
-      const s = await sampleTree(cdp).catch(() => null);
-      if (s && s.rssMiB > 0) {
-        rssSamples.push(s.rssMiB);
-        if (s.rssMiB > peakRss) peakRss = s.rssMiB;
-      }
+    await page.evaluate(() => {
+      window.__io = { slice: 0, write: 0 };
+    });
+    const startSnap = await sampleTree(cdp, pageCDP);
+    const samples = [startSnap];
+    let inFlight;
+    const timer = setInterval(() => {
+      if (inFlight) return;
+      inFlight = sampleTree(cdp, pageCDP)
+        .then((sample) => samples.push(sample))
+        .catch(() => {})
+        .finally(() => {
+          inFlight = undefined;
+        });
     }, 1000);
 
     const t0 = performance.now();
@@ -719,9 +742,24 @@ try {
     } finally {
       clearInterval(timer);
     }
-    const endSnap = await sampleTree(cdp);
-    if (endSnap.rssMiB > peakRss) peakRss = endSnap.rssMiB;
     const totalSec = (performance.now() - t0) / 1000;
+    await inFlight;
+    const endSnap = await sampleTree(cdp, pageCDP);
+    samples.push(endSnap);
+    const peakRss = Math.max(...samples.map((s) => s.rssMiB));
+    const { slice: blobSlices, write: diskWrites } = await page.evaluate(
+      () => window.__io,
+    );
+    // This bound only applies to the highly compressible 360p long-run
+    // fixtures. A single per-frame reader or writer would exceed it.
+    if (fps === 24 && expectedDuration >= 1800) {
+      assert.ok(report.disk, `${id}: expected disk-backed export`);
+      for (const [kind, count] of Object.entries({ blobSlices, diskWrites }))
+        assert.ok(
+          count > 0 && count < report.frames / 4,
+          `${id}: ${count} ${kind} for ${report.frames} frames`,
+        );
+    }
     const cpuPct = round(cpuPercent(startSnap, endSnap), 1);
 
     const summary = probeSummary(lastSavedPath);
@@ -739,7 +777,26 @@ try {
     const sync = [];
     if (!wav && !allowSilent && syncPoints.length) {
       for (const pt of syncPoints) {
-        sync.push(probeSyncAt(lastSavedPath, pt));
+        // Check each stream against its own input as well as the absolute
+        // output clock. These fixtures have frame-aligned flashes. The
+        // multitrack fixture carries the reference tone in a separate file.
+        const src = probeSyncAt(fixturePath, pt, extraTracks?.mic);
+        const out = probeSyncAt(lastSavedPath, pt);
+        assert.ok(
+          src.avDiffMs !== null,
+          `${id}: source pulse missing at ${pt}s`,
+        );
+        assert.ok(
+          out.avDiffMs !== null,
+          `${id}: export pulse missing at ${pt}s`,
+        );
+        sync.push({
+          ...out,
+          sourceFlashPts: src.flashPts,
+          sourceBurstPts: src.burstPts,
+          audioErrMs: (out.burstPts - src.burstPts) * 1000,
+          videoErrMs: (out.flashPts - src.flashPts) * 1000,
+        });
       }
     }
     // Verify FFmpeg decodes start and end cleanly
@@ -771,7 +828,10 @@ try {
       durationSec: round(report.seconds, 2),
       elapsedSec: round(report.elapsed, 2),
       endToEndSec: round(totalSec, 2),
-      rssSamples: rssSamples.length,
+      rssSamples: samples.length,
+      blobSlices,
+      diskWrites,
+      ...memoryReport(samples),
       speedX: round(report.seconds / Math.max(0.01, report.elapsed), 2),
       frames: report.frames,
       bytes: report.bytes,
@@ -1208,6 +1268,10 @@ try {
   // Compare unrounded measurements to the 2.5 ms limit.
   for (const r of results) {
     for (const s of r.sync ?? []) {
+      assert.ok(
+        Math.abs(s.audioErrMs) <= 2.5 && Math.abs(s.videoErrMs) <= 2,
+        `${r.id} at ${s.targetSec}s: source-relative error ${s.audioErrMs} ms audio, ${s.videoErrMs} ms video`,
+      );
       assert.ok(
         s.avDiffMs !== null &&
           Math.abs(s.avDiffMs) <= 2.5 &&
