@@ -94,6 +94,23 @@ if (TEST_WHISPER && TEST_MODEL && TEST_SPEECH) {
     assert.ok(count > 0);
     await assert.rejects(transcribe(opts), { code: "EEXIST" });
     assert.equal(await readFile(opts.out, "utf8"), raw);
+    opts.out = join(directory, "track.json");
+    const jsonCount = await transcribe(opts);
+    const track = JSON.parse(await readFile(opts.out, "utf8"));
+    assert.equal(track.language, "en");
+    assert.equal(track.cues.length, jsonCount);
+    assert.ok(
+      track.cues.some((c) =>
+        c.words?.some(
+          (w) =>
+            w.start >= c.start &&
+            w.end <= c.end &&
+            w.start < w.end &&
+            w.confidence >= 0,
+        ),
+      ),
+    );
+    assert.equal(JSON.stringify(track).includes(TEST_MODEL), false);
   });
 }
 

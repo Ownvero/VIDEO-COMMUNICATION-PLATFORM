@@ -1,3 +1,5 @@
+import { readDetails } from "./whisperDetails.mjs";
+export { captionScores } from "./whisperDetails.mjs";
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import {
@@ -68,76 +70,6 @@ async function ready(path, mode) {
     return true;
   } catch {
     return false;
-  }
-}
-
-// Whisper emits subword probabilities and control tokens alongside sensitive
-// runtime metadata. Only score tokens aligned with an actual SRT cue, never
-// send the original JSON or assume one token corresponds to one word.
-export function captionScores(cues, metadata) {
-  const segments = metadata?.transcription;
-  if (!Array.isArray(segments) || segments.length > 3000) return;
-  const language = metadata.result?.language;
-  const words = new Intl.Segmenter(
-    /^[a-z]{2,3}$/.test(language) ? language : "en",
-    { granularity: "word" },
-  );
-  const byStart = new Map(segments.map((s) => [s?.offsets?.from, s]));
-  const mean = (values) => values.reduce((a, b) => a + b, 0) / values.length;
-  const scores = cues.map((cue) => {
-    const segment = byStart.get(Math.round(cue.start * 1000));
-    if (
-      typeof segment?.text !== "string" ||
-      segment.text.trim() !== cue.text ||
-      segment.text.length > 1024 ||
-      !Array.isArray(segment.tokens) ||
-      segment.tokens.length > 512
-    )
-      return null;
-    let text = "";
-    const parts = [];
-    for (const { id, text: part, p } of segment.tokens) {
-      // The last non-special token is 50255 (English) or 50256 (multilingual).
-      if (
-        !Number.isInteger(id) ||
-        id < 0 ||
-        id >= (metadata.model?.multilingual ? 50257 : 50256)
-      )
-        continue;
-      if (typeof part !== "string" || !Number.isFinite(p) || p < 0 || p > 1)
-        return null;
-      const start = text.length;
-      text += part;
-      parts.push({ start, end: text.length, p });
-    }
-    if (text !== segment.text) return null;
-    const result = [];
-    for (const { segment: word, index, isWordLike } of words.segment(text)) {
-      if (!isWordLike) continue;
-      const tokens = parts.filter(
-        ({ start, end }) => end > index && start < index + word.length,
-      );
-      if (tokens.length)
-        result.push({ word, score: mean(tokens.map((t) => t.p)) });
-    }
-    return result.length
-      ? { score: mean(result.map((w) => w.score)), words: result }
-      : null;
-  });
-  return scores.some(Boolean) ? scores : undefined;
-}
-
-async function readScores(path, cues, signal) {
-  try {
-    const file = await lstat(path);
-    if (!file.isFile() || file.size > 8 * 1024 ** 2) return;
-    return captionScores(
-      cues,
-      JSON.parse(await readFile(path, { encoding: "utf8", signal })),
-    );
-  } catch {
-    // Missing or malformed optional metadata must not discard usable captions.
-    signal.throwIfAborted();
   }
 }
 
@@ -225,8 +157,8 @@ async function recognise({ cli, model, language }, audio, signal) {
       502,
       "Too many captions. Try a shorter cut.",
     );
-    const confidence = await readScores(prefix + ".json", cues, signal);
-    return { captions: timed, confidence };
+    const detail = await readDetails(prefix + ".json", cues, signal);
+    return { captions: timed, ...detail };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

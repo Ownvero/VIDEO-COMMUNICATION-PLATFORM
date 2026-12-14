@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readDetails, reviewTrack } from "../server/whisperDetails.mjs";
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import {
@@ -16,10 +17,11 @@ import { parseArgs } from "node:util";
 import { parseCues, subtitles } from "../src/model.ts";
 
 const usage = `node scripts/transcribe.mjs MEDIA --model MODEL --whisper WHISPER_CLI
-    [--out CAPTIONS.vtt|CAPTIONS.srt] [--language auto|en|…] [--ffmpeg FFMPEG]
+    [--out CAPTIONS.vtt|CAPTIONS.srt|CUES.json] [--language auto|en|…] [--ffmpeg FFMPEG]
 
 Use a local 16 kHz mono PCM16 WAV, or specify a local FFmpeg executable
-for e.g. WebM or MP4. Input and output paths are local. No automatic downloads.`;
+for e.g. WebM or MP4. Input and output paths are local. No automatic downloads.
+JSON includes the reported language, word timings and confidence when available.`;
 
 export function options(args) {
   const { values: v, positionals } = parseArgs({
@@ -42,8 +44,8 @@ export function options(args) {
   if (!/^(auto|[a-z]{2,3})$/.test(v.language))
     throw Error("Specify a Whisper language code or auto.");
   const out = resolve(v.out ?? media + ".vtt");
-  if (!/\.(srt|vtt)$/i.test(out))
-    throw Error("Use .srt or .vtt for caption output.");
+  if (!/\.(srt|vtt|json)$/i.test(out))
+    throw Error("Use .srt, .vtt or .json for caption output.");
   return {
     media,
     model: resolve(v.model),
@@ -98,12 +100,13 @@ export function jobs(opts, directory) {
       "-of",
       prefix,
       "-osrt",
+      ...(/\.json$/i.test(opts.out) ? ["-ojf"] : []),
       "-ml",
       "64",
       "-sow",
     ],
   });
-  return { steps, wav, result: prefix + ".srt" };
+  return { steps, wav, result: prefix + ".srt", detail: prefix + ".json" };
 }
 
 async function check(path, label, mode = constants.R_OK) {
@@ -182,7 +185,7 @@ export async function transcribe(opts, signal) {
   if (opts.ffmpeg) await check(opts.ffmpeg, "FFmpeg", constants.X_OK);
   const dir = await mkdtemp(join(tmpdir(), "ownvero-"));
   try {
-    const { steps, wav, result } = jobs(opts, dir);
+    const { steps, wav, result, detail } = jobs(opts, dir);
     for (const step of steps) await run(step, dir, signal);
     const file = await stat(result);
     if (!file.isFile() || file.size > 8 * 1024 * 1024)
@@ -192,7 +195,18 @@ export async function transcribe(opts, signal) {
       await wavDuration(wav),
     );
     signal?.throwIfAborted();
-    await writeFile(opts.out, subtitles(cues, /\.srt$/i.test(opts.out)), {
+    const output = /\.json$/i.test(opts.out)
+      ? JSON.stringify(
+          reviewTrack(
+            cues,
+            await readDetails(detail, cues, signal, { cli: true }),
+          ),
+          null,
+          2,
+        ) + "\n"
+      : subtitles(cues, /\.srt$/i.test(opts.out));
+    signal?.throwIfAborted();
+    await writeFile(opts.out, output, {
       flag: "wx",
       mode: 0o600,
     });
