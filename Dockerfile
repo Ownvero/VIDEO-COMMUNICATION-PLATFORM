@@ -14,7 +14,10 @@ WORKDIR /app
 COPY --from=builder /app/dist/ dist/
 COPY --from=builder /app/node_modules/postgres/ node_modules/postgres/
 COPY server/ server/
-RUN mkdir /data && chown node:node /data
+COPY tools/s3.mjs tools/
+COPY src/contracts.ts src/model.ts src/
+# A private source checkout can carry owner-only modes through COPY.
+RUN chmod -R a+rX /app && mkdir /data && chown node:node /data
 USER node
 EXPOSE 4173
 CMD ["node","server/index.mjs"]

@@ -10,4 +10,8 @@ scripts/*
 !src/
 !src/**
 !server/
-!server/**
+server/*
+!server/*.mjs
+!tools/
+tools/*
+!tools/s3.mjs
