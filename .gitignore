@@ -11,3 +11,4 @@ playwright-report/
 *.dmg
 *.app
 artifacts/
+.claude/worktrees/
