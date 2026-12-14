@@ -1,5 +1,5 @@
 import type { Chapter, Edit, Clip, Box } from "./contracts.ts";
-import { duration, locate, cut, fmt } from "./model.ts";
+import { duration, locate, cut, fmt, narration } from "./model.ts";
 import { punchIn } from "./framing.ts";
 export type Gap = { start: number; end: number };
 export type Interest = { time: number; x: number; y: number; score: number };
@@ -143,9 +143,9 @@ function shorten(s: string, n: number) {
 export function suggestChapters(edit: Edit, scenes: number[] = []): Chapter[] {
   const total = duration(edit.clips),
     span = Math.max(2, total / 12);
-  const cues = edit.cues
-    .filter((c) => c.start >= 0 && c.start < total && c.text.trim())
-    .sort((a, b) => a.start - b.start);
+  const cues = narration(
+    edit.cues.filter((c) => c.start >= 0 && c.start < total),
+  );
   const anchors = [0];
   function add(t: number, spacing: number) {
     if (
@@ -156,7 +156,28 @@ export function suggestChapters(edit: Edit, scenes: number[] = []): Chapter[] {
     )
       anchors.push(t);
   }
-  for (const c of cues) add(c.start, span);
+  // Prefer narrated transitions, explicit instructions and pauses before
+  // filling unused space with other utterances and timeline waypoints.
+  const ranked = cues.map((c, i) => {
+    const transition =
+      /^(?:first|second|third|then|next|finally|now|step \d+)\b/i.test(c.text);
+    const instruction =
+      /^(?:add|apply|choose|click|copy|create|drag|enter|open|press|save|scroll|select|set|share|tap|type|verify)\b/i.test(
+        c.text,
+      );
+    const pause = i > 0 && c.start - cues[i - 1].end >= 0.8;
+    const change = scenes.some((t) => Math.abs(c.start - t) < 0.6);
+    return {
+      time: c.start,
+      rank:
+        (transition ? 4 : 0) +
+        (instruction ? 2 : 0) +
+        Number(pause) +
+        Number(change),
+    };
+  });
+  for (const c of ranked.sort((a, b) => b.rank - a.rank || a.time - b.time))
+    add(c.time, span);
   let offset = 0;
   for (const c of edit.clips) {
     add(offset, span * 0.8);
@@ -182,7 +203,16 @@ export function suggestChapters(edit: Edit, scenes: number[] = []): Chapter[] {
         (lines[0] === title ? lines.slice(1) : lines).join(" "),
         520,
       );
-      return { time, title, detail };
+      // A rendered frame may include burnt-in text. Require an explicit
+      // opt-in for pictures from sections with detected sensitive text.
+      return {
+        time,
+        title,
+        detail,
+        ...(lines.some((line) => line.includes("[redacted]"))
+          ? { omitImage: true }
+          : {}),
+      };
     });
 }
 export function afterCuts(t: number, pauses: Gap[]) {

@@ -215,7 +215,58 @@ export function parseCues(raw: string, total: number): Cue[] {
 const decision =
   /\b(?:agreed|decided|decision|approved|confirmed|chose|settled on|resolved to)\b/i;
 const action =
-  /\b(?:will|must|needs? to|follow[ -]?up|action items?|to[ -]?do|please|next steps?|assigned to|due (?:by|on)|(?:can|could) you|(?:i|we|they|you)['’]ll)\b/i;
+  /\b(?:will|must|needs? to|follow[ -]?up|action items?|to[ -]?do|please|next steps?|assigned to|due (?:by|on)|(?:can|could|would) you|(?:i|we|they|you|he|she)['’]ll)\b/i;
+const negatedAction =
+  /\b(?:(?:will|must|please|would you|can you|could you) (?:not|never|don['’]t)|(?:don['’]t|doesn['’]t|no|not|never|won['’]t|no longer) (?:need|follow|please|must|will|action|next|to[ -]?do)|(?:will|must) no longer|not assigned to)\b/i;
+const negatedDecision =
+  /\b(?:(?:not|never|no|\w+n['’]t) (?:yet |been |a )?(?:agreed|decided|decision|approved|confirmed|settled|resolved)|decision (?:is )?(?:pending|deferred))\b/i;
+const commitment = (text: string) =>
+  action.test(text) && !negatedAction.test(text);
+const outcome = (text: string) =>
+  decision.test(text) && !negatedDecision.test(text);
+
+// Mask the derived text before extracting titles or truncating excerpts.
+// Keep the editable transcript intact. This is a review aid, not a guarantee.
+export function maskDraft(text: string) {
+  return text
+    .replace(
+      /(?:^|(?<=[^\w.+-]))[\w.+-]{1,80}@(?:[\w-]{1,63}\.)+[\w-]{2,63}\b/g,
+      "[redacted]",
+    )
+    .replace(
+      /\b(?:(?:password|passcode|token|secret|api[ _-]?key)\s*(?:[:=]|\bis\b)\s*|bearer\s+)(?:"[^"]+"|'[^']+'|\S+)|\bsk-[\w-]{10,}/gi,
+      "[redacted]",
+    );
+}
+
+// Whisper can wrap a sentence across several cues. Join short contiguous
+// fragments without crossing pauses, punctuation or explicit speaker labels.
+// Keep the first timestamp so a reviewer can hear the complete request.
+export function narration(cues: Cue[]): Cue[] {
+  const rows: Cue[] = [];
+  for (const c of [...cues].sort((a, b) => a.start - b.start)) {
+    const text = c.text.replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    const prior = rows.at(-1);
+    if (
+      prior &&
+      c.start >= prior.end - 0.01 &&
+      c.start <= prior.end + 0.8 &&
+      c.end - prior.start <= 20 &&
+      prior.text.length + text.length < 320 &&
+      !/[.!?。！？…]["'’”)]?$/.test(prior.text) &&
+      !/^(?:[-–—]|<v |[\p{L}][\p{L} .'-]{0,40}:\s)/u.test(text) &&
+      (/^\p{Ll}/u.test(text) ||
+        /(?:[,=:]|\b(?:and|or|to|send|contact|ask|will|must|the|with|by|on|for|at|is))$/i.test(
+          prior.text,
+        ))
+    ) {
+      prior.text += " " + text;
+      prior.end = c.end;
+    } else rows.push({ ...c, text });
+  }
+  return rows.map((c) => ({ ...c, text: maskDraft(c.text) }));
+}
 const common = new Set(
   "a an and are as at be but by can for from he i in is it of on or our she that the this to was we were will with you".split(
     " ",
@@ -240,9 +291,7 @@ function highlights(lines: string[]) {
       if (common.has(word)) terms.delete(word);
       else frequency.set(word, (frequency.get(word) ?? 0) + 1);
     }
-    return [
-      { index, terms, priority: decision.test(text) || action.test(text) },
-    ];
+    return [{ index, terms, priority: outcome(text) || commitment(text) }];
   });
   const chosen = new Set<number>();
   const used = new Set<string>();
@@ -273,38 +322,42 @@ function highlights(lines: string[]) {
 
 export function draft(cues: Cue[], format: string) {
   if (!cues.length) return "No timed transcript available.";
-  const quote = (c: Cue) =>
-    "[" +
-    fmt(c.start) +
-    "] " +
-    c.text.replaceAll(
-      /\b(?:[\w.+-]+@[\w.-]+\.\w+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*\S+|sk-[\w-]{10,})/gi,
-      "[redacted]",
-    );
-  const lines = cues.map(quote);
-  const selected = (re: RegExp) =>
-    lines.filter((line) => re.test(line)).join("\n") ||
-    "No matching statements found.";
+  const rows = narration(cues);
+  if (!rows.length) return "No timed transcript available.";
+  const quote = (c: Cue) => "[" + fmt(c.start) + "] " + c.text;
+  const lines = rows.map(quote);
+  const selected = (matches: (s: string) => boolean) => {
+    const seen = new Set<string>();
+    const result: string[] = [];
+    for (const row of rows) {
+      const key = row.text.toLowerCase();
+      if (matches(row.text) && !seen.has(key)) {
+        result.push(quote(row));
+        seen.add(key);
+      }
+    }
+    return result.join("\n") || "No matching statements found.";
+  };
   if (format === "Action items")
-    return "# Possible action items\n\n" + selected(action);
+    return "# Possible action items\n\n" + selected(commitment);
   const steps = lines.map((v, i) => i + 1 + ". " + v).join("\n");
   if (format === "Bug report")
     return (
       "# Bug report draft\n\n## Evidence in recording order\n" +
       steps +
       "\n\n## Possible expected behaviour\n" +
-      selected(/expect|should/i) +
+      selected((text) => /expect|should/i.test(text)) +
       "\n\n## Possible observed failure\n" +
-      selected(/error|actual|fail|broken|instead/i)
+      selected((text) => /error|actual|fail|broken|instead/i.test(text))
     );
   if (format === "Meeting notes")
     return (
       "# Meeting notes draft\n\n## Highlights\n" +
       highlights(lines) +
       "\n\n## Possible decisions\n" +
-      selected(decision) +
+      selected(outcome) +
       "\n\n## Possible actions\n" +
-      selected(action)
+      selected(commitment)
     );
   if (format === "Agent instructions")
     return (

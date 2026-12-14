@@ -13,7 +13,7 @@ import {
   MapPin,
 } from "lucide-react";
 import type { Project, Chapter } from "./contracts.ts";
-import { duration, fmt, validChapters, locate } from "./model.ts";
+import { duration, fmt, validChapters, locate, narration } from "./model.ts";
 import { suggestChapters } from "./smart.ts";
 import { guideHtml, guideMarkdown } from "./guideDocument.ts";
 import { load, paint, dimensions } from "./render.ts";
@@ -155,10 +155,12 @@ export function Guide({ p, time, save, close }: Props) {
         ? time
         : (start + end) / 2;
     const next = c ? index + 1 : 0;
-    const text = edit.cues.find((q) => q.start <= at && q.end > at)?.text ?? "";
+    const text =
+      narration(edit.cues).find((q) => q.start <= at && q.end > at)?.text ?? "";
     const arr = [...list];
     arr.splice(next, 0, {
       title: text.trim().slice(0, 110) || "Step " + (next + 1),
+      ...(text.includes("[redacted]") ? { omitImage: true } : {}),
       time: at,
     });
     write(arr);
@@ -210,6 +212,13 @@ export function Guide({ p, time, save, close }: Props) {
                         alt={"Step " + (i + 1) + " preview"}
                       />
                     )}
+                    {step.omitImage &&
+                      (step.title + step.detail).includes("[redacted]") && (
+                        <small>
+                          Check the picture for sensitive text before including
+                          it.
+                        </small>
+                      )}
                     <label className="check">
                       <input
                         type="checkbox"
@@ -316,7 +325,7 @@ export function Guide({ p, time, save, close }: Props) {
                           {c.pin
                             ? "Clear pin"
                             : pinMode
-                              ? "Click picture"
+                              ? "Cancel pin"
                               : "Add pin"}
                         </button>
                       )}
@@ -358,6 +367,52 @@ export function Guide({ p, time, save, close }: Props) {
                         <ScanLine />
                       )}
                     </div>
+                  )}
+                  {hasPicture(c) && (pinMode || c.pin) && (
+                    <>
+                      {pinMode && (
+                        <div className="between">
+                          <small>Choose a point or use the sliders.</small>
+                          <button
+                            onClick={() => {
+                              patch({ pin: { x: 0.5, y: 0.5 } });
+                              aim(false);
+                            }}
+                          >
+                            Pin at centre
+                          </button>
+                        </div>
+                      )}
+                      {(["x", "y"] as const).map((axis) => {
+                        const value = Math.round((c.pin?.[axis] ?? 0.5) * 100);
+                        const direction = axis === "x" ? "left" : "top";
+                        return (
+                          <div className="row" key={axis}>
+                            <MapPin aria-hidden="true" />
+                            <small>{axis === "x" ? "Across" : "Down"}</small>
+                            <input
+                              type="range"
+                              aria-label={"Pin from " + direction}
+                              aria-valuetext={value + "% from " + direction}
+                              min={0}
+                              max={100}
+                              step={1}
+                              value={value}
+                              onChange={(e) => {
+                                patch({
+                                  pin: {
+                                    ...(c.pin ?? { x: 0.5, y: 0.5 }),
+                                    [axis]: +e.target.value / 100,
+                                  },
+                                });
+                                aim(false);
+                              }}
+                            />
+                            <output>{value}%</output>
+                          </div>
+                        );
+                      })}
+                    </>
                   )}
                   <div className="row">
                     <Clock />

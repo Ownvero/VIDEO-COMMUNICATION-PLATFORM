@@ -56,7 +56,14 @@ export function guideHtml(
     .join("");
   const sections = chapters
     .map((c, i) => {
-      const image = pictures[i];
+      const image = c.omitImage ? "" : pictures[i];
+      const pin = c.pin
+        ? ". Pin " +
+          Math.round(c.pin.x * 100) +
+          "% from the left and " +
+          Math.round(c.pin.y * 100) +
+          "% from the top."
+        : "";
       if (image && !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(image))
         throw Error("Unexpected image format");
       return (
@@ -77,6 +84,7 @@ export function guideHtml(
             (i + 1) +
             " at " +
             fmt(c.time, true) +
+            pin +
             '" src="' +
             image +
             '">'

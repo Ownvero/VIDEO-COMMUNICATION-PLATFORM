@@ -10,7 +10,9 @@ Open a **confidence** disclosure in the draft to review individual words. Ownver
 
 In **Notes**, select **Draft from transcript**, choose **Summary**, **Meeting notes** or **Action items**, then select **Append draft**. These tools also work with imported captions, without a speech model. Summaries keep up to six timestamped excerpts, favouring repeated topics and distinct wording. Meeting notes list possible decisions and follow-ups separately. Action items quote likely requests and commitments. Edit the private draft before sharing it.
 
-The rules recognise English phrasing. They can miss tasks, include negated commitments or split context across cues. Matching common email addresses or secrets masks them in the draft only. Check sensitive material manually in the recording, transcript and notes.
+Ownvero joins short neighbouring caption fragments when they appear to continue a sentence. The timestamp points to the first cue in that passage. Decision and action lists remove repeated quotations and filter common negatives such as “will not” and “haven’t approved”. The rules recognise English phrasing and can still miss a task, misinterpret a refusal or join unrelated words. Review every assignment and deadline.
+
+Drafts and proposed guide text mask common email addresses, bearer credentials and labelled secrets. Private captions, original audio, video pixels and manually written guide text remain unchanged. Redaction can miss sensitive information, especially across a caption boundary. Review the recording, transcript, notes and any exported illustrations before sharing.
 
 ## Enable the local service
 
