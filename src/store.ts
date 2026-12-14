@@ -4,6 +4,7 @@ import { validEffects } from "./audio.ts";
 import { validateVersions, manifest } from "./versions.ts";
 import { safeFileName } from "./filename.ts";
 import { nativeStudio } from "./runtime.ts";
+import { previewMedia } from "./previewMedia.ts";
 import { editedDuration } from "./demux.ts";
 import { webkitSeek } from "./webkit.ts";
 import { withDuration } from "./webm.ts";
@@ -371,7 +372,7 @@ async function seekToPosition(v: HTMLVideoElement, t: number) {
 }
 export async function inspect(blob: Blob, s: Source, storePoster = true) {
   const v = document.createElement("video");
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(await previewMedia(blob));
   v.muted = true;
   v.playsInline = true;
   try {

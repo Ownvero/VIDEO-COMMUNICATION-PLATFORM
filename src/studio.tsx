@@ -1256,6 +1256,12 @@ export function Studio({
                 {s.width ? s.width + " × " + s.height : "Audio"} ·{" "}
                 {bytes(s.bytes)}
               </small>
+              {deck?.get(s.id)?.opaquePreview && (
+                <small>
+                  This browser previews VP8 without transparency. The original
+                  keeps the alpha channel. Check opaque areas before sharing.
+                </small>
+              )}
               {s.tracks && (
                 <small>Linked to {Object.keys(s.tracks).join(", ")}</small>
               )}

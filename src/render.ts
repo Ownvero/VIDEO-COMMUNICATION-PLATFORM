@@ -12,12 +12,16 @@ import {
 } from "./model.ts";
 import type { Project, Source, Edit, Mix } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
+import { indexedPreview, type IndexedPreview } from "./indexedPreview.ts";
+import { previewMedia } from "./previewMedia.ts";
 import { mixer } from "./mixer.ts";
 import { preview, disposePreview, pausePreview, route } from "./liveAudio.ts";
 import { openSink } from "./sink.ts";
 import { mimeFor, release } from "./capture.ts";
 
 type Player = HTMLVideoElement & {
+  indexed?: IndexedPreview;
+  opaquePreview?: boolean;
   layers?: {
     camera?: HTMLVideoElement;
     mic?: HTMLVideoElement;
@@ -50,6 +54,7 @@ export async function load(sources: Source[], signal: AbortSignal) {
   const dispose = () => {
     disposePreview(deck);
     deck.forEach((v) => {
+      v.indexed?.close();
       v.pause();
       URL.revokeObjectURL(v.src);
       v.removeAttribute("src");
@@ -59,7 +64,7 @@ export async function load(sources: Source[], signal: AbortSignal) {
   signal.addEventListener("abort", dispose, { once: true });
   try {
     for (const s of sources) {
-      const b = await playable(s).catch((error) => {
+      const original = await playable(s).catch((error) => {
         throw Error(
           s.name +
             ": " +
@@ -68,7 +73,10 @@ export async function load(sources: Source[], signal: AbortSignal) {
         );
       });
       signal.throwIfAborted();
-      const v = document.createElement("video");
+      const b = await previewMedia(original);
+      signal.throwIfAborted();
+      const v: Player = document.createElement("video");
+      v.opaquePreview = b !== original;
       deck.set(s.id, v);
       v.playsInline = true;
       v.preload = "auto";
@@ -78,6 +86,11 @@ export async function load(sources: Source[], signal: AbortSignal) {
         await seek(v, 1e7);
         await seek(v, 0);
       }
+      if (
+        !sources.some((x) => x.tracks && Object.values(x.tracks).includes(s.id))
+      )
+        v.indexed = await indexedPreview(b, s, v.duration);
+      signal.throwIfAborted();
     }
     for (const s of sources) {
       if (s.tracks)
@@ -243,6 +256,24 @@ export function draw(
     }
   }
 }
+const blank = { videoWidth: 0, videoHeight: 0, readyState: 0 } as Frame;
+// Use the same source timeline for change detection and visible scrubbing.
+export async function sampleFrame(
+  v: Player,
+  at: number,
+  ctx: CanvasRenderingContext2D,
+  signal: AbortSignal,
+) {
+  const { width, height } = ctx.canvas;
+  if (v.indexed)
+    return v.indexed.paint(at, signal, (frame) => {
+      if (frame) ctx.drawImage(frame, 0, 0, width, height);
+      else ctx.clearRect(0, 0, width, height);
+    });
+  await seek(v, at);
+  signal.throwIfAborted();
+  ctx.drawImage(v, 0, 0, width, height);
+}
 export async function paint(
   deck: Deck,
   ctx: CanvasRenderingContext2D,
@@ -252,11 +283,12 @@ export async function paint(
 ) {
   const { clip, at } = locate(edit.clips, t),
     v = deck.get(clip.source)!;
-  await position(
-    v,
-    Math.max(clip.start, Math.min(at, clip.end - 0.01)),
-    edit.layout.mix,
-  );
+  const target = Math.max(clip.start, Math.min(at, clip.end - 0.01));
+  if (v.indexed)
+    return v.indexed.paint(target, signal, (frame) =>
+      draw(ctx, frame ?? blank, edit, t),
+    );
+  await position(v, target, edit.layout.mix);
   signal.throwIfAborted();
   draw(ctx, v, edit, t);
 }
@@ -307,11 +339,33 @@ export async function play(
       // for a linked recording. A replacement camera may have its own sound.
       v.muted = !!v.layers;
       for (const { role, player } of layers) player.muted = role === "camera";
+      const begin = () => {
+        if (rec?.state === "inactive") rec.start(1000);
+        else if (rec?.state === "paused") rec.resume();
+      };
+      if (v.indexed && outputGain) {
+        await v.indexed.play(
+          sourceStart,
+          c.end,
+          signal,
+          outputGain,
+          begin,
+          (frame, at) => {
+            const t = base + at - c.start;
+            if (edit.layout.fade) setGain(t);
+            draw(ctx, frame ?? blank, edit, t);
+            tick(t);
+          },
+        );
+        if (rec?.state === "recording") rec.pause();
+        tick(end);
+        base = end;
+        continue;
+      }
       await position(v, sourceStart, mix);
       signal.throwIfAborted();
       draw(ctx, v, edit, Math.max(start, base));
-      if (rec?.state === "inactive") rec.start(1000);
-      else if (rec?.state === "paused") rec.resume();
+      begin();
       await Promise.all([
         v.play(),
         ...layers.map(({ role, player }) =>
@@ -466,7 +520,7 @@ export async function render(
     gain.gain.value = edit.layout.fade ? 0 : edit.layout.gain;
     await route(context, gain, dest, edit.layout.effects, scope.signal);
     for (const v of deck.values())
-      context.createMediaElementSource(v).connect(gain);
+      if (!v.indexed) context.createMediaElementSource(v).connect(gain);
     stream.addTrack(dest.stream.getAudioTracks()[0]);
     rec = new MediaRecorder(stream, {
       mimeType: mime,
@@ -512,7 +566,9 @@ export async function decoded(s: Source) {
       "Audio analysis is limited to 150 MB and 10 minutes per source.",
     );
   const context = new OfflineAudioContext(2, 1, 44100);
-  return context.decodeAudioData(await (await media(s)).arrayBuffer());
+  return context.decodeAudioData(
+    await (await previewMedia(await media(s))).arrayBuffer(),
+  );
 }
 // PCM16 stereo at 44.1 kHz, mixed in one-second windows. Long mixes go to
 // disk-backed storage. The RIFF header limits the file to 4 GiB.

@@ -63,12 +63,13 @@ export async function preview(
 ) {
   let bus = previews.get(deck);
   if (!bus) {
-    if (!effects) return;
+    if (!effects && ![...deck.values()].some((v) => v.indexed)) return;
     const context = new AudioContext();
     const gain = context.createGain();
     bus = { context, gain };
     previews.set(deck, bus);
     for (const v of deck.values()) {
+      if (v.indexed) continue;
       v.volume = 1;
       context.createMediaElementSource(v).connect(gain);
     }

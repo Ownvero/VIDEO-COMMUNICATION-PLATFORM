@@ -696,3 +696,59 @@ export async function audioIndex(blob: Blob, mime: string) {
     return mp4Audio(blob);
   throw Error("Unsupported container.");
 }
+
+// Some WebKit builds crash on VP8 BlockAdditional alpha packets, even though
+// canPlayType advertises VP8. Only recognise a complete indexed capture with
+// the layout we can repack. Keep the time base and track set unambiguous.
+export async function alphaCapture(blob: Blob) {
+  if (!matroska(new Uint8Array(await blob.slice(0, 4).arrayBuffer()))) return;
+  const r = new BlobReader(blob, 65536);
+  const ebml = await header(r, 0);
+  if (ebml?.id !== 0x1a45dfa3 || ebml.size < 0) return;
+  const segment = await header(r, ebml.body + ebml.size);
+  if (segment?.id !== ID.Segment || segment.body + segment.size !== r.size)
+    return;
+  let ms = 0;
+  for (let at = segment.body; at < Math.min(r.size, 65536);) {
+    const h = await header(r, at);
+    if (!h || h.size < 0 || h.body + h.size > 65536) return;
+    const fields =
+      h.id === ID.Info || h.id === ID.Tracks
+        ? children(await r.bytes(h.body, h.size))
+        : [];
+    if (h.id === ID.Info) {
+      const scale = fields.find((f) => f.id === ID.TimestampScale)?.data;
+      if (scale && uintOf(scale) !== 1000000) return;
+      const ticks = fields.find((f) => f.id === 0x4489)?.data;
+      if (ticks) ms = floatOf(ticks);
+    } else if (h.id === ID.Tracks) {
+      if (!Number.isFinite(ms) || ms <= 0) return;
+      const tracks = fields
+        .filter((f) => f.id === ID.TrackEntry)
+        .map((t) => children(t.data));
+      const codec = (i: number) =>
+        new TextDecoder().decode(
+          tracks[i]?.find((f) => f.id === ID.CodecID)?.data,
+        );
+      if (tracks.length !== 2 || codec(0) !== "V_VP8" || codec(1) !== "A_OPUS")
+        return;
+      const video = tracks[0].find((f) => f.id === 0xe0);
+      if (!video) return;
+      const props = children(video.data);
+      const attr = (id: number) =>
+        uintOf(props.find((f) => f.id === id)?.data ?? new Uint8Array());
+      const width = attr(0xb0),
+        height = attr(0xba);
+      if (
+        attr(0x53c0) === 1 &&
+        width > 0 &&
+        width <= 8192 &&
+        height > 0 &&
+        height <= 8192
+      )
+        return { width, height, ms };
+      return;
+    }
+    at = h.body + h.size;
+  }
+}
