@@ -2,7 +2,7 @@
 // avoids the media element's per-seek decode from the previous keyframe, and
 // presentation timestamps select exactly the picture shown at each time.
 import { BlobReader, packetCounts, type AudioIndex } from "./demux.ts";
-import { tick } from "./pcm.ts";
+import { drainDecodeQueue, tick } from "./pcm.ts";
 
 export type Picture = VideoFrame & {
   videoWidth: number;
@@ -92,7 +92,7 @@ export class FrameReader {
       }),
     );
     this.next++;
-    while (decoder.decodeQueueSize > 2) await tick();
+    await drainDecodeQueue(decoder, 2);
   }
   // The picture presented at `time` seconds, or undefined before the first.
   async at(time: number): Promise<Picture | undefined> {
@@ -124,12 +124,13 @@ export class FrameReader {
       if (this.failure) throw this.failure;
       const before = this.frames.length;
       await this.feed();
-      if (this.frames.length === before && this.ended) break;
-      if (this.frames.length === before && ++idle > 400) {
-        await tick();
+      if (this.frames.length !== before) idle = 0;
+      else if (this.ended) break;
+      else if (++idle > 400) {
         if (idle > 4000)
           throw Error("The video decoder stopped producing pictures.");
-      } else idle = 0;
+        await tick();
+      }
     }
     if (this.failure) throw this.failure;
     let pick: VideoFrame | undefined;

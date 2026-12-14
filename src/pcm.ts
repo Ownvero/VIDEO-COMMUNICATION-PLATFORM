@@ -26,6 +26,21 @@ export const tick = () =>
     channel.port2.postMessage(0);
   });
 
+// A browser codec may stop consuming input without reporting an error.
+// Keep the UI interruptible and fail with a recoverable message in this case.
+export async function drainDecodeQueue(
+  decoder: Pick<AudioDecoder, "decodeQueueSize" | "state">,
+  limit: number,
+) {
+  if (decoder.decodeQueueSize <= limit) return;
+  const deadline = performance.now() + 30000;
+  while (decoder.decodeQueueSize > limit && decoder.state === "configured") {
+    if (performance.now() > deadline)
+      throw Error("Decoding stalled. Retry the export or check the source.");
+    await tick();
+  }
+}
+
 export function bufferReader(buffer: AudioBuffer): PcmReader {
   const channels = [0, 1].map((c) =>
     buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)),
@@ -268,7 +283,7 @@ export class StreamReader implements PcmReader {
           }),
         );
       }
-      while (decoder.decodeQueueSize > 0) await tick();
+      await drainDecodeQueue(decoder, 0);
       if (
         this.length === before &&
         this.cursor === beforeCursor &&

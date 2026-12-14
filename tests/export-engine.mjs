@@ -466,3 +466,40 @@ test(
   },
 );
 
+test("a stalled WebCodecs queue times out and a closed decoder releases waiters", async (t) => {
+  const { drainDecodeQueue } = await import("../src/pcm.ts");
+  const queue = { decodeQueueSize: 3, state: "configured" };
+  let now = 0;
+  t.mock.method(performance, "now", () => (now += 15001));
+  await assert.rejects(drainDecodeQueue(queue, 2), /Decoding stalled/);
+  queue.state = "closed";
+  await drainDecodeQueue(queue, 0);
+  queue.state = "configured";
+  queue.decodeQueueSize = 2;
+  await drainDecodeQueue(queue, 2);
+});
+
+test("packet reads reuse a bounded window and release it on close", async () => {
+  const { BlobReader } = await import("../src/demux.ts");
+  const slices = [];
+  class TracedBlob extends Blob {
+    slice(start, end) {
+      slices.push([start, end]);
+      return super.slice(start, end);
+    }
+  }
+  const packet = new BlobReader(new TracedBlob([new Uint8Array(8192)]), 1024);
+  await packet.bytes(0, 256);
+  await packet.bytes(256, 512);
+  await packet.bytes(768, 512);
+  await packet.bytes(2048, 1536);
+  await assert.rejects(packet.bytes(8192, 1), RangeError);
+  packet.release();
+  await packet.bytes(2048, 256);
+  assert.deepEqual(slices, [
+    [0, 1024],
+    [768, 1792],
+    [2048, 3584],
+    [2048, 3072],
+  ]);
+});
