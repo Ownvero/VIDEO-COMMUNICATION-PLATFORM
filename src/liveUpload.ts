@@ -227,6 +227,23 @@ export function forgetLive(ids: string[]) {
       .catch(later);
 }
 
+// Apply the same owner boundary when a cut needs normal publication,
+// including while its private copy is still in flight.
+export async function stagingHeaders(sources: Source[]) {
+  const included = new Set(sources.map((s) => s.id));
+  const owners = new Set(
+    (await liveRecords())
+      .filter((r) => r.owner && !r.discarded && included.has(r.source))
+      .map((r) => r.owner),
+  );
+  if (owners.size > 1)
+    throw Error(
+      "This edit contains private recordings from different accounts.",
+    );
+  const [owner] = owners;
+  return owner ? { "Staging-Owner": owner } : undefined;
+}
+
 function base64(bytes: Uint8Array) {
   let text = "";
   for (let i = 0; i < bytes.length; i += 8192)
@@ -273,8 +290,8 @@ export async function publishStaged(
       headers(record),
     );
   } catch (e) {
-    if (e instanceof HttpError && [403, 404, 409].includes(e.status)) {
-      if (e.status !== 403) forgetLive([source.id]);
+    if (e instanceof HttpError && [404, 409].includes(e.status)) {
+      forgetLive([source.id]);
       return null;
     }
     throw e;

@@ -318,3 +318,66 @@ test("Default recording leaves the server untouched and separate tracks disable 
   expect((await live(page)).record).toBeUndefined();
   expect(requests).toEqual([]);
 });
+
+test("An account change blocks both staged publication and ordinary upload fallback", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(70000);
+  const id = await startStagedCamera(page);
+  await page.waitForTimeout(1300);
+  await page.keyboard.press("Alt+s");
+  const prompt = button(page, "Open in Studio");
+  await expect(button(page, "Play").or(prompt)).toBeVisible({ timeout: 20000 });
+  if (await prompt.isVisible()) await prompt.click();
+  await expect
+    .poll(async () => (await live(page)).record?.sealed, { timeout: 15000 })
+    .toBe(true);
+  const before = await (await request.get("/api/shares")).json();
+  const posts = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") posts.push(new URL(r.url()).pathname);
+  });
+  await click(page, "Share");
+  for (const sealed of [true, false]) {
+    await page.evaluate(async (sealed) => {
+      // Represent the same durable queue opened by a different publisher.
+      const db = await new Promise((resolve) => {
+        const r = indexedDB.open("ownvero");
+        r.onsuccess = () => resolve(r.result);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("uploads", "readwrite");
+        const r = tx.objectStore("uploads").openCursor();
+        r.onsuccess = () => {
+          const c = r.result;
+          if (c?.value.live)
+            c.update({ ...c.value, owner: "other/actor", sealed });
+          else c?.continue();
+        };
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+    }, sealed);
+    const response = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        r.url().endsWith(sealed ? "/publish" : "/api/uploads"),
+    );
+    await click(page, "Publish link");
+    expect((await response).status()).toBe(403);
+    await expect(page.getByText(/account changed/i)).toBeVisible();
+    expect(posts.filter((p) => p === "/api/uploads").length).toBe(
+      sealed ? 0 : 1,
+    );
+  }
+  expect(await (await request.get("/api/shares")).json()).toEqual(before);
+  expect(
+    (
+      await request.delete("/api/staging/" + id, {
+        headers: { "X-Ownvero": "1", "Staging-Owner": "local/local" },
+      })
+    ).ok(),
+  ).toBe(true);
+});

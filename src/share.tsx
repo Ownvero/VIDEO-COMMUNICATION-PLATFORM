@@ -1,4 +1,4 @@
-import { publishStaged, forgetLive } from "./liveUpload.ts";
+import { publishStaged, forgetLive, stagingHeaders } from "./liveUpload.ts";
 import "./review.css";
 import {
   Maximize,
@@ -443,12 +443,21 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
             download,
             cues: captions ? p.edit.cues : [],
           };
+          const owner = await stagingHeaders(p.sources);
           const adopted = original(p)
             ? await publishStaged(p.sources[0], file, meta, signal)
             : null;
           const { id } =
             adopted ??
-            (await api<{ id: string }>("uploads", "POST", meta, signal));
+            (await api<{ id: string }>(
+              "uploads",
+              "POST",
+              meta,
+              signal,
+              undefined,
+              false,
+              owner,
+            ));
           job = {
             id,
             file,
