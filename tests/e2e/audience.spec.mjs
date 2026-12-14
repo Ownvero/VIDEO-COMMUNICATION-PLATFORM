@@ -180,8 +180,20 @@ test("a workspace video requires a team session before playback and remains abse
     await expect(
       guest.getByText("Reviewer access", { exact: true }),
     ).toBeVisible();
+    // A click is not proof the server has revoked the session. Check the
+    // acknowledgement and visible sign-in form before requesting the link.
+    const revoked = guest.waitForResponse(
+      (response) =>
+        response.url() === origin + "/api/session" &&
+        response.request().method() === "DELETE",
+    );
     await click(guest, "Sign out of workspace");
+    const response = await revoked;
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toMatchObject({ authorized: false });
+    await expect(guest.getByLabel("Publishing key")).toBeVisible();
     await guest.goto(url);
+    await expect(guest.locator("video")).toHaveCount(0);
     await expect(guest.getByLabel("Workspace key")).toBeVisible();
   } finally {
     await guest.close();

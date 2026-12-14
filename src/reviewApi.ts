@@ -23,6 +23,10 @@ export async function api<T>(
       : undefined;
   const response = await fetch("/api/" + path, {
     method,
+    // A tab can close or navigate immediately after Sign out. Let the
+    // small, bodyless revocation reach the server across page teardown.
+    // Never keep media or ordinary requests alive in the background.
+    keepalive: path === "session" && method === "DELETE",
     headers: {
       ...headers,
       "X-Ownvero": "1",
