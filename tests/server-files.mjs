@@ -70,3 +70,39 @@ if (process.env.TEST_LARGE_BACKUP === "1") {
     );
   });
 }
+
+test("The release manifest only admits a single versioned Windows x64 installer", async (t) => {
+  const { downloads } = await import("../server/downloads.mjs");
+  const { createHash } = await import("node:crypto");
+  const dir = await mkdtemp(join(tmpdir(), "ownvero-downloads-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const bytes = Buffer.from("asset checksum test");
+  const checksum = createHash("sha256").update(bytes).digest("hex");
+  const manifest = async (...names) =>
+    writeFile(
+      join(dir, "SHA256SUMS"),
+      names.map((n) => checksum + "  " + n + "\n").join(""),
+    );
+  const installers = [
+    "Ownvero-0.4.0-rc.2-windows-x64-setup.exe",
+    "Ownvero-1.0.0-windows-x64-setup.exe",
+  ];
+  for (const installer of installers) {
+    await writeFile(join(dir, installer), bytes);
+    await manifest(installer);
+    const result = (await downloads(dir)).get(installer);
+    assert.deepEqual(result.bytes, bytes);
+    assert.equal(result.type, "application/vnd.microsoft.portable-executable");
+  }
+  await manifest(...installers);
+  await assert.rejects(downloads(dir), /Unexpected release manifest/);
+  for (const bad of [
+    "Ownvero-latest-windows-x64-setup.exe",
+    "Ownvero-1.00.0-windows-x64-setup.exe",
+    "Ownvero-1.0.0-windows-x64-setup.exe.zip",
+    "private.exe",
+  ]) {
+    await manifest(bad);
+    await assert.rejects(downloads(dir), /Unexpected release manifest/);
+  }
+});

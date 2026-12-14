@@ -420,25 +420,28 @@ export async function start(options = config()) {
   }
   const auth = accessControl(options);
   const speech = localTranscription(options);
-  let maintaining = false;
-  const cleanup = setInterval(async () => {
+  const inflight = new Set();
+  let maintaining;
+  const cleanup = setInterval(() => {
     if (maintaining) return;
-    maintaining = true;
-    try {
-      await store.sweep();
-    } catch {
-      console.error("Storage cleanup failed. Check the data directory.");
-    } finally {
-      maintaining = false;
-    }
+    maintaining = store
+      .sweep()
+      .catch(() =>
+        console.error("Storage cleanup failed. Check the data directory."),
+      )
+      .finally(() => {
+        maintaining = undefined;
+      });
   }, 3600000).unref();
   const server = createServer(
     { requestTimeout: 120000, headersTimeout: 15000 },
     async (req, res) => {
       for (const [key, value] of Object.entries(security))
         res.setHeader(key, value);
+      const pending = request(req, res, auth, store, releases, speech);
+      inflight.add(pending);
       try {
-        await request(req, res, auth, store, releases, speech);
+        await pending;
       } catch (error) {
         if (res.headersSent || res.destroyed) return res.destroy();
         if (!req.complete) req.resume();
@@ -455,12 +458,20 @@ export async function start(options = config()) {
         }
         console.error("Request failed:", error.code || error.name);
         json(res, { error: "Server error." }, 500);
+      } finally {
+        inflight.delete(pending);
       }
     },
   );
   server.on("close", () => {
     clearInterval(cleanup);
-    server.closedDatabase = store.jobs.stop().then(() => store.db.close());
+    // HTTP close can precede a disconnected client's in-progress storage
+    // commit. Retain the catalogue and volume lock until all writers finish.
+    server.closedDatabase = Promise.allSettled([
+      store.jobs.stop(),
+      maintaining,
+      ...inflight,
+    ]).then(() => store.db.close());
   });
   try {
     await new Promise((ok, fail) => {

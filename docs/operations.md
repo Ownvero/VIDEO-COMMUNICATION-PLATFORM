@@ -16,7 +16,7 @@ Open [the local studio](http://127.0.0.1:4173/). Use the same browser profile an
 
 ## Small self-hosted deployment
 
-Plan for at least one CPU core, 1 GiB RAM for the service and local storage for all pending files, published files, metadata and backup staging. This is a starting estimate for light use. Size any reverse proxy and PostgreSQL service separately. Concurrent password checks alone can use about 256 MiB. Limit simultaneous connections and requests at the proxy. Use a single service process and a single durable local filesystem. In-process sessions, per-upload locks and live stream cancellation do not coordinate across replicas.
+Plan for at least one CPU core, 1 GiB RAM for the service and local storage for all pending files, published files, metadata and backup staging. This is a starting estimate for light use. Size any reverse proxy and PostgreSQL service separately. Concurrent password checks alone can use about 256 MiB. Limit simultaneous connections and requests at the proxy. Use a single service process and a single durable local filesystem. In-process sessions, per-upload locks and live stream cancellation do not coordinate across replicas. The service takes an exclusive SQLite writer lock in `.writer.sqlite` on the local volume for both database backends. Keep this file in place. The operating system releases the lock if the process dies. This guard requires working local filesystem locks and cannot detect two different volumes pointing at one PostgreSQL database or bucket.
 
 1. Reserve a dedicated HTTPS origin, for example `https://video.example.org`. Do not share its origin with another application.
 2. Create a file outside the checkout and data directory for operator credentials. The following example writes a new file exclusively and avoids printing the key. Keep the resulting file in protected storage. Transfer each key only to its assigned person through an approved secure channel.
@@ -47,6 +47,17 @@ video.example.org {
     reverse_proxy 127.0.0.1:4173
 }
 ```
+
+### Build behind a private certificate authority
+
+For an HTTPS proxy using a private CA, mount its trusted certificate as an optional BuildKit secret. The npm installation step keeps strict TLS verification enabled. The additional CA stays out of the published image.
+
+```sh
+docker build --secret id=npm_ca,src="$TRUSTED_PROXY_CA" --tag ownvero-local:tested .
+OWNVERO_TEST_IMAGE=ownvero-local:tested node scripts/verify-compose.mjs
+```
+
+Use the tested image by setting `image: ownvero-local:tested` on the Compose service and adding `--no-build --pull never` to `docker compose up`. If PostgreSQL or S3 uses a private CA at runtime, mount the corresponding trust file separately and configure `NODE_EXTRA_CA_CERTS` for the service.
 
 ### Credentials, privacy and limits
 
@@ -124,7 +135,7 @@ OWNVERO_DOWNLOAD_DIR="$PWD/artifacts" npm start
 
 Every file in this list becomes publicly accessible to anyone who can reach that server. Restrict the evaluation server to the intended audience and do not distribute an untrusted build. The server loads only approved filenames, checks hashes at startup and keeps these files in memory until restart. The 64 MiB cap applies per asset. A checksum mismatch stops startup. Protect the directory and checksum file together and use an independent signature to establish authenticity.
 
-The routes are [Studio ZIP](http://127.0.0.1:4173/downloads/Ownvero-self-hosted.zip), [Chromium ZIP](http://127.0.0.1:4173/downloads/Ownvero-Chromium.zip), [Mac disk image](http://127.0.0.1:4173/downloads/Ownvero-macOS-universal.dmg) when supplied, [runtime inventory](http://127.0.0.1:4173/downloads/Ownvero-runtime.cdx.json) and [checksums](http://127.0.0.1:4173/downloads/SHA256SUMS). Substitute your configured origin if needed.
+The routes are [Studio ZIP](http://127.0.0.1:4173/downloads/Ownvero-self-hosted.zip), [Chromium ZIP](http://127.0.0.1:4173/downloads/Ownvero-Chromium.zip), [Mac disk image](http://127.0.0.1:4173/downloads/Ownvero-macOS-universal.dmg) when supplied, [runtime inventory](http://127.0.0.1:4173/downloads/Ownvero-runtime.cdx.json) and [checksums](http://127.0.0.1:4173/downloads/SHA256SUMS). One optional `Ownvero-<version>-windows-x64-setup.exe` can be listed in the same checksum manifest, where the version is a stable release or release candidate such as `0.4.0-rc.2`. The service uses the exact filename under `/downloads/`. Substitute your configured origin if needed.
 
 ## Files above 4 GiB
 

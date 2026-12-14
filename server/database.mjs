@@ -186,5 +186,39 @@ async function postgresDatabase(url) {
   }
 }
 
-export const connect = (options) =>
-  options.postgres ? postgresDatabase(options.postgres) : sqlite(options.data);
+// A second service would share media paths but have independent sessions,
+// upload locks and revocation streams. Hold a separate OS-backed SQLite lock
+// for the lifetime of this local volume, including when PostgreSQL is in use.
+// The OS drops the lock after a hard kill. Never unlink another writer's lock.
+export async function connect(options) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const guard = new DatabaseSync(resolve(options.data, ".writer.sqlite"));
+  try {
+    guard.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    guard.close();
+    if (error.errcode === 5 || error.errcode === 6)
+      throw Error(
+        "Another Ownvero service is already using this data directory.",
+      );
+    throw error;
+  }
+  try {
+    const db = await (options.postgres
+      ? postgresDatabase(options.postgres)
+      : sqlite(options.data));
+    return {
+      ...db,
+      async close() {
+        try {
+          await db.close();
+        } finally {
+          guard.close();
+        }
+      },
+    };
+  } catch (error) {
+    guard.close();
+    throw error;
+  }
+}

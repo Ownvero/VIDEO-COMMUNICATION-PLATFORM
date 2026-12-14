@@ -131,3 +131,28 @@ test(
     );
   },
 );
+
+test("A second service cannot take a live data directory and a hard kill releases its writer lock", async (t) => {
+  const { start } = await import("../server/index.mjs");
+  const { config } = await import("../server/auth.mjs");
+  const root = mkdtempSync(join(tmpdir(), "ownvero-writer-"));
+  const running = await launch(root);
+  t.after(async () => {
+    await running.stop();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const options = config({ DATA_DIR: root, PORT: "0" });
+  await assert.rejects(start(options), /already using this data directory/);
+  await running.stop("SIGKILL");
+  const next = await start(options);
+  try {
+    assert.equal(
+      (await fetch("http://127.0.0.1:" + next.address().port + "/healthz"))
+        .status,
+      200,
+    );
+  } finally {
+    await new Promise((resolve) => next.close(resolve));
+    await next.closedDatabase;
+  }
+});
