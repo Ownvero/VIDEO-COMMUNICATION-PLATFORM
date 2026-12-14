@@ -193,17 +193,98 @@ test("a workspace video requires a team session before playback and remains abse
   }
 });
 
+// Linux WebKit's GStreamer cannot demux the bundled WebM from a local
+// file. Grow the real MP4 fixture across the same upload boundary with
+// a legal free box after ftyp. Both stco tables move by exactly its size.
+async function multipartMP4(size) {
+  const file = await readFile("tests/native-fixture.mp4");
+  const first = file.readUInt32BE(0);
+  expect(file.toString("ascii", 4, 8)).toBe("ftyp");
+  const padding = Buffer.alloc(size, 0x35);
+  padding.writeUInt32BE(size);
+  padding.write("free", 4);
+  let tables = 0;
+  for (
+    let at = file.indexOf("stco");
+    at > 0;
+    at = file.indexOf("stco", at + 4)
+  ) {
+    tables++;
+    for (let i = 0; i < file.readUInt32BE(at + 8); i++) {
+      const pos = at + 12 + i * 4;
+      file.writeUInt32BE(file.readUInt32BE(pos) + size, pos);
+    }
+  }
+  expect(tables).toBe(2);
+  return Buffer.concat([
+    file.subarray(0, first),
+    padding,
+    file.subarray(first),
+  ]);
+}
+
+// WebKit can bypass Playwright routing for Blob request bodies. Pause
+// the second PATCH before fetch and the completion response after fetch.
+// The browser still sends every accepted byte to the real server.
+async function pauseWebKitUpload(page, boundary) {
+  await page.evaluate((boundary) => {
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      if (
+        init?.method === "PATCH" &&
+        Number(new Headers(init.headers).get("Upload-Offset")) === boundary
+      ) {
+        window.secondPart = true;
+        return new Promise((_, reject) =>
+          init.signal.addEventListener("abort", () =>
+            reject(init.signal.reason),
+          ),
+        );
+      }
+      return send(url, init);
+    };
+  }, boundary);
+}
+async function pauseWebKitCompletion(page) {
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = async (url, init) => {
+      const res = await send(url, init);
+      if (
+        init?.method === "POST" &&
+        String(url).endsWith("/complete") &&
+        !window.published
+      ) {
+        window.published = await res.json();
+        return new Promise((_, reject) =>
+          init.signal.addEventListener("abort", () =>
+            reject(init.signal.reason),
+          ),
+        );
+      }
+      return res;
+    };
+  });
+}
+
 test("resume a multi-part upload, protect a completed link on conflict and release staged data", async ({
   page,
+  browserName,
 }) => {
   const boundary = 4 * 1024 * 1024;
-  const movie = await readFile("public/walkthrough.webm");
+  const webkit = browserName === "webkit";
+  const path = "public/walkthrough.webm";
+  const movie = webkit ? await multipartMP4(boundary) : await readFile(path);
   expect(movie.length).toBeGreaterThan(boundary);
   await page.goto("/");
   await page
     .locator("input[type=file]")
     .first()
-    .setInputFiles("public/walkthrough.webm");
+    .setInputFiles(
+      webkit
+        ? { name: "multipart.mp4", mimeType: "video/mp4", buffer: movie }
+        : path,
+    );
   await click(page, "Share");
   const paused = Promise.withResolvers(),
     release = Promise.withResolvers();
@@ -211,38 +292,46 @@ test("resume a multi-part upload, protect a completed link on conflict and relea
     close = Promise.withResolvers();
   let token;
   try {
-    await page.route("**/api/uploads/*", async (route) => {
-      const req = route.request();
-      if (
-        req.method() === "PATCH" &&
-        Number(req.headers()["upload-offset"]) === boundary
-      ) {
-        paused.resolve();
-        await release.promise;
-        await route.abort().catch(() => {});
-      } else await route.continue();
-    });
+    if (webkit) await pauseWebKitUpload(page, boundary);
+    else
+      await page.route("**/api/uploads/*", async (route) => {
+        const req = route.request();
+        if (
+          req.method() === "PATCH" &&
+          Number(req.headers()["upload-offset"]) === boundary
+        ) {
+          paused.resolve();
+          await release.promise;
+          await route.abort().catch(() => {});
+        } else await route.continue();
+      });
     await click(page, "Publish link");
-    await paused.promise;
+    if (webkit) await page.waitForFunction(() => window.secondPart);
+    else await paused.promise;
     await click(page, "Stop and close");
     release.resolve();
-    await page.unroute("**/api/uploads/*");
+    if (!webkit) await page.unroute("**/api/uploads/*");
     // Drop the response after the real server has committed publication.
-    await page.route(
-      "**/api/uploads/*/complete",
-      async (route) => {
-        const completed = await route.fetch();
-        published.resolve(await completed.json());
-        await close.promise;
-        await route.abort().catch(() => {});
-      },
-      { times: 1 },
-    );
+    if (!webkit)
+      await page.route(
+        "**/api/uploads/*/complete",
+        async (route) => {
+          const completed = await route.fetch();
+          published.resolve(await completed.json());
+          await close.promise;
+          await route.abort().catch(() => {});
+        },
+        { times: 1 },
+      );
     await page.reload();
+    if (webkit) await pauseWebKitCompletion(page);
     await page.locator("article .open").click();
     await click(page, "Share");
     await click(page, "Resume upload");
-    ({ token } = await published.promise);
+    if (webkit) {
+      await page.waitForFunction(() => window.published);
+      ({ token } = await page.evaluate(() => window.published));
+    } else ({ token } = await published.promise);
     expect(token).toMatch(/^[\w-]{32}$/);
     await click(page, "Close and check later");
     close.resolve();
