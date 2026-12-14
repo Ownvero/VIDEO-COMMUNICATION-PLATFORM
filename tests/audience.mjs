@@ -17,8 +17,7 @@ test("public, workspace and unlisted links separate discovery, media, embeds and
   ].map(([workspace, role]) => ({
     workspace,
     role,
-    // A former uploader can be downgraded without losing its publications.
-    actor: role === "reviewer" ? "owner" : role,
+    actor: role,
     key: randomId(),
   }));
   const file = join(data, "keys");
@@ -275,4 +274,36 @@ test("public, workspace and unlisted links separate discovery, media, embeds and
   await request(path, fresh, "DELETE");
   assert.deepEqual(await catalogue("public"), []);
   await request("/embed/" + listed, "", "GET", undefined, 404);
+  // Rotate the reviewer key, remove a publisher, and downgrade the original
+  // uploader while keeping their actor name and key. Re-read the actual file.
+  const oldReviewer = await login(3);
+  const removed = await login(1);
+  await stop();
+  const oldKey = members[3].key;
+  members[3].key = randomId();
+  members[0].role = "reviewer";
+  await writeFile(file, JSON.stringify([members[0], members[2], members[3]]));
+  server = await start(
+    config({ DATA_DIR: data, PORT: "0", WORKSPACES_FILE: file }),
+  );
+  for (const cookie of [oldReviewer, removed, fresh]) {
+    assert.equal(
+      (await request("/api/session", cookie)).payload.authorized,
+      false,
+    );
+    await request(restricted + "/media", cookie, "GET", undefined, 403);
+  }
+  for (const key of [oldKey, members[1].key])
+    await request("/api/session", "", "POST", { key }, 401);
+  const downgraded = await login(0);
+  assert.equal(
+    (await request(restricted, downgraded)).payload.canManage,
+    false,
+  );
+  await request(restricted, downgraded, "DELETE", undefined, 403);
+  await request(restricted, downgraded, "PATCH", edit, 403);
+  const current = await login(3);
+  assert.deepEqual(await catalogue("team", current), [team]);
+  await request("/api/session", current, "DELETE");
+  await request(restricted + "/media", current, "GET", undefined, 403);
 });
