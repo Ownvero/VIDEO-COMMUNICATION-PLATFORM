@@ -2,10 +2,12 @@
 // a local production image, TEST_RCLONE to a trusted static Linux executable,
 // and have postgres:17-bookworm already pulled. Requires Docker Compose, Node and
 // OpenSSL. Uses disposable private credentials, two certificates, two databases,
-// an encrypted bucket, a temporary volume, and a random loopback port.
+// an encrypted bucket, temporary volumes, and a random loopback port. This
+// copies private local staging data directly between disposable volumes on
+// the same test machine. It does not perform offsite backup.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
@@ -187,9 +189,32 @@ try {
       interval: 2s
       timeout: 5s
       retries: 25
+  coldcopy:
+    tmpfs: ["/var/lib/postgresql/data"]
+    image: postgres:17-bookworm
+    profiles: ["maintenance"]
+    network_mode: none
+    entrypoint: ["sh", "-ec"]
+    volumes:
+      - recordings:/from/staging:ro
+      - restored-stage:/to/staging
+      - original-objects:/from/bucket:ro
+      - restored-objects:/to/bucket
+    command:
+      - |
+        cd /from
+        find staging bucket -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/checksums
+        test -s /tmp/checksums
+        cp -a staging/. /to/staging
+        cp -a bucket/. /to/bucket
+        cd /to
+        sha256sum --quiet -c /tmp/checksums
+        echo "Checked copied file hashes with SHA-256" "$$(wc -l < /tmp/checksums)"
   media:
+    tmpfs: ["/var/lib/postgresql/data"]
     image: postgres:17-bookworm
     volumes:
+      - original-objects:/objects
       - ${privateDir}/media.key:/auth/key:ro
       - ${privateDir}/media.pem:/auth/cert:ro
       - ${privateDir}/rclone.key:/auth/credentials:ro
@@ -206,10 +231,12 @@ try {
       media:
         condition: service_started
     environment:
+      PUBLICATION_WORKER: "0"
       POSTGRES_URL_FILE: /run/secrets/db
       MEDIA_S3_FILE: /run/secrets/s3
       NODE_EXTRA_CA_CERTS: /run/secrets/trust
     volumes:
+      - recordings:/data
       - ${privateDir}/db.url:/run/secrets/db:ro
       - ${privateDir}/config.json:/run/secrets/s3:ro
       - ${privateDir}/key:/run/secrets/key:ro
@@ -218,6 +245,10 @@ try {
     healthcheck:
       interval: 3s
     image: ${JSON.stringify(image)}
+volumes:
+  restored-stage:
+  original-objects:
+  restored-objects:
 `,
   );
   compose("config", "--quiet");
@@ -251,6 +282,8 @@ try {
   const upload = "/api/uploads/" + id;
   const part = await call("PATCH", upload, 200, bytes, {
     "upload-offset": "0",
+    "upload-checksum":
+      "sha256 " + createHash("sha256").update(bytes).digest("base64"),
   });
   assert.equal(part.offset, bytes.length);
   const { token } = await call("POST", upload + "/complete", 200, {});
@@ -290,9 +323,57 @@ try {
     size,
     "including authentication overhead",
   );
-  compose("stop", "ownvero");
-  // Keep the original database intact. Restore to a fresh one and restart
-  // against the same stopped staging volume and encrypted S3 objects.
+  // Leave a second, fully staged MP4 approved for publication while
+  // automated finalization is explicitly paused. There must be no link yet.
+  const staged = await readFile("tests/native-fixture.mp4");
+  const next = await call("POST", "/api/uploads", 200, {
+    title: "Pending",
+    mime: "video/mp4",
+    size: staged.length,
+    duration: 2,
+    download: false,
+    audience: "team",
+  });
+  const pending = "/api/uploads/" + next.id;
+  const patch = await call("PATCH", pending, 200, staged, {
+    "upload-offset": "0",
+    "upload-checksum":
+      "sha256 " + createHash("sha256").update(staged).digest("base64"),
+  });
+  assert.equal(patch.offset, staged.length);
+  const ack = await call(
+    "POST",
+    pending + "/complete",
+    202,
+    {},
+    { prefer: "respond-async" },
+  );
+  assert.equal(ack.state, "queued");
+  assert.equal(ack.token, undefined);
+  assert.equal(sql("SELECT count(*) FROM publication_jobs"), "1");
+  assert.equal(
+    sql("SELECT count(*) FROM uploads WHERE token IS NOT NULL"),
+    "1",
+  );
+  console.log(
+    "Accepted queued, checksummed team publication with worker paused.",
+    staged.length,
+    "bytes",
+  );
+  compose("stop", "ownvero", "media");
+  const copied = compose(
+    "run",
+    "--rm",
+    "--no-deps",
+    "--pull",
+    "never",
+    "-T",
+    "coldcopy",
+  ).trim();
+  assert.match(copied, /Checked copied file hashes with SHA-256 [1-9]/);
+  console.log(copied);
+  // Keep original volumes and database intact. Point the next app instance
+  // at a new database and two fresh volumes, then enable the worker.
   compose(
     "exec",
     "-T",
@@ -313,10 +394,11 @@ try {
   );
   await writeFile(
     override,
-    (await readFile(override, "utf8")).replace(
-      "/db.url:/run/secrets/db:ro",
-      "/restored.url:/run/secrets/db:ro",
-    ),
+    (await readFile(override, "utf8"))
+      .replace("/db.url:/run/secrets/db:ro", "/restored.url:/run/secrets/db:ro")
+      .replace("original-objects:/objects", "restored-objects:/objects")
+      .replace("recordings:/data", "restored-stage:/data")
+      .replace('PUBLICATION_WORKER: "0"', 'PUBLICATION_WORKER: "1"'),
   );
   compose(
     "up",
@@ -334,8 +416,23 @@ try {
     ),
     "1",
   );
+  for (const [service, path, volume] of [
+    ["ownvero", "/data", "restored-stage"],
+    ["media", "/objects", "restored-objects"],
+  ]) {
+    const id = compose("ps", "--quiet", service).trim();
+    const mounts = JSON.parse(
+      execFileSync("docker", ["inspect", "--format", "{{json .Mounts}}", id], {
+        encoding: "utf8",
+      }),
+    );
+    assert.equal(
+      mounts.find((m) => m.Destination === path)?.Name,
+      project + "_" + volume,
+    );
+  }
   console.log(
-    "Cold pg_dump restored into a new database, reconnected with the original staging volume and encrypted bucket.",
+    "Cold pg_dump restored into a fresh database. Verified replacement staging and object volume mounts.",
   );
   port = Number(compose("port", "ownvero", "4173").trim().split(":")[1]);
   await call("GET", "/api/shares", 401);
@@ -347,14 +444,42 @@ try {
   assert.deepEqual(await call("GET", link + "/media", 200), bytes);
   console.log("Restored whole media matched", bytes.length, "source bytes");
   await call("POST", "/api/session", 200, { key });
-  await call("DELETE", link, 200);
-  await call("GET", link + "/media", 404);
+  let done;
+  for (let i = 0; i < 100; i++) {
+    done = await call("GET", pending + "/publication", 200);
+    if (done.state === "published") break;
+    assert.notEqual(done.state, "failed");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.equal(done.state, "published");
+  const second = "/api/shares/" + done.token;
+  assert.deepEqual(await call("GET", second + "/media", 200), staged);
+  const repeat = await call(
+    "POST",
+    pending + "/complete",
+    200,
+    {},
+    { prefer: "respond-async" },
+  );
+  assert.equal(repeat.token, done.token);
+  const active = cookie;
+  cookie = undefined;
+  await call("GET", second + "/media", 403);
+  cookie = active;
+  console.log(
+    "Restored job published with exact bytes, denied guest playback and retained its token on repeated completion.",
+  );
+  for (const item of [second, link]) {
+    await call("DELETE", item, 200);
+    await call("GET", item + "/media", 404);
+  }
+
   console.log(
     "Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.",
   );
 } finally {
   try {
-    compose("down", "--volumes");
+    compose("--profile", "maintenance", "down", "--volumes");
   } finally {
     await rm(privateDir, { recursive: true, force: true });
   }

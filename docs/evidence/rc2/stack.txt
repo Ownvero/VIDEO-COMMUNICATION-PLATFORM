@@ -1,72 +1,98 @@
-Ownvero 0.4.0-rc.2 | isolated git archive e5e2e071ed4a3965398d00247ed06e97eb4becc4
+Ownvero 0.4.0-rc.2 | isolated git archive 97a66f9d9879861a04bec3b9760f72c02c9ce3e0
 Docker client 29.9.2 daemon 29.9.2
 Docker Compose version v2.40.3
-Image sha256:ced3b35cfceaac1a5b39f18120b67923e7191c454409a4109f9af255d758a24d runtime user node
-Additional three-container test with dedicated PostgreSQL 17.12, rclone 1.76.1 and independent one-day TLS certificates
-The source data volume and bucket remain available in this cold database-restore scenario.
-The test verifies the restored bytes, PostgreSQL transport in pg_stat_ssl and encrypted S3 object size.
-The private Docker network supplied service names. No external storage or database provider was tested.
+Image sha256:5106e370f320bd9aaa15a20b7e082bd3ea551dbdfc84c494879a3297a7e7e1d3 runtime user node
+PostgreSQL 17.12 and rclone 1.76.1 each used a separate one-day TLS certificate on the local Docker network.
+Additional cold restore check on the same host. Reproduction from repository root
+OWNVERO_TEST_IMAGE=ownvero-local:tested TEST_RCLONE=/path/to/rclone node scripts/verify-stack.mjs
+edaab8db78a95a592118ed31852c71413dff3716646b689ed27254a4b8d43f3c  scripts/verify-stack.mjs
 Postgres image sha256:850a2f036953dbe09006295666ee46737e4a15f9ede370bf3bf5718ec0a9e087
-OWNVERO_TEST_IMAGE=ownvero-local:tested TEST_RCLONE=/path/to/rclone node verify-stack.mjs
-11fe3e8cdfd581f91a3673fea4aa3e50d3b6f0efe13a66316f4f1e5af7f33aff  verify-stack.mjs
+The verifier runs with the candidate image above. This repeat uses
+the revised script to check a fresh PostgreSQL database and fresh staging and bucket volumes.
+Both app and S3 containers stop for the copy. The source volumes mount read-only in
+a separate, offline container. The test uses the same secret keys throughout.
+The earlier cold-copy dry run passed data checks but left two disposable source volumes.
+They were removed under the unique test project and the script now includes the maintenance
+profile at teardown. Local volume transfer alone does not establish off-site disaster recovery.
  Network [disposable project]_default  Creating
  Network [disposable project]_default  Created
+ Volume [disposable project]_original-objects  Creating
+ Volume [disposable project]_original-objects  Created
  Volume [disposable project]_recordings  Creating
  Volume [disposable project]_recordings  Created
- Container [disposable project]-db-1  Creating
  Container [disposable project]-media-1  Creating
+ Container [disposable project]-db-1  Creating
  Container [disposable project]-media-1  Created
  Container [disposable project]-db-1  Created
  Container [disposable project]-ownvero-1  Creating
  Container [disposable project]-ownvero-1  Created
- Container [disposable project]-media-1  Starting
  Container [disposable project]-db-1  Starting
- Container [disposable project]-media-1  Started
+ Container [disposable project]-media-1  Starting
  Container [disposable project]-db-1  Started
+ Container [disposable project]-media-1  Started
  Container [disposable project]-db-1  Waiting
  Container [disposable project]-db-1  Healthy
  Container [disposable project]-ownvero-1  Starting
  Container [disposable project]-ownvero-1  Started
- Container [disposable project]-ownvero-1  Waiting
- Container [disposable project]-media-1  Waiting
  Container [disposable project]-db-1  Waiting
+ Container [disposable project]-media-1  Waiting
+ Container [disposable project]-ownvero-1  Waiting
  Container [disposable project]-db-1  Healthy
  Container [disposable project]-media-1  Healthy
  Container [disposable project]-ownvero-1  Healthy
 Active app PostgreSQL connection and TLS t|TLSv1.3
 Committed encrypted remote media record and HTTPS S3 object verified against actual bytes 1102 including authentication overhead
+Accepted queued, checksummed team publication with worker paused. 49025 bytes
  Container [disposable project]-ownvero-1  Stopping
  Container [disposable project]-ownvero-1  Stopped
+ Container [disposable project]-media-1  Stopping
+ Container [disposable project]-media-1  Stopped
+ Volume [disposable project]_restored-stage  Creating
+ Volume [disposable project]_restored-stage  Created
+ Volume [disposable project]_restored-objects  Creating
+ Volume [disposable project]_restored-objects  Created
+Checked copied file hashes with SHA-256 4
  Container [disposable project]-db-1  Running
- Container [disposable project]-media-1  Running
+ Container [disposable project]-media-1  Recreate
+ Container [disposable project]-media-1  Recreated
  Container [disposable project]-ownvero-1  Recreate
  Container [disposable project]-ownvero-1  Recreated
+ Container [disposable project]-media-1  Starting
+ Container [disposable project]-media-1  Started
  Container [disposable project]-db-1  Waiting
  Container [disposable project]-db-1  Healthy
  Container [disposable project]-ownvero-1  Starting
  Container [disposable project]-ownvero-1  Started
- Container [disposable project]-db-1  Waiting
- Container [disposable project]-media-1  Waiting
  Container [disposable project]-ownvero-1  Waiting
+ Container [disposable project]-media-1  Waiting
+ Container [disposable project]-db-1  Waiting
  Container [disposable project]-db-1  Healthy
  Container [disposable project]-media-1  Healthy
  Container [disposable project]-ownvero-1  Healthy
-Cold pg_dump restored into a new database, reconnected with the original staging volume and encrypted bucket.
+Cold pg_dump restored into a fresh database. Verified replacement staging and object volume mounts.
 Restored whole media matched 1074 source bytes
+Restored job published with exact bytes, denied guest playback and retained its token on repeated completion.
 Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.
  Container [disposable project]-ownvero-1  Stopping
  Container [disposable project]-ownvero-1  Stopped
  Container [disposable project]-ownvero-1  Removing
  Container [disposable project]-ownvero-1  Removed
- Container [disposable project]-db-1  Stopping
  Container [disposable project]-media-1  Stopping
+ Container [disposable project]-db-1  Stopping
  Container [disposable project]-media-1  Stopped
  Container [disposable project]-media-1  Removing
  Container [disposable project]-db-1  Stopped
  Container [disposable project]-db-1  Removing
  Container [disposable project]-media-1  Removed
  Container [disposable project]-db-1  Removed
+ Volume [disposable project]_restored-objects  Removing
  Volume [disposable project]_recordings  Removing
+ Volume [disposable project]_restored-stage  Removing
  Network [disposable project]_default  Removing
+ Volume [disposable project]_restored-objects  Removed
  Volume [disposable project]_recordings  Removed
+ Volume [disposable project]_restored-stage  Removed
+ Volume [disposable project]_original-objects  Removing
+ Volume [disposable project]_original-objects  Removed
  Network [disposable project]_default  Removed
+After teardown, the Compose project label matched zero volumes, containers or networks.

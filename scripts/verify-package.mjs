@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, mkdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { once } from "node:events";
 import { promisify } from "node:util";
@@ -41,6 +41,22 @@ async function extract(file, name) {
 try {
   const web = await extract(expected[0], "web");
   const extension = await extract(expected[1], "extension");
+  // The package is usable offline. Validate relative documentation links
+  // against the files in the zip, without consulting the source checkout.
+  const guides = join(web, "docs");
+  let checkedLinks = 0;
+  for (const name of await readdir(guides)) {
+    if (!name.endsWith(".md")) continue;
+    const guide = await readFile(join(guides, name), "utf8");
+    for (const [, target] of guide.matchAll(/\]\(([^)]+)\)/g)) {
+      if (target.includes(":") || target.startsWith("#")) continue;
+      const file = resolve(guides, target.split("#")[0]);
+      assert.ok(file.startsWith(web + sep), "External file in " + name);
+      assert.ok((await stat(file)).isFile(), name + " → " + target);
+      checkedLinks++;
+    }
+  }
+  console.log("Verified", checkedLinks, "relative guide links offline.");
   const verify = () =>
     execFileSync(process.execPath, ["tools/install.mjs", "--verify"], {
       cwd: web,
@@ -113,7 +129,11 @@ try {
   const { start } = await module("server/index.mjs");
   const { config } = await module("server/auth.mjs");
   const server = await start(
-    config({ PORT: "0", DATA_DIR: join(temp, "data") }),
+    config({
+      PORT: "0",
+      DATA_DIR: join(temp, "data"),
+      OWNVERO_DOWNLOAD_DIR: assets,
+    }),
   );
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
@@ -122,6 +142,25 @@ try {
       assert.equal(response.status, 200, file);
       assert.ok((await response.arrayBuffer()).byteLength > 0);
     }
+    for (const file of [...seen, "SHA256SUMS"]) {
+      const url = origin + "/downloads/" + file;
+      const head = await fetch(url, { method: "HEAD" });
+      assert.equal(head.status, 200);
+      assert.equal(
+        head.headers.get("Content-Disposition"),
+        'attachment; filename="' + file + '"',
+      );
+      const response = await fetch(url);
+      assert.equal(response.status, 200);
+      const data = Buffer.from(await response.arrayBuffer());
+      assert.equal(Number(head.headers.get("Content-Length")), data.length);
+      assert.deepEqual(data, await readFile(join(assets, file)));
+      console.log("Verified HTTP download", file, data.length, "bytes");
+    }
+    assert.equal(
+      (await fetch(origin + "/downloads/extension/app.js")).status,
+      404,
+    );
     const fixture = resolve("tests/server-colours.mp4");
     const client = async (...args) =>
       (
