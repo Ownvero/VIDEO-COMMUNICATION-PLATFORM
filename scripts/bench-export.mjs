@@ -188,8 +188,10 @@ function probeSyncAt(file, targetSec) {
       String(winStart),
       "-i",
       file,
-      "-t",
-      String(winDur),
+      // With -copyts an output -t is not measured from the seek point and
+      // truncates the window; -to takes the absolute end time.
+      "-to",
+      String(winStart + winDur),
       "-copyts",
       "-fps_mode",
       "passthrough",
@@ -226,8 +228,10 @@ function probeSyncAt(file, targetSec) {
       String(winStart),
       "-i",
       file,
-      "-t",
-      String(winDur),
+      // With -copyts an output -t is not measured from the seek point and
+      // truncates the window; -to takes the absolute end time.
+      "-to",
+      String(winStart + winDur),
       "-copyts",
       "-ac",
       "1",
@@ -369,7 +373,9 @@ async function verifyOver4GiB(dir) {
       writer.audio(opusPkt, 960);
       aIdx++;
     }
-    if (i % 16 === 0) await new Promise((r) => setImmediate(r));
+    // Honour backpressure: without it a slow disk buffers gigabytes in memory.
+    if (payloadStream.writableNeedDrain)
+      await new Promise((r) => payloadStream.once("drain", r));
   }
   while (aIdx < totalAudioPkts) {
     writer.audio(opusPkt, 960);
@@ -515,7 +521,8 @@ try {
   });
   const context = await browser.newContext();
   const page = await context.newPage();
-  const cdp = await context.newCDPSession(page);
+  // SystemInfo.getProcessInfo is only served on the browser target.
+  const cdp = await browser.newBrowserCDPSession();
   await page.goto(origin + "/");
   await page.addScriptTag({ url: origin + "/bundle.js" });
 

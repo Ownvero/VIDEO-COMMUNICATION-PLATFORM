@@ -5,6 +5,7 @@ import { bytes, fmt } from "./model.ts";
 import { defaultPreset, plan, type Plan, type Preset } from "./exporter.ts";
 import * as jobs from "./jobs.ts";
 import { get } from "./store.ts";
+import { profileOf, soundProfiles } from "./sound.ts";
 
 const sizes = [
   [0, "Source size"],
@@ -24,6 +25,9 @@ function remembered(): Preset {
     return defaultPreset;
   }
 }
+
+// The Sound choice also applies to the quick WAV export.
+export const rememberedSound = () => remembered().sound;
 
 const silent = () =>
   confirm(
@@ -118,6 +122,24 @@ export function PreciseExport({
             <option value="light">Lightweight</option>
           </select>
         </label>
+        <label>
+          Sound
+          <select
+            aria-label="Sound"
+            value={profileOf(preset.sound)}
+            onChange={(e) =>
+              change({
+                sound: soundProfiles.find(([k]) => k === e.target.value)?.[2],
+              })
+            }
+          >
+            {soundProfiles.map(([k, name]) => (
+              <option key={k} value={k}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <small aria-live="polite" className="plan">
         {result === undefined
@@ -159,7 +181,8 @@ export function PreciseExport({
       <small>
         Renders every frame in the background, with no length limit. You can
         keep editing; the export uses the timeline as it is now. The file is
-        checked by decoding it again before it is saved.
+        checked by decoding it again before it is saved. Loudness settings
+        read the whole mix once before rendering.
       </small>
     </div>
   );
@@ -227,7 +250,24 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
                   ))}
                   <li>
                     {j.report.video} · {j.report.audio} sound
+                    {j.report.sound ? " · " + j.report.sound : ""}
                   </li>
+                  {j.report.loudness && (
+                    <li>
+                      {Number.isFinite(j.report.loudness.measured)
+                        ? "Loudness " +
+                          j.report.loudness.reached.toFixed(1) +
+                          " LUFS (was " +
+                          j.report.loudness.measured.toFixed(1) +
+                          "), sample peak " +
+                          j.report.loudness.peak.toFixed(1) +
+                          " dBFS" +
+                          (j.report.loudness.limited
+                            ? ". Held below the target to keep peaks under -1 dBFS."
+                            : "")
+                        : "The mix is silent; no loudness change applied."}
+                    </li>
+                  )}
                 </ul>
               </details>
               <button onClick={() => jobs.save(j.id)}>

@@ -11,7 +11,8 @@ import {
 } from "./model.ts";
 import type { Project, Source, Edit } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
-import { mixer } from "./mixer.ts";
+import { openSound, type SoundSource } from "./sound.ts";
+import type { SoundSettings } from "./dsp.ts";
 import { openSink } from "./sink.ts";
 import { mimeFor, release } from "./capture.ts";
 
@@ -351,10 +352,11 @@ export async function render(
   format: Format,
   signal: AbortSignal,
   progress: (value: number) => void,
+  sound?: SoundSettings,
 ) {
   const { edit } = p,
     total = duration(edit.clips);
-  if (format === "WAV") return wav(p, signal, progress);
+  if (format === "WAV") return wav(p, signal, progress, sound);
   const scope = new AbortController();
   signal.addEventListener("abort", () => scope.abort(), { once: true });
   const canvas = document.createElement("canvas");
@@ -462,6 +464,7 @@ async function wav(
   p: Project,
   signal: AbortSignal,
   progress: (n: number) => void,
+  settings?: SoundSettings,
 ) {
   const rate = 44100,
     total = duration(p.edit.clips);
@@ -488,11 +491,16 @@ async function wav(
   u(32, 0x100004);
   str(36, "data");
   u(40, n * 4);
-  const mix = mixer(p, rate, media);
+  // Loudness normalisation reads the mix once first (the first 30%).
+  const measures = settings?.loudness !== undefined;
+  let mix: SoundSource;
   try {
-    await mix.probe();
+    mix = await openSound(p, rate, media, settings, {
+      signal,
+      measuring: (d) => progress(d * 0.3),
+    });
   } catch (e) {
-    mix.close();
+    if (signal.aborted) throw e;
     throw Error(
       "Cannot decode audio. " +
         (e instanceof Error ? e.message : "Check that the clips have sound."),
@@ -516,7 +524,7 @@ async function wav(
       sink.write(new Uint8Array(pcm.buffer));
       await sink.drain(32 * 1024 ** 2);
       at += count;
-      progress(at / n);
+      progress(measures ? 0.3 + (0.7 * at) / n : at / n);
     }
     signal.throwIfAborted();
     return new Blob([await sink.finish()], { type: "audio/wav" });

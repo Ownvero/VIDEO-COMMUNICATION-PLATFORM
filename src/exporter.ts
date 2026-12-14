@@ -12,7 +12,8 @@ import { FrameReader } from "./frames.ts";
 import { media } from "./store.ts";
 import { MovieWriter } from "./movie.ts";
 import { WebmWriter } from "./matroska.ts";
-import { mixer, type Processor } from "./mixer.ts";
+import { openSound, describeSound, type SoundReport, type SoundSource } from "./sound.ts";
+import type { SoundSettings } from "./dsp.ts";
 import { openSink, type Sink } from "./sink.ts";
 import { opusSamples, packetCounts } from "./demux.ts";
 import { StreamReader, tick } from "./pcm.ts";
@@ -24,6 +25,7 @@ export type Preset = {
   height: number; // 0 keeps the source height (up to 2160)
   fps: 24 | 30 | 60;
   quality: Quality;
+  sound?: SoundSettings; // absent in presets saved before sound processing
 };
 export const defaultPreset: Preset = {
   container: "mp4",
@@ -56,6 +58,8 @@ export type Report = {
   audio: string;
   disk: boolean;
   checks: string[];
+  sound?: string;
+  loudness?: SoundReport;
 };
 
 const rate = 48000;
@@ -347,7 +351,6 @@ export async function exportMovie(
     signal: AbortSignal;
     progress: (done: number) => void;
     allowSilent: () => boolean;
-    processors?: Processor[];
     name: string;
     sink?: Sink;
   },
@@ -364,19 +367,21 @@ export async function exportMovie(
   const ticks = Math.round(job.seconds * rate);
   const count = Math.ceil((ticks * fps) / rate);
 
-  // Check the mix opens before encoding any pictures.
-  let mix = job.audio
-    ? mixer(p, rate, media, { processors: options.processors })
-    : undefined;
-  if (mix) {
+  // Check the mix opens before encoding any pictures. Loudness
+  // normalisation measures the whole mix here; it counts as the first 10%.
+  const measures = job.audio && preset.sound?.loudness !== undefined;
+  let mix: SoundSource | undefined;
+  if (job.audio) {
     try {
-      await mix.probe();
+      mix = await openSound(p, rate, media, preset.sound, {
+        signal,
+        measuring: (d) => progress(d * 0.1),
+      });
     } catch (e) {
-      mix.close();
-      mix = undefined;
-      if (!options.allowSilent()) throw e;
+      if (signal.aborted || !options.allowSilent()) throw e;
     }
   }
+  const picture = (d: number) => progress(measures ? 0.1 + 0.9 * d : d);
   const sound = mix ? job.sound : "none";
   const priming = mix ? await measureDelay(job.audio!, signal) : 0;
 
@@ -597,7 +602,7 @@ export async function exportMovie(
       }
       pump();
       if (sink.disk) await sink.drain(64 * 1024 ** 2);
-      progress((i + 1) / count);
+      picture((i + 1) / count);
     }
     await encodeAudio(ticks);
     await videoEncoder.flush();
@@ -651,6 +656,8 @@ export async function exportMovie(
           (job.hardware ? " (hardware)" : " (software)") +
           (sequential ? ", sequential decode" : ", seek decode"),
         audio: sound === "none" ? "none" : job.audio!.codec,
+        sound: sound === "none" ? undefined : describeSound(preset.sound),
+        loudness: mix?.report,
         disk: sink.disk,
         checks,
       },

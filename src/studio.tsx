@@ -1,7 +1,7 @@
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
 import { Transcription } from "./transcription.tsx";
-import { PreciseExport } from "./exportJobs.tsx";
+import { PreciseExport, rememberedSound } from "./exportJobs.tsx";
 import { nativeExport } from "./nativeExport.ts";
 import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
@@ -119,7 +119,14 @@ function Export({ p, close }: { p: Project; close: () => void }) {
           blob = await playable(p.sources[0]);
         else if (nativeStudio && f === "MP4")
           blob = await nativeExport(p, scope.current.signal, update);
-        else blob = await render(p, f as Format, scope.current.signal, update);
+        else
+          blob = await render(
+            p,
+            f as Format,
+            scope.current.signal,
+            update,
+            f === "WAV" && !nativeStudio ? rememberedSound() : undefined,
+          );
         if (!scope.current.signal.aborted) {
           download(blob, p.title + "." + f.toLowerCase());
           close();
@@ -157,8 +164,9 @@ function Export({ p, close }: { p: Project; close: () => void }) {
               ))}
             </div>
             <small>
-              WAV requires decodable audio. GIF is available for clips up to 30
-              seconds.
+              WAV requires decodable audio
+              {nativeStudio ? "" : " and uses the Sound choice below"}. GIF is
+              available for clips up to 30 seconds.
             </small>
             {!nativeStudio && <PreciseExport p={p} started={close} />}
             {p.edit.cues.length > 0 && (
