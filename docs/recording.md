@@ -35,6 +35,12 @@ Press **Alt+B** with the recorder focused, or click **Mark chapter** when a new 
 | Enter or Space                     | Begin and finish a selection or drawing       |
 | Escape during a keyboard gesture   | Cancel the gesture                            |
 
+## Recover a take
+
+If a recorder tab closes unexpectedly, reopen the Library in the **same browser profile and origin**. Each saved fragment includes the take ID, track layout, chapter marks and retake start. **Recover** opens the available tracks together in Studio. If one file is unreadable, expand **Recover individual tracks** and choose **Open separately** for the usable ones. **Save fragments** downloads a raw track, which may be incomplete. **Discard fragments** permanently removes all remaining tracks listed for that take. An older interrupted take without the linking information appears as separate recordings.
+
+Browser locks hide active recordings, including paused takes, on browsers with Web Locks. Without lock information the app waits at least 30 seconds from the last write before offering recovery. Check other tabs and refresh the library before taking action. Changes after the last successful write can be lost. A missing video track cannot be reconstructed from the remaining audio.
+
 ## Verification
 
 Run `node --test tests/capture.mjs` for geometry checks. Run `npx playwright test tests/e2e/recorder.spec.mjs` with the repository configuration for generated screen, camera and sound inputs. The tests decode samples from the main track in an editable four-track archive, check mask coverage and crop dimensions, exercise live tools and audio controls, and check release after cancellation and delayed grants. They do not verify actual OS pickers, physical devices, sustained performance or every browser.

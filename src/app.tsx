@@ -37,6 +37,7 @@ import type { Project } from "./contracts.ts";
 import { Studio } from "./studio.tsx";
 import { Viewer, Links, Directory } from "./share.tsx";
 import { Recorder } from "./recorder.tsx";
+import { Recovery } from "./recovery.tsx";
 import {
   Modal,
   Logo,
@@ -52,12 +53,8 @@ import {
   all,
   importSource,
   save,
-  finish,
   unpack,
   erase,
-  discard,
-  media,
-  download,
   organize,
   get,
   foldersKey,
@@ -582,47 +579,9 @@ function App() {
               tour={() => lesson(3)}
             />
           )}
-          {library &&
-            pending.map(({ source: s }) => (
-              <div className="listItem wrap" key={s.id}>
-                <div className="grow">
-                  <strong>Interrupted recording</strong>
-                  <p>
-                    {s.name} · {bytes(s.bytes)}
-                  </p>
-                </div>
-                <button onClick={() => run(async () => open(await finish(s)))}>
-                  Recover
-                </button>
-                <button
-                  onClick={() =>
-                    run(async () =>
-                      download(
-                        await media(s),
-                        s.name + (s.mime.includes("mp4") ? ".mp4" : ".webm"),
-                      ),
-                    )
-                  }
-                >
-                  Save fragments
-                </button>
-                <Icon
-                  label="Discard fragments"
-                  onClick={() =>
-                    run(async () => {
-                      if (
-                        confirm("Permanently delete these local fragments?")
-                      ) {
-                        await discard(s);
-                        refresh();
-                      }
-                    })
-                  }
-                >
-                  <Trash2 />
-                </Icon>
-              </div>
-            ))}
+          {library && (
+            <Recovery rows={pending} complete={open} refresh={refresh} />
+          )}
           {shares ? (
             <Links />
           ) : examples ? (

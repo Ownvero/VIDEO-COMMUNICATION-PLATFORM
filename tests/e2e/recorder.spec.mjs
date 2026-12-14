@@ -250,3 +250,102 @@ test("Audio-only controls mute, pause and save with scrolling notes", async ({
   await page.keyboard.press("Alt+s");
   await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
 });
+
+// Read the durable journal instead of guessing when the recorder has emitted
+// a fragment. Checks also cover reopening the project after the recorder tab dies.
+async function persisted(page) {
+  return page.evaluate(async () => {
+    const read = (request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const db = await read(indexedDB.open("ownvero"));
+    try {
+      const t = db.transaction(["pending", "projects", "chunks"]);
+      const [pending, projects, chunks] = await Promise.all([
+        read(t.objectStore("pending").getAll()),
+        read(t.objectStore("projects").getAll()),
+        read(t.objectStore("chunks").count()),
+      ]);
+      return { pending, projects, chunks };
+    } finally {
+      db.close();
+    }
+  });
+}
+
+test("Interrupted screen, camera, mic and shared audio recover together and resist stale discard", async ({
+  page,
+  context,
+}) => {
+  await setup(page);
+  await page.getByLabel("Recording mode").selectOption("Screen + camera");
+  await click(page, "Microphone");
+  await click(page, "Recording settings");
+  await page.getByLabel("Request shared audio").check();
+  await page.getByLabel("Record separate tracks").check();
+  await page.getByLabel("Camera position").selectOption("Top left");
+  await click(page, "Done");
+  await click(page, "Start recording");
+  await click(page, "Mark chapter");
+  await expect
+    .poll(
+      async () =>
+        (await persisted(page)).pending.filter(
+          (row) => row.source.chunks >= 2 && row.take.markers.length === 1,
+        ).length,
+      { timeout: 16000 },
+    )
+    .toBe(4);
+  await page.keyboard.press("Alt+p");
+  await expect(page.getByRole("heading", { name: "Paused" })).toBeVisible();
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(button(other, "Start recording")).toBeVisible();
+  await expect(button(other, "Recover")).toHaveCount(0);
+  await page.close();
+  await other.reload();
+  await expect(other.getByText(/4 of 4 tracks available/)).toBeVisible();
+  await expect(button(other, "Recover")).toHaveCount(1);
+
+  const recovery = await context.newPage();
+  await recovery.goto("/");
+  const before = await persisted(recovery);
+  expect(before.projects).toHaveLength(0);
+  await click(recovery, "Recover");
+  await expect(button(recovery, "Play")).toBeEnabled({ timeout: 16000 });
+  const state = await persisted(recovery);
+  expect(state.pending).toHaveLength(0);
+  expect(state.projects).toHaveLength(1);
+  const [project] = state.projects;
+  expect(project.sources).toHaveLength(4);
+  expect(project.edit.chapters).toHaveLength(1);
+  expect(project.edit.layout.mix).toMatchObject({ x: 5, y: 5 });
+  const [main, ...companions] = project.sources;
+  expect(main.id).toBe(project.edit.clips[0].source);
+  expect(Object.keys(main.tracks).sort()).toEqual(["camera", "mic", "system"]);
+  expect(Object.values(main.tracks).sort()).toEqual(
+    companions.map((s) => s.id).sort(),
+  );
+
+  // A stale library must never be able to remove a recovered project's bytes.
+  other.once("dialog", (d) => d.accept());
+  await button(other, "Discard fragments").evaluate((button) => button.click());
+  await expect(
+    other.getByText(/fragments changed in another tab/),
+  ).toBeVisible();
+  expect((await persisted(recovery)).chunks).toBe(before.chunks);
+  await recovery.reload();
+  await recovery.locator("article .open").click();
+  await click(recovery, "Play");
+  await expect
+    .poll(async () =>
+      Number(
+        await recovery
+          .getByRole("slider", { name: "Playhead", exact: true })
+          .inputValue(),
+      ),
+    )
+    .toBeGreaterThan(0.1);
+});

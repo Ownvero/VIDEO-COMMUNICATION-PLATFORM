@@ -1,4 +1,5 @@
 import test from "node:test";
+import { assembleTake, interruptedTakes } from "../src/take.ts";
 import assert from "node:assert/strict";
 import {
   rectangle,
@@ -46,4 +47,32 @@ test("Camera centres translate into Studio mix coordinates without crossing canv
       y: 100,
     });
   }
+});
+
+test("Fragment recovery groups by take ID and preserves only available links and valid markers", () => {
+  const take = {
+    main: "a",
+    tracks: { mic: "b", camera: "c" },
+    mix: { mic: 1, system: 0, size: 40, x: 5, y: 95, square: true },
+    takeStart: 1,
+    markers: [1.5, 8],
+  };
+  const source = (id) => ({ name: "same title", id, duration: 3 });
+  const main = { take, source: source("a") };
+  const mic = { take, source: source("b") };
+  const legacy = { source: source("d") };
+  const orphan = { take: { ...take, main: "missing" }, source: source("c") };
+  assert.deepEqual(interruptedTakes([mic, legacy, main, orphan]), [
+    [main, mic],
+    [legacy],
+    [orphan],
+  ]);
+  const { p, undo } = assembleTake([main.source, mic.source], take);
+  assert.deepEqual(p.sources[0].tracks, { mic: "b" });
+  assert.deepEqual(p.edit.layout.mix, take.mix);
+  assert.equal(p.edit.clips[0].start, 1);
+  assert.equal(undo.clips[0].start, 0);
+  assert.deepEqual(p.edit.chapters, [{ time: 0.5, title: "Step 1" }]);
+  assert.equal(assembleTake([mic.source], take).p.edit.clips[0].start, 0);
+  assert.equal(assembleTake([legacy.source]).p.edit.clips[0].start, 0);
 });

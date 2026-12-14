@@ -1,6 +1,7 @@
 import { append, inspect, playable, save, saveEdit } from "./store.ts";
 import { compositor, type Selection, type Board } from "./captureMarkup.ts";
-import { id, project, cut } from "./model.ts";
+import { id } from "./model.ts";
+import { assembleTake } from "./take.ts";
 import type { Project, Source, Tracks } from "./contracts.ts";
 export type Mode = "Screen" | "Screen + camera" | "Camera" | "Audio";
 export type CaptureOptions = {
@@ -425,6 +426,13 @@ export async function record(
     }
     const markers: number[] = [];
     let takeStart = 0;
+    const snapshot = () => ({
+      main: main.source.id,
+      tracks: links,
+      mix: separate ? mix : undefined,
+      markers,
+      takeStart,
+    });
     const rec = main.recorder;
     let failure: unknown,
       started = performance.now(),
@@ -450,7 +458,7 @@ export async function record(
               .then(async () => {
                 if (failure) return;
                 source.duration = t;
-                await append(source, e.data);
+                await append(source, e.data, snapshot());
                 if (
                   source.chunks % 8 === 0 &&
                   (await remaining()) < 16 * 1024 * 1024
@@ -498,21 +506,12 @@ export async function record(
       // up to a second of the timeline and any markers placed in that tail.
       for (const { source } of channels)
         await inspect(await playable(source), source);
-      const p = project(main.source);
-      if (separate) {
-        main.source.tracks = links;
-        p.sources = channels.map((c) => c.source);
-        p.edit.layout.mix = { ...mix };
-      }
-      if (markers.length)
-        p.edit.chapters = markers
-          .filter((t) => t < main.source.duration)
-          .map((time, i) => ({ time, title: "Step " + (i + 1) }));
-      if (takeStart > 0.05 && takeStart < main.source.duration - 0.05) {
-        const original = p.edit;
-        p.edit = cut(original, 0, takeStart);
-        await saveEdit(p, [original]);
-      } else await save(p);
+      const { p, undo } = assembleTake(
+        channels.map((c) => c.source),
+        snapshot(),
+      );
+      if (undo) await saveEdit(p, [undo]);
+      else await save(p);
       return p;
     });
     // A paused take may have no new fragments for hours. Browser locks are
