@@ -1,10 +1,23 @@
 # Media compatibility
 
-**Ownvero 0.4.0-rc.1 · 14 December 2026 · Linux x86-64**
+**Ownvero 0.4.0-rc.2 · 14 December 2026 · Linux x86-64**
 
 Use recent desktop Chromium for the widest tested workflow. Use HTTPS or loopback for recording. Screen, window, tab and system audio choices come from the operating system and browser. Automated capture used generated media and browser test devices. No physical devices or Apple, Windows or mobile hardware were attached.
 
-## Browser results
+## Current preview and export changes
+
+The [targeted playback log](evidence/preview-rc2.txt) records the Linux test engines, inputs and runs. At `64d6475`, Chromium and Firefox each passed seven checks. WebKit passed six and stopped a direct VP8 preview at 0.163 seconds under load. Increasing the indexed audio block from 250 ms to one second in `170a548` preserved the timing guard and passed all seven on a WebKit rerun. Firefox also passed the three playback checks with the longer block. The earlier browser and synchronisation tables below remain the baseline.
+
+| Case | Behaviour on this candidate | Scope and limits |
+| --- | --- | --- |
+| D-027 · Mac pause and resume | If the media element reports just the first edit and the movie header confirms the full edit list, Studio can use indexed video and PCM. Direct seeking to 1.6 seconds of the two-second Mac test movie shows the blue segment. Seeking back shows red. The filmstrip has a separate decoder. | Requires a standalone source with supported WebCodecs video and sound. Other players and different edit-list layouts need separate testing. |
+| D-028 · VP8 with alpha | A playback-only browser can index the original capture and draw a poster and frames without asking its native media player to open the file. The exportable project retains the original bytes. | This path targets complete two-track VP8 and Opus captures with a millisecond time base, up to 150 MiB and ten minutes. The preview is **opaque**. Review transparent areas before distributing a rendered file. Test other WebM variants separately. |
+| D-029 · intermittent silent preview | Supported short standalone recordings on playback-only engines use the same indexed PCM timeline as deterministic export. The output clock drives picture selection and the player schedules one second of audio ahead. | The repeat test taps real processed samples after play, pause and seek. It measures Web Audio output before a virtual sound device. Physical speaker routing, Bluetooth latency, long and linked recordings still need checks. |
+| Encoder availability | A hardware preference can be rejected after the browser advertises support. Studio keeps the first keyframe out of the movie until the encoder accepts it. If startup fails, it retries the same settings with a software preference or browser default. | The test injects a rejected startup request and uses a real fallback encoder. Browser support flags do not identify the physical encoder. A failure after output begins still requires restarting the export. |
+
+On Firefox and Safari release builds, repeat the direct seek and listen for both tones in `tests/native-fixture.mp4`. In Studio enable the compressor, play, pause, seek past the join, play and rewind. Compare the final video, first and last filmstrip frames, WAV and a downloaded movie. Use real microphones and speakers for acoustic synchronisation checks. Import `public/walkthrough.webm` directly, then archive and reopen the project. Record the browser, operating system, graphics driver and selected audio output with the result.
+
+## Previous browser results · 0.4.0-rc.1
 
 | Engine | Tested successfully | Constraints |
 | --- | --- | --- |
@@ -15,7 +28,7 @@ Use recent desktop Chromium for the widest tested workflow. Use HTTPS or loopbac
 
 All three engines exercised the same [editing journey](evidence/browsers.txt). It checks widths of 320, 375 and 1,380 CSS pixels, theme persistence, split, autosave, reload, undo, redo, and the actual downloaded OVR1 manifest and media length. [Sharing](evidence/sharing.txt) and [audio](evidence/audio.txt) have separate runs. The WebKit multipart test used a valid MP4 instead of the original capture WebM and verified the same byte equality and retry assertions. See [open defects](../DEFECT_REGISTER.md).
 
-## Deterministic output
+## Previous deterministic output · 0.4.0-rc.1
 
 [Sixteen files](evidence/sync.txt) were exported from eight inputs in Chromium and independently inspected with FFmpeg and FFprobe. Both columns show the largest absolute timing error against the corresponding source references, in milliseconds. The gate is 2.5 ms for every pulse. Audio onset relative to the flash is also preserved when the input deliberately offsets the tracks.
 

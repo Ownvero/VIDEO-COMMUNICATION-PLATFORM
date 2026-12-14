@@ -1,0 +1,202 @@
+Ownvero 0.4.0-rc.2 · indexed preview and encoder startup
+14 December 2026 · Playwright on Debian 13 x86-64 · 4 CPU quota, shared load
+Node 24.22.3 · FFmpeg 7.1.5 · PulseAudio 17.0 null sink · Playwright 1.66.0
+chromium 160.0.8195.19
+firefox 162.0
+webkit 27.2
+
+Browser tests ran headless with one worker. Linux WebKit used local Debian 13 GStreamer and libav packages, linked to the test browser because its launcher replaces LD_LIBRARY_PATH. The host dependency scan cannot see local libGLES via ldconfig. PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 was used with the installed libraries. No physical microphone, speaker, display or hardware codec was exercised.
+
+Inputs
+06569b55b8ec403878a65a309d7eb9c063a23a94ba2a97e97b6dd13ab4ca69b4  public/walkthrough.webm
+37e24911e5a831ef08a88a49d36bc7cad55337b2332058685283145280835176  tests/native-fixture.mp4
+
+Reproduction
+  npm ci --ignore-scripts
+  npm run build
+  node --test tests/preview-media.mjs tests/export-engine.mjs
+  OWNVERO_BROWSER=<engine> npx playwright test playback.spec audio-processing.spec encoder-fallback.spec
+  OWNVERO_BROWSER=webkit npx playwright test playback.spec --repeat-each=3
+
+The fallback test overrides only the hardware-preferred capability check and rejects the corresponding configuration on purpose. The browser encodes the actual Mac movie at the requested dimensions and 30 fps. The test reads the downloaded MP4, checks a keyframe at zero, 60 pictures and a nonempty sound track. The hardware availability of the host is not a test result.
+
+The Mac preview test samples actual red and blue pixels at 1.6, 0.25 and 1.2 seconds and checks the last filmstrip thumbnail. The VP8 test imports the original file from disk, observes playback, downloads its editable project and compares every archived source byte. The processed preview test samples worklet RMS on three separate plays. Each must exceed 0.02.
+
+Targeted Node run during 64d6475 integration
+✔ windowed resampling equals one pass and keeps a tone's frequency and level (213.135911ms)
+✔ packet indexes match FFmpeg for WebM, MP4/Opus and MP4/AAC (7279.784887ms)
+✔ real packets remuxed by both writers decode in FFmpeg with exact counts and timing (4220.348152ms)
+✔ movies beyond 4 GiB switch to 64-bit chunk offsets and a large mdat header (35.877314ms)
+✔ writers reject a stream that does not start with a keyframe or mismatches its timing (6.659308ms)
+✔ opusSamples decodes RFC 6716 frame sizes and frame counts deterministically (0.753204ms)
+✔ MP4 empty edit lists and B-frame composition offsets match FFprobe start times (592.725172ms)
+✔ a stalled WebCodecs queue times out and a closed decoder releases waiters (59.579967ms)
+✔ packet reads reuse a bounded window and release it on close (1.214367ms)
+✔ VP8 preview repacks every colour and Opus packet at its original timestamp (529.385106ms)
+✔ ordinary media passes through unchanged without whole-file buffering (10.635729ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 13263.3793
+
+Development repeat on an isolated build with 64d6475 media code, before the one-second buffering change
+[WebServer] (node:56904) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 9 tests using 1 worker
+
+(node:57014) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (7.7s)
+  ✓  2 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (6.8s)
+  ✓  3 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (4.6s)
+(node:58359) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  4 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (3.7s)
+  ✓  5 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (5.5s)
+  ✓  6 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (6.1s)
+(node:59605) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  7 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (4.3s)
+  ✓  8 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (5.0s)
+  ✓  9 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (6.2s)
+
+  9 passed (57.6s)
+
+Clean source snapshots from git archive 64d6475ba5226506b847b9ec3f77b3c19280096e. The WebKit run below recorded a real preview failure under load. The movie opened and the playhead reached 0.163 s before Studio stopped with "Playback fell behind. Pause other work and retry." The 250 ms playback buffer could empty during timeline generation. The final run uses a one-second block at 48 kHz with the same late-audio guard.
+
+firefox
+[WebServer] (node:63619) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 7 tests using 1 worker
+
+(node:63631) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (2.6s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+WebM -16.1 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓  2 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (12.9s)
+  ✓  3 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (2.8s)
+  ✓  4 tests/e2e/encoder-fallback.spec.mjs:5:1 › A rejected hardware preference retries the same cut through a real fallback encoder (4.0s)
+  ✓  5 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (4.7s)
+  ✓  6 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (6.8s)
+  ✓  7 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (4.8s)
+
+  7 passed (41.1s)
+
+chromium
+[WebServer] (node:66631) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 7 tests using 1 worker
+
+(node:66672) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (1.9s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+WebM -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓  2 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (8.5s)
+  ✓  3 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (1.5s)
+  ✓  4 tests/e2e/encoder-fallback.spec.mjs:5:1 › A rejected hardware preference retries the same cut through a real fallback encoder (1.7s)
+  ✓  5 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (2.7s)
+  ✓  6 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (2.7s)
+  ✓  7 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (2.7s)
+
+  7 passed (23.4s)
+
+webkit-before
+[WebServer] (node:60883) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 7 tests using 1 worker
+
+(node:61048) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (2.1s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓  2 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (11.7s)
+  ✓  3 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (2.8s)
+  ✓  4 tests/e2e/encoder-fallback.spec.mjs:5:1 › A rejected hardware preference retries the same cut through a real fallback encoder (3.2s)
+  ✓  5 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (4.6s)
+  ✘  6 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (10.9s)
+(node:63445) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  7 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (3.4s)
+
+
+  1) tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+    Call Log:
+    - Timeout 8000ms exceeded while waiting on the predicate
+
+      66 |       return pos > 0.25 && pos < 10;
+      67 |     })
+    > 68 |     .toBe(true);
+         |      ^
+      69 |   await button(page, "Pause").click();
+      70 |   await head.fill("12");
+      71 |   await expect(head).toHaveValue("12");
+        at /tmp/editor-final/tests/e2e/playback.spec.mjs:68:6
+
+    Error Context: test-webkit/e2e-playback-Direct-VP8-ca-dea3c-ha-recording-in-the-archive/error-context.md
+
+  1 failed
+    tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive
+  6 passed (43.3s)
+
+WebKit rerun on 64d6475 plus the one-second buffer in src/indexedPreview.ts from 170a548
+1a83120f4f217ed65052989e8a97377956e9af0261af6c264e3e5e8d8b9fede4  src/indexedPreview.ts
+[WebServer] (node:65270) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 7 tests using 1 worker
+
+(node:65327) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (3.0s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓  2 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (14.0s)
+  ✓  3 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (3.5s)
+  ✓  4 tests/e2e/encoder-fallback.spec.mjs:5:1 › A rejected hardware preference retries the same cut through a real fallback encoder (4.9s)
+  ✓  5 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (5.3s)
+  ✓  6 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (5.1s)
+  ✓  7 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (5.5s)
+
+  7 passed (43.9s)
+
+Firefox playback rerun on 64d6475 plus the same one-second buffer
+[WebServer] (node:68323) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:68341) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (8.3s)
+  ✓  2 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (4.6s)
+  ✓  3 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (8.2s)
+
+  3 passed (23.8s)
