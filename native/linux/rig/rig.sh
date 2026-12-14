@@ -59,6 +59,7 @@ rig_up() {
 	pactl load-module module-remap-source master=rig_micfeed.monitor source_name=rig_mic >/dev/null
 	pactl set-default-source rig_mic
 	"${XDPW:-/usr/libexec/xdg-desktop-portal-wlr}" -l DEBUG > "$RIG/xdpw.log" 2>&1 &
+	RIG_XDPW_PID=$!
 	rig_pids+=($!)
 	/usr/libexec/xdg-desktop-portal -r > "$RIG/xdp.log" 2>&1 &
 	rig_pids+=($!)

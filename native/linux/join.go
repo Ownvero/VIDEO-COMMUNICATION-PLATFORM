@@ -244,8 +244,11 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 		}
 	}()
 
+	// GStreamer passes run far faster than real time; a generous limit still stops a stalled
+	// pipeline from hanging stop or recovery. Segments are kept if it is reached.
+	limit := 5*time.Minute + 2*time.Duration(float64(exp.video)/float64(exp.fps)*float64(time.Second))
 	// Pass 1: video, copied. Its sample table tells where each part landed.
-	if out, err := g.run(dir, 6*time.Hour, VideoJoinPipeline(globs, len(j.Audio), videoOnly)...); err != nil {
+	if out, err := g.run(dir, limit, VideoJoinPipeline(globs, len(j.Audio), videoOnly)...); err != nil {
 		return report, fmt.Errorf("video join failed (%v): %s; segments kept", err, lastLine(out))
 	}
 	vinfo, err := Inspect(filepath.Join(dir, videoOnly))
@@ -269,13 +272,13 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 	var audioFiles []string
 	for i, kind := range j.Audio {
 		args := AudioJoinPipeline(globs, i, len(j.Audio), offsets, aac, staging[kind], ".faststart-"+kind)
-		if out, err := g.run(dir, 6*time.Hour, args...); err != nil {
+		if out, err := g.run(dir, limit, args...); err != nil {
 			return report, fmt.Errorf("%s audio join failed (%v): %s; segments kept", kind, err, lastLine(out))
 		}
 		audioFiles = append(audioFiles, staging[kind])
 	}
 	// Pass 3: final MP4 with the copied video and every AAC track.
-	if out, err := g.run(dir, 6*time.Hour, MuxPipeline(videoOnly, audioFiles, staging["movie"], ".faststart-movie")...); err != nil {
+	if out, err := g.run(dir, limit, MuxPipeline(videoOnly, audioFiles, staging["movie"], ".faststart-movie")...); err != nil {
 		return report, fmt.Errorf("final mux failed (%v): %s; segments kept", err, lastLine(out))
 	}
 	res, err := g.verify(dir, staging, j, exp, opt.FullDecode)
@@ -394,7 +397,8 @@ func (g *Gst) verify(dir string, files map[string]string, j *Journal, exp expect
 		for i := range j.Audio {
 			desc += fmt.Sprintf(" d.audio_%d ! queue ! decodebin ! fakesink sync=false", i)
 		}
-		if out, err := g.run(dir, 6*time.Hour, strings.Fields(desc)...); err != nil {
+		limit := 5*time.Minute + 2*time.Duration(float64(exp.video)/float64(exp.fps)*float64(time.Second))
+		if out, err := g.run(dir, limit, strings.Fields(desc)...); err != nil {
 			return nil, fmt.Errorf("full decode failed: %s", lastLine(out))
 		}
 	}

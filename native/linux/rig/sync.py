@@ -10,6 +10,9 @@ import json
 import subprocess
 import sys
 
+FLASH_MIN = 0.09  # rig flashes and beeps last 0.1 s
+BEEP_MIN = 0.09
+
 
 def video_onsets(path):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", "0:v:0", "-vf", "scale=16:16,format=gray",
@@ -17,11 +20,22 @@ def video_onsets(path):
     times = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time",
                             "-of", "csv=p=0", path], check=True, capture_output=True, text=True).stdout.split()
     lumas = [sum(raw[i:i + 256]) / 256 for i in range(0, len(raw), 256)]
-    onsets, lit = [], False
-    for t, y in zip(times, lumas):
-        if y > 128 and not lit:
-            onsets.append(float(t))
-        lit = y > 128
+    times = [float(t) for t in times]
+    lit = [y > 128 for y in lumas]
+    # An onset is a lit frame after a dark one, followed by a flash at least FLASH_MIN long.
+    # The first frame of the movie, or a flash cut short by a pause, is not a measurable onset.
+    onsets, i = [], 1
+    while i < len(lit):
+        if lit[i] and not lit[i - 1]:
+            j = i
+            while j < len(lit) and lit[j]:
+                j += 1
+            end = times[j] if j < len(times) else times[-1] + 1 / 30
+            if end - times[i] >= FLASH_MIN:
+                onsets.append(times[i])
+            i = j
+        else:
+            i += 1
     return onsets
 
 
@@ -30,15 +44,16 @@ def audio_onsets(path, stream):
     raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-map", stream, "-ac", "1", "-ar", str(rate),
                           "-f", "s16le", "-"], check=True, capture_output=True).stdout
     samples = array.array("h", raw)
-    onsets, quiet = [], rate  # require 0.5 s of quiet before a new onset
-    for i, s in enumerate(samples):
-        if abs(s) > 3000:
-            if quiet >= rate // 2:
-                onsets.append(i / rate)
-            quiet = 0
+    # A beep onset needs 0.5 s of quiet before it and a beep at least BEEP_MIN long, so a beep
+    # cut by the start of the track or by a pause boundary is not measured.
+    loud = [i for i, s in enumerate(samples) if abs(s) > 3000]
+    bursts = []
+    for i in loud:
+        if bursts and i - bursts[-1][1] < rate // 2:
+            bursts[-1][1] = i
         else:
-            quiet += 1
-    return onsets
+            bursts.append([i, i])
+    return [b[0] / rate for b in bursts if b[0] >= rate // 2 and (b[1] - b[0]) / rate >= BEEP_MIN]
 
 
 def main():
