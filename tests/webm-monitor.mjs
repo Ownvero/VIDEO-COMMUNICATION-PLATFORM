@@ -183,3 +183,67 @@ test("Firefox's empty index and zero duration allow live counts without authoris
     /Unsupported streaming WebM/,
   );
 });
+
+test("Opus timing counts only whole packets and flags cumulative losses even with no large gap", async () => {
+  const track = element(
+    0x1654ae6b,
+    element(0xae, hex("d781038381028686415f4f505553")),
+  );
+  const start = new Blob([...segment, info, track, ...cluster, hex("e78100")]);
+  const packet = (time) =>
+    element(0xa3, [
+      Uint8Array.of(0x83, time >> 8, time & 255, 0x80),
+      hex("f8fffe"), // one 20 ms Opus silence packet
+    ]);
+  for (const interval of [20, 22, 18]) {
+    const health = new CaptureQuality(
+      {
+        getVideoTracks: () => [],
+        getAudioTracks: () => [{}],
+      },
+      "audio/webm;codecs=opus",
+      30,
+    );
+    const data = new Blob([
+      start,
+      ...Array.from({ length: 300 }, (_, i) => packet(i * interval)),
+    ]);
+    await health.saved(data.slice(0, -2), 6);
+    assert.equal(health.monitor.audio.count, 299);
+    assert.equal(health.monitor.audioClockDeltaMs, 298 * (interval - 20));
+    await health.saved(data.slice(-2, -1), 6);
+    assert.equal(health.monitor.audio.count, 299);
+    await health.saved(data.slice(-1), 6);
+    assert.equal(health.monitor.audioClockDeltaMs, 299 * (interval - 20));
+    assert.equal(health.monitor.audio.maxGap, interval);
+    if (interval === 20) assert.equal(health.warning(6, true), "");
+    else assert.match(health.warning(6), /sound and its timestamps/);
+    const recovery = new WebmMonitor();
+    await recovery.append(data);
+    assert.equal(recovery.completeBytes, data.size);
+    assert.equal(recovery.audioClockDeltaMs, undefined);
+  }
+});
+
+test("A 28 fps take requested at 30 warns at completion even without input counters", async () => {
+  const health = new CaptureQuality(
+    {
+      getVideoTracks: () => [{ getSettings: () => ({ frameRate: 30 }) }],
+      getAudioTracks: () => [],
+    },
+    "video/webm",
+    30,
+  );
+  const media = new Blob([
+    ...segment,
+    info,
+    tracks,
+    ...Array.from({ length: 56 }, (_, i) => [
+      ...cluster,
+      element(0xe7, Uint8Array.of((i * 107) >> 8, (i * 107) & 255)),
+      finite.subarray(275, 564),
+    ]).flat(),
+  ]);
+  await health.saved(media, 6);
+  assert.match(health.warning(6, true), /28\.0 fps on average/);
+});

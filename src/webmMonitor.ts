@@ -2,6 +2,8 @@
 // https://www.matroska.org/technical/elements.html
 // Recovery may cut only unknown-size segments and clusters. Never guess a
 // boundary in compressed bytes or rewrite a finite container's index.
+import { opusSamples } from "./demux.ts";
+
 const pageSize = 256 * 1024;
 const invalid = () => Error("Unsupported streaming WebM layout.");
 function integer(data: Uint8Array, start: number, end: number) {
@@ -55,7 +57,13 @@ export class WebmMonitor {
   private position = 0;
   private prefix = new Uint8Array();
   private remaining = 0;
-  private pending?: { track: Counts; pts: number };
+  private pending?: { track: Counts; pts: number; samples?: number };
+  private opus = false;
+  private audioSamples = 0;
+  // Difference between WebM timestamps and the amount of Opus sound
+  // before the last complete packet. A matching first and last A/V
+  // timestamp can hide hundreds of small gaps between audio packets.
+  audioClockDeltaMs?: number;
   private tracks = new Map<number, Counts>();
   private stage: "header" | "segment" | "metadata" | "cluster" = "header";
   private scale = 1;
@@ -95,7 +103,19 @@ export class WebmMonitor {
         at += step;
         this.remaining -= step;
         if (this.remaining === 0 && this.pending) {
-          const { track, pts } = this.pending;
+          const { track, pts, samples } = this.pending;
+          if (this.opus && track === this.audio) {
+            if (samples && samples <= 5760) {
+              this.audioClockDeltaMs = track.count
+                ? pts - track.first - this.audioSamples / 48
+                : 0;
+              this.audioSamples += samples;
+            } else {
+              // Unknown packet timing must never interfere with storage.
+              this.opus = false;
+              this.audioClockDeltaMs = undefined;
+            }
+          }
           if (!track.count) track.first = pts;
           else track.maxGap = Math.max(track.maxGap, pts - track.last);
           track.last = pts;
@@ -148,7 +168,18 @@ export class WebmMonitor {
           data.byteOffset + pos,
           2,
         ).getInt16(0);
-        this.pending = { track, pts: (this.clock + relative) * this.scale };
+        let samples;
+        if (this.opus && track === this.audio) {
+          const toc = pos + 3;
+          const limit = Math.min(block.end, toc + 2);
+          if (limit > data.length) break;
+          samples = opusSamples(data.subarray(toc, limit));
+        }
+        this.pending = {
+          track,
+          pts: (this.clock + relative) * this.scale,
+          samples,
+        };
         this.remaining = end - start;
         at = start;
         continue;
@@ -184,8 +215,11 @@ export class WebmMonitor {
         for (const entry of fields(data, start, end)) {
           if (entry.id !== 0xae) throw invalid();
           let num = 0,
-            type = 0;
+            type = 0,
+            opus = false;
           for (const f of fields(data, entry.start, entry.end)) {
+            if (this.diagnostics && f.id === 0x86 && f.end - f.start === 6)
+              opus = integer(data, f.start, f.end) === 0x415f4f505553; // A_OPUS
             if (f.id === 0xd7) num = integer(data, f.start, f.end);
             if (f.id === 0x83) type = integer(data, f.start, f.end);
           }
@@ -198,6 +232,7 @@ export class WebmMonitor {
             [...this.tracks.values()].includes(track)
           )
             throw invalid();
+          if (track === this.audio) this.opus = opus;
           this.tracks.set(num, track);
         }
       } else if (this.stage === "cluster" && id === 0xe7) {

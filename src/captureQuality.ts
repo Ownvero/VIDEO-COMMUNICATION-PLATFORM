@@ -251,13 +251,15 @@ export class CaptureQuality {
       (audio.maxGap > 500 || (final && t - audio.last / 1000 > 1))
     )
       return "There may be a gap in the recorded sound. Check your audio before sharing.";
+    if (t >= 5 && this.audio && Math.abs(m.audioClockDeltaMs ?? 0) > 250)
+      return "The recorded sound and its timestamps differ by over a quarter second. Check for missing sound or sync changes before sharing.";
     if (!this.video) return "";
     if (t >= 5 && (video.maxGap > 1000 || (final && t - video.last / 1000 > 1)))
       return "Video frames are over a second apart. Check for a still screen or a frozen picture.";
     if (final && t >= 5) {
       const supplied = this.input();
       const short = supplied - video.count > Math.max(2, supplied * 0.01);
-      if (short || video.count / t < this.originalRate * 0.85)
+      if (short || video.count / t < this.originalRate * 0.95)
         return (
           "Saved " +
           (video.count / t).toFixed(1) +
