@@ -1,0 +1,109 @@
+Ownvero 0.4.0-rc.1 | Linux x86_64 | 2026-12-14
+Source a76e3965b18b3d2003ec00032bbfc61e94cf421c
+Node 24.22.3 | npm 11.19.1 | rclone 1.76.1 | PostgreSQL 17.12
+
+SQLite, recovery, sharing and live S3
+✔ public, workspace and unlisted links separate discovery, media, embeds and engagement (537.920724ms)
+✔ Snapshot verifies and restores a real SQLite catalogue and media, rejects modified objects (8787.720948ms)
+✔ Snapshot streams a file across multiple encrypted chunks and excludes unrelated files (6270.19392ms)
+✔ Live SQLite sidecars and linked media files block backup (114.97918ms)
+✔ S3 origin and key boundaries, missing upload consent (1030.116274ms)
+✔ Signed S3 backup restores exact media through the real server (1334.904597ms)
+Media deletion deferred. Check local and object storage access.
+✔ S3 publication retries storage failure, reads signed ranges after restart, and persists revocation (12500.921782ms)
+✔ recover after a killed uploader service and restore a stopped SQLite backup (23333.118983ms)
+ℹ {"startupToHealthMs":2142,"initial8MiBMs":2316,"restartToOffsetMs":1832,"resumed8MiBAndFinalizeMs":3460}
+✔ loopback safeguards reject foreign hosts, origins, missing write headers and paths (888.057659ms)
+✔ restart, stale file tail, concurrent offsets, idempotent completion and ranges (1039.271788ms)
+✔ MP4, disabled counting, expiry, retention and abandoned parts (1522.002033ms)
+✔ password gates metadata, media and threaded review across restarts (8623.088919ms)
+✔ private publishing keys, role scope, workspace isolation and revocation (306.152689ms)
+✔ oversize, malformed container, storage reserve and quota (602.78714ms)
+✔ Postgres config does not silently choose SQLite or insecure remote connections (0.844601ms)
+✔ connection lost midway through a chunk never advances the cursor (339.502365ms)
+✔ review extensions preserve published data, isolate workspaces and enforce private access (37815.930871ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 114611.752227
+
+PostgreSQL disposable database suite
+✔ loopback safeguards reject foreign hosts, origins, missing write headers and paths (6559.843745ms)
+✔ restart, stale file tail, concurrent offsets, idempotent completion and ranges (4040.467213ms)
+✔ MP4, disabled counting, expiry, retention and abandoned parts (3286.671151ms)
+✔ password gates metadata, media and threaded review across restarts (23467.560322ms)
+✔ private publishing keys, role scope, workspace isolation and revocation (5991.025969ms)
+✔ oversize, malformed container, storage reserve and quota (3344.208808ms)
+✔ Postgres config does not silently choose SQLite or insecure remote connections (75.134251ms)
+✔ connection lost midway through a chunk never advances the cursor (1368.182469ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 56427.80704
+
+Local HTTPS proxy and live S3 with TLS
+Verified certificate-checked HTTPS proxy and S3 storage, origin rejection, team publication, guest denial, byte-exact download and revocation.
+
+Upgrade drill
+f1101cc → a76e396 upgrade preserved published bytes, owner listing, token and comment. Matched f1101cc cold restore and rollback passed.
+
+Docker Engine 29.9.2, Compose 2.40.3, Node 22.23.4 | non-root
+#21 writing image sha256:267e97cdbed5d9f110b68ff4a58b4a3a84201ba737defdb4cfd49963e52a5ded
+#21 writing image sha256:267e97cdbed5d9f110b68ff4a58b4a3a84201ba737defdb4cfd49963e52a5ded done
+ Network ownvero-smoke-e94b1457497d4d1a_default  Creating
+ Network ownvero-smoke-e94b1457497d4d1a_default  Created
+ Volume ownvero-smoke-e94b1457497d4d1a_recordings  Creating
+ Volume ownvero-smoke-e94b1457497d4d1a_recordings  Created
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Creating
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Created
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Starting
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Started
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Waiting
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Healthy
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Stopping
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Stopped
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Starting
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Started
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Waiting
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Healthy
+Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Stopping
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Stopped
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Removing
+ Container ownvero-smoke-e94b1457497d4d1a-ownvero-1  Removed
+ Network ownvero-smoke-e94b1457497d4d1a_default  Removing
+ Volume ownvero-smoke-e94b1457497d4d1a_recordings  Removing
+ Volume ownvero-smoke-e94b1457497d4d1a_recordings  Removed
+ Network ownvero-smoke-e94b1457497d4d1a_default  Removed
+
+npm audit --json
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {},
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "dependencies": {
+      "prod": 7,
+      "dev": 53,
+      "optional": 47,
+      "peer": 0,
+      "peerOptional": 0,
+      "total": 60
+    }
+  }
+}
