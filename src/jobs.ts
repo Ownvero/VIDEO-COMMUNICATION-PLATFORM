@@ -1,11 +1,16 @@
 // Background export jobs. A job keeps a snapshot of the project, so editing
-// can continue while it renders. Running jobs are journalled in local
-// storage; after a closed tab or crash the next visit lists them as
+// can continue while it renders. Running jobs are journalled in IndexedDB.
+// After a closed tab or crash the next visit lists them as
 // interrupted, removes their partial files and offers to start again.
 import type { Project } from "./contracts.ts";
 import { exportMovie, type Preset, type Report } from "./exporter.ts";
 import { clearExports, removeExport } from "./sink.ts";
-import { download } from "./store.ts";
+import {
+  deleteExportEntry,
+  download,
+  exportEntries,
+  saveExportEntry,
+} from "./store.ts";
 
 export type JobState =
   "running" | "done" | "failed" | "cancelled" | "interrupted";
@@ -22,6 +27,7 @@ export type Job = {
   report?: Report;
   blob?: Blob;
   name: string;
+  original?: Project;
 };
 
 const journalKey = "ownvero.exports";
@@ -43,51 +49,72 @@ type Entry = Pick<
   Job,
   "id" | "title" | "projectId" | "preset" | "started" | "name"
 >;
-function journal(): Entry[] {
+// Each tab owns just its running jobs. The lock is released by the browser
+// on tab loss, even when there is no beforeunload callback.
+const lockName = (id: string) => "ownvero.job." + id;
+async function entries() {
+  const saved = await exportEntries<Entry & { original?: Project }>();
+  // Migrate the previous release's metadata-only journal once.
   try {
-    const rows = JSON.parse(localStorage.getItem(journalKey) || "[]");
-    return Array.isArray(rows) ? rows : [];
+    const raw = localStorage.getItem(journalKey);
+    if (raw) {
+      const rows = JSON.parse(raw);
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (
+            !row?.id ||
+            !row.projectId ||
+            !row.preset?.container ||
+            saved.some((item) => item.id === row.id)
+          )
+            continue;
+          await saveExportEntry(row.projectId, row.id, row);
+          saved.push(row);
+        }
+      }
+      localStorage.removeItem(journalKey);
+    }
   } catch {
-    return [];
+    /* Storage unavailable. Preserve the old journal for retry. */
   }
-}
-function record() {
-  const running = [...jobs.values()]
-    .filter((j) => j.state === "running")
-    .map(({ id, title, projectId, preset, started, name }) => ({
-      id,
-      title,
-      projectId,
-      preset,
-      started,
-      name,
-    }));
-  try {
-    localStorage.setItem(journalKey, JSON.stringify(running));
-  } catch {
-    // Storage full: the job still runs; only crash detection is lost.
-  }
+  return saved;
 }
 
 let recovered = false;
-// Call once per page. Lists jobs another page lifetime left running.
 export async function recover() {
   if (recovered) return;
   recovered = true;
-  for (const e of journal())
-    if (!jobs.has(e.id))
-      jobs.set(e.id, {
-        ...e,
-        state: "interrupted",
-        progress: 0,
-        error: "Studio closed before this export finished. Nothing was saved.",
-      });
-  record();
-  changed();
-  const active = new Set(
-    [...jobs.values()].filter((j) => j.state === "running").map((j) => j.id),
-  );
-  await clearExports(active).catch(() => []);
+  try {
+    for (const e of await entries()) {
+      if (jobs.has(e.id)) continue;
+      const interrupted = () =>
+        jobs.set(e.id, {
+          ...e,
+          state: "interrupted",
+          progress: 0,
+          error: e.original
+            ? "Studio closed during export. Retry from the original timeline."
+            : "Studio closed during export. Retry from the latest saved timeline.",
+        });
+      if (navigator.locks)
+        await navigator.locks.request(
+          lockName(e.id),
+          { ifAvailable: true },
+          (lock) => {
+            if (lock) interrupted();
+          },
+        );
+      else interrupted();
+    }
+    changed();
+    await clearExports(
+      new Set(
+        [...jobs.keys()].filter((id) => jobs.get(id)?.state !== "interrupted"),
+      ),
+    );
+  } catch {
+    recovered = false;
+  }
 }
 
 export const presetLabel = (p: Preset) =>
@@ -119,26 +146,49 @@ export function start(
   const controller = new AbortController();
   controllers.set(id, controller);
   jobs.set(id, job);
-  record();
   changed();
   const began = performance.now();
   let shown = 0;
-  void exportMovie(p, preset, {
-    signal: controller.signal,
-    name: id,
-    allowSilent,
-    progress(n) {
-      const now = performance.now();
-      if (now - shown < 250 && n < 1) return;
-      shown = now;
-      const elapsed = (now - began) / 1000;
-      Object.assign(job, {
-        progress: n,
-        eta: n > 0.02 ? (elapsed * (1 - n)) / n : undefined,
+  async function run() {
+    controller.signal.throwIfAborted();
+    // A compact project references the existing source fragments. Do not
+    // duplicate named versions or unrelated private notes in the journal.
+    const original = { ...p, notes: "", versions: undefined };
+    await saveExportEntry(project.id, id, {
+      id,
+      name: job.name,
+      title: job.title,
+      projectId: project.id,
+      started: job.started,
+      preset,
+      original,
+    });
+    try {
+      controller.signal.throwIfAborted();
+      return await exportMovie(p, preset, {
+        signal: controller.signal,
+        name: id,
+        allowSilent,
+        progress(n) {
+          const now = performance.now();
+          if (now - shown < 250 && n < 1) return;
+          shown = now;
+          const elapsed = (now - began) / 1000;
+          Object.assign(job, {
+            progress: n,
+            eta: n > 0.02 ? (elapsed * (1 - n)) / n : undefined,
+          });
+          changed();
+        },
       });
-      changed();
-    },
-  })
+    } finally {
+      await deleteExportEntry(project.id, id).catch(() => undefined);
+    }
+  }
+  const task = navigator.locks
+    ? navigator.locks.request(lockName(id), run)
+    : run();
+  void task
     .then(({ blob, report }) => {
       Object.assign(job, { state: "done", progress: 1, blob, report, eta: 0 });
       download(blob, job.name);
@@ -156,7 +206,6 @@ export function start(
     })
     .finally(() => {
       controllers.delete(id);
-      record();
       changed();
     });
   return id;
@@ -172,9 +221,10 @@ export function save(id: string) {
 // Remove a finished job. Its file is released with the last reference.
 export function dismiss(id: string) {
   if (jobs.get(id)?.state === "running") return;
+  const job = jobs.get(id);
+  if (job) void deleteExportEntry(job.projectId, id).catch(() => undefined);
   jobs.delete(id);
   void removeExport(id);
-  record();
   changed();
 }
 export function get(id: string) {

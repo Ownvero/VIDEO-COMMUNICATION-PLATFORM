@@ -6,12 +6,13 @@
 // Usage:
 //   OWNVERO_CHROMIUM=/usr/bin/google-chrome node scripts/bench-export.mjs [--quick] [--only <csv>]
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { promisify, parseArgs } from "node:util";
 import {
   mkdtempSync,
   readFileSync,
-  writeFileSync,
+  createReadStream,
   rmSync,
   createWriteStream,
   statSync,
@@ -99,83 +100,37 @@ function makeSegment(outFile, width, height, fps, segSec, pulses) {
   );
 }
 
-// Repeat a segment N times via FFmpeg concat demuxer (stream copy -> instant,
-// exact keyframe-aligned long-duration fixture).
+// Repeat the video stream on its exact frame grid. Re-encode audio once
+// across all repetitions. Concatenating WebM files would repeat Opus pre-skip
+// and end padding, introducing a discontinuity every minute.
 function repeatFixture(segFile, count, outFile, dir) {
-  if (count === 1) return segFile;
-  const listFile = join(dir, `concat-${count}-${Math.random().toString(36).slice(2)}.txt`);
-  const lines = Array.from({ length: count }, () => `file '${segFile}'`).join("\n");
-  writeFileSync(listFile, lines + "\n");
-  ff("-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outFile);
+  const video = join(dir, "video-" + count + ".webm");
+  ff("-i", segFile, "-an", "-c:v", "copy", video);
+  ff(
+    "-stream_loop",
+    String(count - 1),
+    "-i",
+    video,
+    "-i",
+    segFile,
+    "-map",
+    "0:v",
+    "-map",
+    "1:a",
+    "-c:v",
+    "copy",
+    "-af",
+    `aloop=loop=${count - 1}:size=2880000,asetpts=N/SR/TB`,
+    "-c:a",
+    "libopus",
+    "-b:a",
+    "96k",
+    "-t",
+    String(60 * count),
+    outFile,
+  );
   return outFile;
 }
-
-// Measure visual flash & audio burst in a window [winStart, winStart + winDur] of `file`.
-function measureWindow(file, winStart, winDur) {
-  const vInfo = JSON.parse(
-    execFileSync("ffprobe", [
-      "-v",
-      "error",
-      "-read_intervals",
-      `${Math.max(0, winStart - 0.5)}%+#${Math.ceil((winDur + 1.5) * 65)}`,
-      "-select_streams",
-      "v:0",
-      "-show_frames",
-      "-show_entries",
-      "frame=best_effort_timestamp_time,pts_time",
-      "-of",
-      "json",
-      file,
-    ]),
-  ).frames;
-  // Decode video in window with -ss before -i? Use accurate output trim via select!
-  // Faster: seek with -ss winStart (accurate decode), use showinfo or rawvideo + ffprobe
-  const rawGray = execFileSync(
-    "ffmpeg",
-    [
-      "-v",
-      "error",
-      "-ss",
-      String(winStart),
-      "-t",
-      String(winDur),
-      "-i",
-      file,
-      "-fps_mode",
-      "passthrough",
-      "-vf",
-      "scale=16:9,format=gray",
-      "-f",
-      "rawvideo",
-      "-",
-    ],
-    { maxBuffer: 64 * 1024 * 1024 },
-  );
-  // Get exact timestamps of the frames decoded in that same window by reading stderr showinfo
-  const show = execFileSync(
-    "ffmpeg",
-    [
-      "-ss",
-      String(winStart),
-      "-t",
-      String(winDur),
-      "-i",
-      file,
-      "-fps_mode",
-      "passthrough",
-      "-vf",
-      "showinfo",
-      "-f",
-      "null",
-      "-",
-    ],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-  );
-  //Wait: showinfo prints to stderr — capture via spawnSync instead!
-  return { vInfoCount: vInfo.length, rawGrayLen: rawGray.length, show };
-}
-
-import { spawnSync } from "node:child_process";
 
 function probeSyncAt(file, targetSec) {
   const winStart = Math.max(0, targetSec - 0.5);
@@ -188,22 +143,23 @@ function probeSyncAt(file, targetSec) {
       String(winStart),
       "-i",
       file,
-      "-t",
-      String(winDur),
+      "-to",
+      String(winStart + winDur),
       "-copyts",
       "-fps_mode",
       "passthrough",
       "-vf",
-      "scale=16:9,format=gray,showinfo",
+      "scale=16:9,format=gray,settb=AVTB,showinfo",
       "-f",
       "rawvideo",
       "-",
     ],
     { maxBuffer: 32 * 1024 * 1024 },
   );
+  assert.equal(vProc.status, 0, vProc.stderr.toString());
   const stderr = vProc.stderr.toString("utf8");
-  const ptsList = [...stderr.matchAll(/pts_time:([0-9.eE+-]+)/g)].map((m) =>
-    Number(m[1]),
+  const ptsList = [...stderr.matchAll(/\bpts:\s*(-?\d+)/g)].map(
+    (m) => Number(m[1]) / 1e6,
   );
   const rawGray = vProc.stdout;
   const fb = 16 * 9;
@@ -226,24 +182,26 @@ function probeSyncAt(file, targetSec) {
       String(winStart),
       "-i",
       file,
-      "-t",
-      String(winDur),
+      "-to",
+      String(winStart + winDur),
       "-copyts",
       "-ac",
       "1",
       "-ar",
       "48000",
       "-af",
-      "ashowinfo",
+      "asettb=1/48000,ashowinfo",
       "-f",
       "f32le",
       "-",
     ],
     { maxBuffer: 32 * 1024 * 1024 },
   );
+  assert.equal(aProc.status, 0, aProc.stderr.toString());
   const aErr = aProc.stderr.toString("utf8");
-  const aPtsMatches = [...aErr.matchAll(/pts_time:([0-9.eE+-]+)/g)];
-  const aFirstPts = aPtsMatches.length ? Number(aPtsMatches[0][1]) : winStart;
+  const aPtsMatches = [...aErr.matchAll(/\bpts:\s*(-?\d+)/g)];
+  assert.ok(aPtsMatches.length, "No decoded audio at " + targetSec);
+  const aFirstPts = Number(aPtsMatches[0][1]) / 48000;
   const pcm = new Float32Array(
     aProc.stdout.buffer,
     aProc.stdout.byteOffset,
@@ -264,7 +222,7 @@ function probeSyncAt(file, targetSec) {
     burstPts: burstPts !== null ? round(burstPts, 4) : null,
     avDiffMs:
       flashPts !== null && burstPts !== null
-        ? round((burstPts - flashPts) * 1000, 2)
+        ? (burstPts - flashPts) * 1000
         : null,
   };
 }
@@ -324,7 +282,9 @@ async function verifyOver4GiB(dir) {
   // Extract first keyframe (~20 KB) and pad it with an H.264 filler NAL (type 12)
   // to make each real decodable H.264 frame ~16 MiB so 270 frames = ~4.32 GiB!
   const key0 = new Uint8Array(
-    await seedBlob.slice(mv.offsets[0], mv.offsets[0] + mv.sizes[0]).arrayBuffer(),
+    await seedBlob
+      .slice(mv.offsets[0], mv.offsets[0] + mv.sizes[0])
+      .arrayBuffer(),
   );
   const padBytes = 16 * 1024 * 1024;
   // AVCC format: 4-byte big-endian NAL length + NAL header (0x0c = filler data) + 0xff... + 0x80
@@ -336,7 +296,9 @@ async function verifyOver4GiB(dir) {
   paddedKey[paddedKey.length - 1] = 0x80;
 
   const opusPkt = new Uint8Array(
-    await seedBlob.slice(ma.offsets[1], ma.offsets[1] + ma.sizes[1]).arrayBuffer(),
+    await seedBlob
+      .slice(ma.offsets[1], ma.offsets[1] + ma.sizes[1])
+      .arrayBuffer(),
   );
   const head = new Uint8Array(19);
   head.set(new TextEncoder().encode("OpusHead"));
@@ -369,7 +331,7 @@ async function verifyOver4GiB(dir) {
       writer.audio(opusPkt, 960);
       aIdx++;
     }
-    if (i % 16 === 0) await new Promise((r) => setImmediate(r));
+    if (payloadStream.writableNeedDrain) await once(payloadStream, "drain");
   }
   while (aIdx < totalAudioPkts) {
     writer.audio(opusPkt, 960);
@@ -384,7 +346,6 @@ async function verifyOver4GiB(dir) {
   // Assemble final file: header + payload
   const outStream = createWriteStream(outPath);
   outStream.write(header);
-  const { createReadStream } = await import("node:fs");
   await new Promise((res, rej) => {
     const rs = createReadStream(payloadPath);
     rs.on("error", rej);
@@ -411,7 +372,11 @@ async function verifyOver4GiB(dir) {
       "null",
       "-",
     ]);
-    assert.equal(chk.status, 0, `FFmpeg decode failed at ${ss}s: ${chk.stderr}`);
+    assert.equal(
+      chk.status,
+      0,
+      `FFmpeg decode failed at ${ss}s: ${chk.stderr}`,
+    );
     assert.equal(chk.stderr.toString().trim(), "", `FFmpeg errors at ${ss}s`);
   }
   rmSync(outPath, { force: true });
@@ -438,6 +403,7 @@ const want = (id) => !filter || filter.has(id);
 
 const dir = mkdtempSync(join(tmpdir(), "ownvero-bench-"));
 const results = [];
+let browser, srv;
 
 try {
   // Build browser harness bundle with exporter, render (WAV), jobs, store, model, sink
@@ -463,10 +429,9 @@ try {
   // Start lightweight HTTP static route to serve fixture files to Chromium via fetch()
   // so multi-hundred-MB fixtures never pass through base64 / Playwright IPC!
   const { createServer } = await import("node:http");
-  const { createReadStream } = await import("node:fs");
   const files = new Map();
   let lastSavedPath = "";
-  const srv = createServer(async (req, res) => {
+  srv = createServer(async (req, res) => {
     if (req.url === "/") {
       res.writeHead(200, { "Content-Type": "text/html" });
       res.end("<!doctype html><html><body></body></html>");
@@ -494,6 +459,14 @@ try {
     }
     if (req.url.startsWith("/upload/") && req.method === "POST") {
       const name = req.url.slice(8);
+      if (
+        !/^[a-z0-9-]+\.(wav|mp4|webm)$/.test(name) ||
+        req.headers.origin !== origin
+      ) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
       lastSavedPath = join(dir, "out-" + name);
       const ws = createWriteStream(lastSavedPath);
       req.pipe(ws);
@@ -509,13 +482,16 @@ try {
   await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
   const origin = `http://127.0.0.1:${srv.address().port}`;
 
-  const browser = await chromium.launch({
+  browser = await chromium.launch({
     executablePath: process.env.OWNVERO_CHROMIUM || undefined,
     headless: true,
   });
   const context = await browser.newContext();
   const page = await context.newPage();
-  const cdp = await context.newCDPSession(page);
+  page.on("console", (m) => {
+    if (m.type() === "log") console.error(m.text());
+  });
+  const cdp = await browser.newBrowserCDPSession();
   await page.goto(origin + "/");
   await page.addScriptTag({ url: origin + "/bundle.js" });
 
@@ -579,7 +555,11 @@ try {
             return await window.OWN.store.importSource(file);
           };
           const main = await loadSource(key, mime, id);
-          if (expectedDuration) main.duration = expectedDuration;
+          if (expectedDuration) {
+            if (Math.abs(main.duration - expectedDuration) > 0.05)
+              throw Error("Fixture duration changed: " + main.duration);
+            main.duration = expectedDuration;
+          }
           const allSources = [main];
           if (Object.keys(trackKeys).length) {
             main.tracks = {};
@@ -593,6 +573,7 @@ try {
           }
           const p = window.OWN.model.project(main);
           p.sources = allSources;
+          await window.OWN.store.save(p);
 
           if (wav) {
             const wt0 = performance.now();
@@ -616,17 +597,26 @@ try {
             };
           }
 
+          let last = 0;
           const { blob, report } = await window.OWN.exporter.exportMovie(
             p,
             { container, height, fps, quality },
             {
               signal: new AbortController().signal,
-              progress: () => {},
+              progress: (n) => {
+                if (Math.floor(n * 100) > last && n > 0) {
+                  last = Math.floor(n * 100);
+                  if (last % 10 === 0) console.log(id, last + "%");
+                }
+              },
               allowSilent: () => allowSilent,
               name: "bench-" + id,
             },
           );
-          await fetch(`/upload/${id}.${container}`, { method: "POST", body: blob });
+          await fetch(`/upload/${id}.${container}`, {
+            method: "POST",
+            body: blob,
+          });
           await window.OWN.sink.removeExport("bench-" + id);
           await window.OWN.store.erase(p);
           return report;
@@ -654,6 +644,18 @@ try {
     const cpuPct = round(cpuPercent(startSnap, endSnap), 1);
 
     const summary = probeSummary(lastSavedPath);
+    assert.equal(summary.bytes, report.bytes);
+    assert.ok(
+      Math.abs(summary.duration - report.seconds) < 0.025,
+      "Unexpected duration",
+    );
+    if (!wav) {
+      assert.equal(summary.width, report.width);
+      assert.equal(summary.height, height || report.height);
+      if (summary.vFrames !== null)
+        assert.equal(summary.vFrames, report.frames);
+      assert.equal(summary.audioCodec !== null, !allowSilent);
+    } else assert.equal(summary.audioCodec, "pcm_s16le");
     const sync = [];
     if (!wav && !allowSilent && syncPoints.length) {
       for (const pt of syncPoints) {
@@ -661,29 +663,37 @@ try {
       }
     }
     // Verify FFmpeg decodes start & end cleanly
-    const decErr = spawnSync("ffmpeg", [
-      "-v",
-      "error",
-      "-ss",
-      "0",
-      "-i",
-      lastSavedPath,
-      "-t",
-      "2",
-      "-f",
-      "null",
-      "-",
-    ]).stderr.toString().trim();
-    assert.equal(decErr, "", `${id}: FFmpeg decode errors: ${decErr}`);
-
+    for (const start of [0, Math.max(0, summary.duration - 2)]) {
+      const decoded = spawnSync("ffmpeg", [
+        "-v",
+        "error",
+        "-ss",
+        String(start),
+        "-i",
+        lastSavedPath,
+        "-t",
+        "2",
+        "-f",
+        "null",
+        "-",
+      ]);
+      assert.equal(decoded.status, 0);
+      const decErr = decoded.stderr.toString().trim();
+      assert.equal(decErr, "", `${id}: FFmpeg decode errors: ${decErr}`);
+    }
     rmSync(lastSavedPath, { force: true });
     const row = {
       id,
       container: report.container,
-      resolution: report.width ? `${report.width}x${report.height}@${report.fps}` : "audio-only",
+      resolution: report.width
+        ? `${report.width}x${report.height}@${report.fps}`
+        : "audio-only",
       durationSec: round(report.seconds, 2),
       elapsedSec: round(report.elapsed, 2),
+      endToEndSec: round(totalSec, 2),
+      rssSamples: rssSamples.length,
       speedX: round(report.seconds / Math.max(0.01, report.elapsed), 2),
+      frames: report.frames,
       bytes: report.bytes,
       sizeMiB: round(report.bytes / MiB, 2),
       peakRssMiB: round(peakRss, 1),
@@ -706,11 +716,30 @@ try {
     makeSegment(ref20, 1280, 720, 30, 20, [1, 10, 19]);
   }
   if (want("20s-mp4"))
-    await runScenario({ id: "20s-720p30-mp4", fixturePath: ref20, container: "mp4", fps: 30, syncPoints: [1, 10, 19] });
+    await runScenario({
+      id: "20s-720p30-mp4",
+      fixturePath: ref20,
+      expectedDuration: 20,
+      container: "mp4",
+      fps: 30,
+      syncPoints: [1, 10, 19],
+    });
   if (want("20s-webm"))
-    await runScenario({ id: "20s-720p30-webm", fixturePath: ref20, container: "webm", fps: 30, syncPoints: [1, 10, 19] });
+    await runScenario({
+      id: "20s-720p30-webm",
+      fixturePath: ref20,
+      expectedDuration: 20,
+      container: "webm",
+      fps: 30,
+      syncPoints: [1, 10, 19],
+    });
   if (want("20s-wav"))
-    await runScenario({ id: "20s-wav", fixturePath: ref20, wav: true });
+    await runScenario({
+      id: "20s-wav",
+      fixturePath: ref20,
+      expectedDuration: 20,
+      wav: true,
+    });
 
   // --- 2. 60s 720p30 (MP4, WebM) ---
   const ref60 = join(dir, "ref60-720p30.webm");
@@ -718,9 +747,40 @@ try {
     makeSegment(ref60, 1280, 720, 30, 60, [1, 30, 59]);
   }
   if (want("60s-mp4"))
-    await runScenario({ id: "60s-720p30-mp4", fixturePath: ref60, container: "mp4", fps: 30, syncPoints: [1, 30, 59] });
+    await runScenario({
+      id: "60s-720p30-mp4",
+      fixturePath: ref60,
+      expectedDuration: 60,
+      container: "mp4",
+      fps: 30,
+      syncPoints: [1, 30, 59],
+    });
   if (want("60s-webm"))
-    await runScenario({ id: "60s-720p30-webm", fixturePath: ref60, container: "webm", fps: 30, syncPoints: [1, 30, 59] });
+    await runScenario({
+      id: "60s-720p30-webm",
+      fixturePath: ref60,
+      expectedDuration: 60,
+      container: "webm",
+      fps: 30,
+      syncPoints: [1, 30, 59],
+    });
+
+  for (const [name, width, height] of [
+    ["1080p", 1920, 1080],
+    ["4k", 3840, 2160],
+  ]) {
+    if (!want(name)) continue;
+    const path = join(dir, name + ".webm");
+    makeSegment(path, width, height, 30, 10, [1, 5, 9]);
+    await runScenario({
+      id: "10s-" + name + "-mp4",
+      fixturePath: path,
+      expectedDuration: 10,
+      height,
+      fps: 30,
+      syncPoints: [1, 5, 9],
+    });
+  }
 
   // --- 3. Multi-track (screen + camera + mic + system audio) ---
   if (want("multitrack")) {
@@ -728,10 +788,54 @@ try {
     const cam = join(dir, "mt-camera.webm");
     const mic = join(dir, "mt-mic.webm");
     const sys = join(dir, "mt-sys.webm");
-    ff("-f","lavfi","-i","color=c=0x101010:s=640x360:r=30:d=10,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,0.999,1.033)+between(t,4.999,5.033)+between(t,8.999,9.033)',format=yuv420p","-c:v","libvpx-vp9","-deadline","realtime","-g","30",scr);
-    ff("-f","lavfi","-i","color=c=0x2266aa:s=320x240:r=30:d=10,format=yuv420p","-c:v","libvpx-vp9","-deadline","realtime","-g","30",cam);
-    ff("-f","lavfi","-i","aevalsrc='(between(t,1,1.03)*sin(2*PI*1000*(t-1))+between(t,5,5.03)*sin(2*PI*1000*(t-5))+between(t,9,9.03)*sin(2*PI*1000*(t-9)))*0.5':s=48000:d=10","-ac","2","-c:a","libopus",mic);
-    ff("-f","lavfi","-i","aevalsrc='(between(t,1,1.03)*sin(2*PI*500*(t-1))+between(t,5,5.03)*sin(2*PI*500*(t-5))+between(t,9,9.03)*sin(2*PI*500*(t-9)))*0.4':s=48000:d=10","-ac","2","-c:a","libopus",sys);
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=0x101010:s=640x360:r=30:d=10,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,0.999,1.033)+between(t,4.999,5.033)+between(t,8.999,9.033)',format=yuv420p",
+      "-c:v",
+      "libvpx-vp9",
+      "-deadline",
+      "realtime",
+      "-g",
+      "30",
+      scr,
+    );
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=0x2266aa:s=320x240:r=30:d=10,format=yuv420p",
+      "-c:v",
+      "libvpx-vp9",
+      "-deadline",
+      "realtime",
+      "-g",
+      "30",
+      cam,
+    );
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc='(between(t,1,1.03)*sin(2*PI*1000*(t-1))+between(t,5,5.03)*sin(2*PI*1000*(t-5))+between(t,9,9.03)*sin(2*PI*1000*(t-9)))*0.5':s=48000:d=10",
+      "-ac",
+      "2",
+      "-c:a",
+      "libopus",
+      mic,
+    );
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc='(between(t,1,1.03)*sin(2*PI*500*(t-1))+between(t,5,5.03)*sin(2*PI*500*(t-5))+between(t,9,9.03)*sin(2*PI*500*(t-9)))*0.4':s=48000:d=10",
+      "-ac",
+      "2",
+      "-c:a",
+      "libopus",
+      sys,
+    );
     await runScenario({
       id: "multitrack-screen-cam-mic-sys",
       fixturePath: scr,
@@ -747,79 +851,210 @@ try {
   if (want("paused")) {
     const paused = join(dir, "paused-gap.webm");
     ff(
-      "-f","lavfi","-i","color=c=0x101010:s=640x360:r=30:d=12,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,0.999,1.033)+between(t,8.999,9.033)+between(t,10.999,11.033)',select='lt(t,4)+gte(t,7)',format=yuv420p",
-      "-f","lavfi","-i","aevalsrc='(between(t,1,1.03)*sin(2*PI*1000*(t-1))+between(t,9,9.03)*sin(2*PI*1000*(t-9))+between(t,11,11.03)*sin(2*PI*1000*(t-11)))*0.8':s=48000:d=12,aselect='lt(t,4)+gte(t,7)'",
-      "-vsync","passthrough","-c:v","libvpx-vp9","-deadline","realtime","-g","30","-c:a","libopus",paused
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=0x101010:s=640x360:r=30:d=12,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,0.999,1.033)+between(t,8.999,9.033)+between(t,10.999,11.033)',select='lt(t,4)+gte(t,7)',format=yuv420p",
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc='(between(t,1,1.03)*sin(2*PI*1000*(t-1))+between(t,9,9.03)*sin(2*PI*1000*(t-9))+between(t,11,11.03)*sin(2*PI*1000*(t-11)))*0.8':s=48000:d=12,aselect='lt(t,4)+gte(t,7)'",
+      "-vsync",
+      "passthrough",
+      "-c:v",
+      "libvpx-vp9",
+      "-deadline",
+      "realtime",
+      "-g",
+      "30",
+      "-c:a",
+      "libopus",
+      paused,
     );
-    await runScenario({ id: "paused-3s-gap-mp4", fixturePath: paused, container: "mp4", fps: 30, syncPoints: [1, 9, 11], expectedDuration: 12 });
+    await runScenario({
+      id: "paused-3s-gap-mp4",
+      fixturePath: paused,
+      container: "mp4",
+      fps: 30,
+      syncPoints: [1, 9, 11],
+      expectedDuration: 12,
+    });
   }
 
   // --- 5. Silent recording ---
   if (want("silent")) {
     const sil = join(dir, "silent.webm");
-    ff("-f","lavfi","-i","testsrc=size=640x360:rate=30:duration=5","-c:v","libvpx-vp9","-deadline","realtime","-g","30",sil);
-    await runScenario({ id: "silent-mp4", fixturePath: sil, container: "mp4", fps: 30, allowSilent: true });
+    ff(
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc=size=640x360:rate=30:duration=5",
+      "-c:v",
+      "libvpx-vp9",
+      "-deadline",
+      "realtime",
+      "-g",
+      "30",
+      sil,
+    );
+    await runScenario({
+      id: "silent-mp4",
+      fixturePath: sil,
+      container: "mp4",
+      fps: 30,
+      allowSilent: true,
+    });
   }
 
   // --- 6. Cancel, interrupted crash recovery & storage exhaustion ---
   if (want("recovery")) {
+    const ref = join(dir, "recovery.webm");
+    makeSegment(ref, 640, 360, 30, 6, [1, 3, 5]);
+    files.set("recovery.webm", ref);
     const recRes = await page.evaluate(async () => {
-      const { exporter, jobs, sink, store, model } = window.OWN;
-      // 6a. Storage exhaustion pre-check
+      const { exporter, sink, store, model } = window.OWN;
+      const data = await (await fetch("/fixture/recovery.webm")).blob();
+      const source = await store.importSource(
+        new File([data], "recovery.webm", { type: "video/webm" }),
+      );
+      const p = model.project(source);
+      await store.save(p);
       let quotaMsg = "";
       try {
-        await exporter.checkSpace(100 * 1024 ** 4); // 100 TiB
+        await exporter.checkSpace(100 * 1024 ** 4);
       } catch (e) {
         quotaMsg = e.message;
       }
-      // 6b. Mid-export QuotaExceededError from sink
+      // Inject one write failure into a real export after output has begun.
+      // A quota exception is not a successful or partial download.
+      const disk = await sink.openSink("quota");
+      let discarded = false;
       const failingSink = {
-        disk: true,
-        size: 0,
-        discarded: false,
-        write() {},
+        ...disk,
         async drain() {
-          throw new DOMException("Quota exceeded", "QuotaExceededError");
-        },
-        async finish() {
-          throw new DOMException("Quota exceeded", "QuotaExceededError");
+          if (disk.size)
+            throw new DOMException("Quota exceeded", "QuotaExceededError");
         },
         async discard() {
-          this.discarded = true;
+          await disk.discard();
+          discarded = true;
         },
       };
-      // 6c. Interrupted job journal + OPFS orphan cleanup
-      const orphanId = "orphan-crash-" + Date.now();
-      const s = await sink.openSink(orphanId, true);
-      s.write(new Uint8Array(4096));
-      await s.drain();
-      localStorage.setItem(
-        "ownvero.exports",
-        JSON.stringify([
-          {
-            id: orphanId,
-            title: "Interrupted test",
-            projectId: "none",
-            preset: exporter.defaultPreset,
-            started: Date.now() - 5000,
-            name: "Interrupted test.mp4",
+      let midExportRefused = false;
+      try {
+        await exporter.exportMovie(p, exporter.defaultPreset, {
+          name: "quota",
+          sink: failingSink,
+          signal: new AbortController().signal,
+          progress: () => {},
+          allowSilent: () => false,
+        });
+      } catch (e) {
+        midExportRefused =
+          disk.size > 0 && discarded && e.name === "QuotaExceededError";
+      }
+      const cancel = new AbortController();
+      let cancelled = false;
+      try {
+        await exporter.exportMovie(p, exporter.defaultPreset, {
+          name: "cancel",
+          signal: cancel.signal,
+          allowSilent: () => false,
+          progress: (n) => {
+            if (n >= 0.2) cancel.abort();
           },
-        ]),
-      );
-      const removed = await sink.clearExports(new Set());
-      await s.discard();
+        });
+      } catch (e) {
+        cancelled = cancel.signal.aborted && e.name === "AbortError";
+      }
+      const folder = await (
+        await navigator.storage.getDirectory()
+      ).getDirectoryHandle("exports");
+      const present = (name) =>
+        folder.getFileHandle(name).then(
+          () => true,
+          () => false,
+        );
       return {
         quotaRefused: /Not enough browser storage/.test(quotaMsg),
-        quotaMsg,
-        orphanRemoved: removed.includes(orphanId),
+        midExportRefused,
+        cancelled,
+        noPartial: !(await present("quota")) && !(await present("cancel")),
+        mediaIntact: (await store.media(source)).size === data.size,
       };
     });
+    // Open the same origin in two tabs, then close the actual owner while it
+    // is encoding. Only after the close should another tab recover its job.
+    const peer = async () => {
+      const tab = await context.newPage();
+      await tab.goto(origin + "/");
+      await tab.addScriptTag({ url: origin + "/bundle.js" });
+      return tab;
+    };
+    const owner = await peer();
+    const id = await owner.evaluate(async () => {
+      const { jobs, store, exporter } = window.OWN;
+      const p = (await store.all("projects"))[0];
+      const id = jobs.start(
+        p,
+        { ...exporter.defaultPreset, height: 1080 },
+        () => false,
+      );
+      p.title = "Newer edit";
+      await store.save(p);
+      return id;
+    });
+    await owner.waitForFunction(
+      (id) => window.OWN.jobs.get(id).progress > 0,
+      id,
+      { timeout: 60000 },
+    );
+    recRes.liveProtected = await page.evaluate(async (id) => {
+      await window.OWN.jobs.recover();
+      const folder = await (
+        await navigator.storage.getDirectory()
+      ).getDirectoryHandle("exports");
+      return !window.OWN.jobs.get(id) && !!(await folder.getFileHandle(id));
+    }, id);
+    assert.equal(
+      await owner.evaluate((id) => window.OWN.jobs.get(id).state, id),
+      "running",
+    );
+    await owner.close();
+    const after = await peer();
+    Object.assign(
+      recRes,
+      await after.evaluate(async (id) => {
+        const { jobs, store } = window.OWN;
+        await jobs.recover();
+        const job = jobs.get(id);
+        const folder = await (
+          await navigator.storage.getDirectory()
+        ).getDirectoryHandle("exports");
+        const orphanRemoved = await folder.getFileHandle(id).then(
+          () => false,
+          (e) => e.name === "NotFoundError",
+        );
+        const p = (await store.all("projects"))[0];
+        const snapshotRestored =
+          job?.state === "interrupted" &&
+          job.original?.title === "recovery" &&
+          p.title === "Newer edit";
+        jobs.dismiss(id);
+        await store.erase(p);
+        return {
+          orphanRemoved,
+          snapshotRestored,
+          journalCleared: !(await store.exportEntries()).length,
+        };
+      }, id),
+    );
+    await after.close();
     console.log("BENCH_RECOVERY", JSON.stringify(recRes));
-    assert.ok(recRes.quotaRefused, "Expected storage pre-check refusal");
-    assert.ok(recRes.orphanRemoved, "Expected interrupted export partial file removal");
+    for (const [key, value] of Object.entries(recRes))
+      assert.equal(value, true, key);
     results.push({ id: "recovery-and-quota", ...recRes });
   }
-
   // --- 7. Real >4 GiB MP4 verification with FFmpeg decode ---
   if (want("4gib")) {
     const big = await verifyOver4GiB(dir);
@@ -846,7 +1081,12 @@ try {
     const seg60_360 = join(dir, "seg60-360p24.webm");
     makeSegment(seg60_360, 640, 360, 24, 60, [1, 30, 59]);
     if (want("30m-mp4")) {
-      const f30m = repeatFixture(seg60_360, 30, join(dir, "ref30m-360p24.webm"), dir);
+      const f30m = repeatFixture(
+        seg60_360,
+        30,
+        join(dir, "ref30m-360p24.webm"),
+        dir,
+      );
       await runScenario({
         id: "30m-360p24-mp4",
         fixturePath: f30m,
@@ -858,7 +1098,12 @@ try {
       });
     }
     if (want("60m-mp4")) {
-      const f60m = repeatFixture(seg60_360, 60, join(dir, "ref60m-360p24.webm"), dir);
+      const f60m = repeatFixture(
+        seg60_360,
+        60,
+        join(dir, "ref60m-360p24.webm"),
+        dir,
+      );
       await runScenario({
         id: "60m-360p24-mp4",
         fixturePath: f60m,
@@ -871,19 +1116,24 @@ try {
     }
   }
 
-  // Assert every sync point across all scenarios is within ±5 ms!
+  assert.ok(results.length, "No benchmark selected");
+  // Compare unrounded measurements to the 2.5 ms limit.
   for (const r of results) {
     for (const s of r.sync ?? []) {
       assert.ok(
-        s.avDiffMs !== null && Math.abs(s.avDiffMs) <= 5,
+        s.avDiffMs !== null &&
+          Math.abs(s.avDiffMs) <= 2.5 &&
+          Math.abs(s.flashPts - s.targetSec) <= 0.0025,
         `${r.id} at ${s.targetSec}s: A/V diff ${s.avDiffMs} ms (flash=${s.flashPts}, burst=${s.burstPts})`,
       );
     }
   }
-  console.log("BENCH_COMPLETE", JSON.stringify({ count: results.length, passed: true }));
-
-  await browser.close();
-  srv.close();
+  console.log(
+    "BENCH_COMPLETE",
+    JSON.stringify({ count: results.length, passed: true }),
+  );
 } finally {
+  await browser?.close();
+  srv?.close();
   rmSync(dir, { recursive: true, force: true });
 }

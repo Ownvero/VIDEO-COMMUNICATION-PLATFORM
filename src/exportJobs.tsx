@@ -157,9 +157,9 @@ export function PreciseExport({
         {preset.container === "mp4" ? "Precise MP4" : "Precise WebM"}
       </button>
       <small>
-        Renders every frame in the background, with no length limit. You can
-        keep editing; the export uses the timeline as it is now. The file is
-        checked by decoding it again before it is saved.
+        Keep this tab open while you edit. Export uses the current timeline and
+        checks the file before downloading. If the tab closes, you can restart
+        the export from its saved timeline.
       </small>
     </div>
   );
@@ -215,7 +215,7 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
           {j.state === "done" && j.report && (
             <>
               <small>
-                Saved · {j.report.width}×{j.report.height} ·{" "}
+                Verified · {j.report.width}×{j.report.height} ·{" "}
                 {fmt(j.report.seconds)} · {bytes(j.report.bytes)} · rendered in{" "}
                 {fmt(Math.ceil(j.report.elapsed))}
               </small>
@@ -253,7 +253,7 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
                     return;
                   }
                   jobs.dismiss(j.id);
-                  jobs.start(project, j.preset, silent);
+                  jobs.start(j.original ?? project, j.preset, silent);
                   open?.(project);
                 }}
               >

@@ -22,6 +22,10 @@ function memorySink(): Sink {
       return size;
     },
     write(b) {
+      if (size + b.byteLength > 128 * 1024 ** 2)
+        throw Error(
+          "This export needs disk storage. Enable site storage or choose a smaller export.",
+        );
       parts.push(b);
       size += b.byteLength;
     },
@@ -43,19 +47,72 @@ function storageError(e: unknown) {
     : e;
 }
 
+// Keep files usable for downloads in the owning tab until it closes or
+// dismisses them. Cleanup must never invalidate another tab's Blob.
+const fileLocks = new Map<string, () => void>();
+async function hold(name: string) {
+  if (!navigator.locks) return;
+  await new Promise<void>((resolve, reject) => {
+    void navigator.locks
+      .request("ownvero.file." + name, { ifAvailable: true }, (lock) => {
+        if (!lock) throw Error("Another tab is using this export.");
+        return new Promise<void>((release) => {
+          fileLocks.set(name, release);
+          resolve();
+        });
+      })
+      .catch(reject);
+  });
+}
+function release(name: string) {
+  fileLocks.get(name)?.();
+  fileLocks.delete(name);
+}
+
 export async function openSink(name: string, preferDisk = true): Promise<Sink> {
   const root =
     preferDisk &&
     (await navigator.storage?.getDirectory?.().catch(() => undefined));
   if (!root) return memorySink();
   const folder = await root.getDirectoryHandle(exportFolder, { create: true });
-  const handle = await folder.getFileHandle(name, { create: true });
-  const out = await handle.createWritable({ keepExistingData: false });
+  await hold(name);
+  let handle: FileSystemFileHandle, out: FileSystemWritableFileStream;
+  try {
+    handle = await folder.getFileHandle(name, { create: true });
+    out = await handle.createWritable({ keepExistingData: false });
+  } catch (error) {
+    release(name);
+    throw storageError(error);
+  }
   let size = 0,
     queued = 0,
     failure: unknown,
     chain = Promise.resolve();
+  // Coalesce small encoded packets. An hour of Opus at 20 ms per packet
+  // otherwise needs 180,000 separate cross-process file writes for sound.
+  const blockSize = 256 * 1024;
+  let block = new Uint8Array(blockSize),
+    used = 0;
+  const enqueue = (b: Uint8Array<ArrayBuffer>) => {
+    queued += b.byteLength;
+    chain = chain.then(async () => {
+      try {
+        if (!failure) await out.write(b);
+      } catch (e) {
+        failure = e;
+      } finally {
+        queued -= b.byteLength;
+      }
+    });
+  };
+  const flush = () => {
+    if (!used) return;
+    enqueue(block.subarray(0, used));
+    block = new Uint8Array(blockSize);
+    used = 0;
+  };
   const settle = async () => {
+    flush();
     await chain;
     if (failure) throw storageError(failure);
   };
@@ -66,31 +123,32 @@ export async function openSink(name: string, preferDisk = true): Promise<Sink> {
     },
     write(b) {
       size += b.byteLength;
-      queued += b.byteLength;
-      chain = chain.then(async () => {
-        if (failure) return;
-        try {
-          await out.write(b);
-        } catch (e) {
-          failure = e;
-        } finally {
-          queued -= b.byteLength;
-        }
-      });
+      if (used + b.byteLength > blockSize) flush();
+      if (b.byteLength >= blockSize) enqueue(b);
+      else {
+        block.set(b, used);
+        used += b.byteLength;
+      }
     },
     async drain(limit = 0) {
+      if (used + queued > limit) flush();
       while (queued > limit && !failure) await chain;
       if (failure) throw storageError(failure);
     },
     async finish() {
       await settle();
-      await out.close();
-      return handle.getFile();
+      try {
+        await out.close();
+        return await handle.getFile();
+      } catch (error) {
+        throw storageError(error);
+      }
     },
     async discard() {
       await chain.catch(() => undefined);
       await out.abort().catch(() => undefined);
       await folder.removeEntry(name).catch(() => undefined);
+      release(name);
     },
   };
 }
@@ -109,10 +167,18 @@ export async function clearExports(keep: Set<string> = new Set()) {
   for await (const name of (
     folder as unknown as { keys(): AsyncIterable<string> }
   ).keys())
-    if (!keep.has(name)) {
-      await folder.removeEntry(name).catch(() => undefined);
-      removed.push(name);
-    }
+    if (!keep.has(name) && navigator.locks)
+      await navigator.locks
+        .request(
+          "ownvero.file." + name,
+          { ifAvailable: true },
+          async (lock) => {
+            if (!lock) return;
+            await folder.removeEntry(name);
+            removed.push(name);
+          },
+        )
+        .catch(() => undefined);
   return removed;
 }
 
@@ -122,4 +188,5 @@ export async function removeExport(name: string) {
     ?.getDirectoryHandle(exportFolder)
     .catch(() => undefined);
   await folder?.removeEntry(name).catch(() => undefined);
+  release(name);
 }
