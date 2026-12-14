@@ -1,0 +1,33 @@
+7c46269cbdbe484cee185ca8d4965a007b8b15df
+Linux x86_64
+Swift version 6.2.3 (swift-6.2.3-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS  Swift source syntax
+PASS  Bash syntax
+PASS  start, pause, restart, audio intent, missing tail and salvage prefix
+PASS  missing middle, linked file, corrupt journal, legacy library and original bytes
+PASS  esbuild Mac Studio bundle
+10.0.405
+ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
+v3.11-1
+PASS  30/60 fps bounds, 720p–UHD, portrait, disk reserve and cadence warning
+PASS  av complete 120, recovered 90, originals preserved
+PASS  silent complete 120, recovered 90, originals preserved
+PASS  independent source silence warnings and clock rollover
+PASS  av recovery decoded in FFmpeg, FFprobe counted 90 frames
+PASS  silent recovery decoded in FFmpeg, FFprobe counted 90 frames
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Ownvero -> /workspace/VIDEO-COMMUNICATION-PLATFORM/native/windows/bin/x64/Release/net48/Ownvero.exe
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:03.52
+PASS  extracted Windows payload matches x64 build and notices
+988aacc7595cb6fc51bcb05465bc88bf5fe336bd65ad78906691500659a71e3a  Ownvero-0.4.0-rc.2-windows-x64-setup.exe
+PASS  installer matches separate source directory rebuild
+Ownvero-0.4.0-rc.2-windows-x64-setup.exe: OK
+native/windows/bin/x64/Release/net48/Ownvero.exe:           PE32+ executable for MS Windows 6.00 (GUI), x86-64 Mono/.Net assembly, 2 sections
+native/windows/bin/x64/Release/net48/ScreenRecorderLib.dll: PE32+ executable for MS Windows 6.00 (DLL), x86-64 Mono/.Net assembly, 7 sections

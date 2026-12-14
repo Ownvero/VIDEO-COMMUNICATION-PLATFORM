@@ -1,0 +1,35 @@
+Ownvero 0.4.0-rc.2 | isolated git archive e5e2e071ed4a3965398d00247ed06e97eb4becc4
+Docker client 29.9.2 daemon 29.9.2
+Docker Compose version v2.40.3
+BuildKit npm_ca secret used during the dependency installation layer.
+docker build --secret id=npm_ca,src="$TRUSTED_PROXY_CA" --tag ownvero-local:tested .
+#13 1.139 > ownvero@0.4.0-rc.2 build
+#20 writing image sha256:ced3b35cfceaac1a5b39f18120b67923e7191c454409a4109f9af255d758a24d done
+Image sha256:ced3b35cfceaac1a5b39f18120b67923e7191c454409a4109f9af255d758a24d runtime user node
+Runtime v22.23.4 uid 1000 no mounted build CA or NODE_EXTRA_CA_CERTS
+OWNVERO_TEST_IMAGE=ownvero-local:tested node scripts/verify-compose.mjs
+ Network [disposable project]_default  Creating
+ Network [disposable project]_default  Created
+ Volume [disposable project]_recordings  Creating
+ Volume [disposable project]_recordings  Created
+ Container [disposable project]-ownvero-1  Creating
+ Container [disposable project]-ownvero-1  Created
+ Container [disposable project]-ownvero-1  Starting
+ Container [disposable project]-ownvero-1  Started
+ Container [disposable project]-ownvero-1  Waiting
+ Container [disposable project]-ownvero-1  Healthy
+ Container [disposable project]-ownvero-1  Stopping
+ Container [disposable project]-ownvero-1  Stopped
+ Container [disposable project]-ownvero-1  Starting
+ Container [disposable project]-ownvero-1  Started
+ Container [disposable project]-ownvero-1  Waiting
+ Container [disposable project]-ownvero-1  Healthy
+Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.
+ Container [disposable project]-ownvero-1  Stopping
+ Container [disposable project]-ownvero-1  Stopped
+ Container [disposable project]-ownvero-1  Removing
+ Container [disposable project]-ownvero-1  Removed
+ Volume [disposable project]_recordings  Removing
+ Network [disposable project]_default  Removing
+ Volume [disposable project]_recordings  Removed
+ Network [disposable project]_default  Removed

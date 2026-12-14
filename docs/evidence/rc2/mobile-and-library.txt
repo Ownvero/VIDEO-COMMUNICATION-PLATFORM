@@ -1,0 +1,82 @@
+chromium
+[WebServer] (node:60793) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 1 test using 1 worker
+
+(node:61003) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+{"view":"320 Comments","version":"4.14.1","violations":[],"passed":38,"manual":[]}
+{"view":"390 Chapters","version":"4.14.1","violations":[],"passed":38,"manual":[]}
+{"view":"390 Transcript","version":"4.14.1","violations":[],"passed":38,"manual":[]}
+Fullscreen viewport and controls { width: 844, height: 390, controlsBottom: 378, controlsRight: 834 }
+{"view":"Fullscreen","version":"4.14.1","violations":[],"passed":38,"manual":[]}
+  ✓  1 tests/e2e/mobile-review.spec.mjs:58:1 › published video supports touch, keyboard, chapter and fullscreen navigation on a narrow display (8.0s)
+
+  1 passed (10.8s)
+[WebServer] (node:68500) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:68561) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/library-concurrency.spec.mjs:20:1 › folder drafts in two tabs cannot overwrite a committed folder (2.8s)
+  ✓  2 tests/e2e/library-concurrency.spec.mjs:48:1 › removing an apparently empty folder protects a recording moved from another tab (2.5s)
+  ✓  3 tests/e2e/library-concurrency.spec.mjs:80:1 › a completed import survives removal of the destination in another tab (2.1s)
+
+  3 passed (9.0s)
+firefox
+[WebServer] (node:61851) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 1 test using 1 worker
+
+(node:61897) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+Fullscreen viewport and controls { width: 1366, height: 768, controlsBottom: 756, controlsRight: 1348 }
+  ✓  1 tests/e2e/mobile-review.spec.mjs:58:1 › published video supports touch, keyboard, chapter and fullscreen navigation on a narrow display (8.1s)
+
+  1 passed (10.9s)
+[WebServer] (node:69315) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:69363) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/library-concurrency.spec.mjs:20:1 › folder drafts in two tabs cannot overwrite a committed folder (5.1s)
+  ✓  2 tests/e2e/library-concurrency.spec.mjs:48:1 › removing an apparently empty folder protects a recording moved from another tab (5.5s)
+  ✓  3 tests/e2e/library-concurrency.spec.mjs:80:1 › a completed import survives removal of the destination in another tab (5.2s)
+
+  3 passed (18.4s)
+webkit
+[WebServer] (node:62660) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 1 test using 1 worker
+
+(node:62706) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+Fullscreen API unavailable
+  ✓  1 tests/e2e/mobile-review.spec.mjs:58:1 › published video supports touch, keyboard, chapter and fullscreen navigation on a narrow display (4.8s)
+
+  1 passed (6.6s)
+[WebServer] (node:70757) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 3 tests using 1 worker
+
+(node:70778) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓  1 tests/e2e/library-concurrency.spec.mjs:20:1 › folder drafts in two tabs cannot overwrite a committed folder (4.2s)
+  ✓  2 tests/e2e/library-concurrency.spec.mjs:48:1 › removing an apparently empty folder protects a recording moved from another tab (4.0s)
+  ✓  3 tests/e2e/library-concurrency.spec.mjs:80:1 › a completed import survives removal of the destination in another tab (2.6s)
+
+  3 passed (12.2s)

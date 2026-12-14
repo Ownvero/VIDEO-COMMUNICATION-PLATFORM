@@ -1,0 +1,72 @@
+Ownvero 0.4.0-rc.2 | isolated git archive e5e2e071ed4a3965398d00247ed06e97eb4becc4
+Docker client 29.9.2 daemon 29.9.2
+Docker Compose version v2.40.3
+Image sha256:ced3b35cfceaac1a5b39f18120b67923e7191c454409a4109f9af255d758a24d runtime user node
+Additional three-container test with dedicated PostgreSQL 17.12, rclone 1.76.1 and independent one-day TLS certificates
+The source data volume and bucket remain available in this cold database-restore scenario.
+The test verifies the restored bytes, PostgreSQL transport in pg_stat_ssl and encrypted S3 object size.
+The private Docker network supplied service names. No external storage or database provider was tested.
+Postgres image sha256:850a2f036953dbe09006295666ee46737e4a15f9ede370bf3bf5718ec0a9e087
+OWNVERO_TEST_IMAGE=ownvero-local:tested TEST_RCLONE=/path/to/rclone node verify-stack.mjs
+11fe3e8cdfd581f91a3673fea4aa3e50d3b6f0efe13a66316f4f1e5af7f33aff  verify-stack.mjs
+ Network [disposable project]_default  Creating
+ Network [disposable project]_default  Created
+ Volume [disposable project]_recordings  Creating
+ Volume [disposable project]_recordings  Created
+ Container [disposable project]-db-1  Creating
+ Container [disposable project]-media-1  Creating
+ Container [disposable project]-media-1  Created
+ Container [disposable project]-db-1  Created
+ Container [disposable project]-ownvero-1  Creating
+ Container [disposable project]-ownvero-1  Created
+ Container [disposable project]-media-1  Starting
+ Container [disposable project]-db-1  Starting
+ Container [disposable project]-media-1  Started
+ Container [disposable project]-db-1  Started
+ Container [disposable project]-db-1  Waiting
+ Container [disposable project]-db-1  Healthy
+ Container [disposable project]-ownvero-1  Starting
+ Container [disposable project]-ownvero-1  Started
+ Container [disposable project]-ownvero-1  Waiting
+ Container [disposable project]-media-1  Waiting
+ Container [disposable project]-db-1  Waiting
+ Container [disposable project]-db-1  Healthy
+ Container [disposable project]-media-1  Healthy
+ Container [disposable project]-ownvero-1  Healthy
+Active app PostgreSQL connection and TLS t|TLSv1.3
+Committed encrypted remote media record and HTTPS S3 object verified against actual bytes 1102 including authentication overhead
+ Container [disposable project]-ownvero-1  Stopping
+ Container [disposable project]-ownvero-1  Stopped
+ Container [disposable project]-db-1  Running
+ Container [disposable project]-media-1  Running
+ Container [disposable project]-ownvero-1  Recreate
+ Container [disposable project]-ownvero-1  Recreated
+ Container [disposable project]-db-1  Waiting
+ Container [disposable project]-db-1  Healthy
+ Container [disposable project]-ownvero-1  Starting
+ Container [disposable project]-ownvero-1  Started
+ Container [disposable project]-db-1  Waiting
+ Container [disposable project]-media-1  Waiting
+ Container [disposable project]-ownvero-1  Waiting
+ Container [disposable project]-db-1  Healthy
+ Container [disposable project]-media-1  Healthy
+ Container [disposable project]-ownvero-1  Healthy
+Cold pg_dump restored into a new database, reconnected with the original staging volume and encrypted bucket.
+Restored whole media matched 1074 source bytes
+Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.
+ Container [disposable project]-ownvero-1  Stopping
+ Container [disposable project]-ownvero-1  Stopped
+ Container [disposable project]-ownvero-1  Removing
+ Container [disposable project]-ownvero-1  Removed
+ Container [disposable project]-db-1  Stopping
+ Container [disposable project]-media-1  Stopping
+ Container [disposable project]-media-1  Stopped
+ Container [disposable project]-media-1  Removing
+ Container [disposable project]-db-1  Stopped
+ Container [disposable project]-db-1  Removing
+ Container [disposable project]-media-1  Removed
+ Container [disposable project]-db-1  Removed
+ Volume [disposable project]_recordings  Removing
+ Network [disposable project]_default  Removing
+ Volume [disposable project]_recordings  Removed
+ Network [disposable project]_default  Removed
