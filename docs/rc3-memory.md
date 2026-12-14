@@ -28,6 +28,14 @@ To isolate the effect of the read path, the third run replaced the two packet re
 
 The diagnostics sampled Linux `RssAnon` and Chromium `Runtime.getHeapUsage` about every 1.5 seconds, grouped by exporter progress. The source SHA-256, per-sample values and all ten interval medians are in the JSON. Host load and profiling overhead differed, so these observations cannot isolate execution speed or identify a specific allocator inside Chromium.
 
+[Separate checks after rendering](evidence/rc3/export-profile-checks.json) found 43,200 frames and at most 0.021 ms of A/V skew in each output. The secondary and restored-per-packet MP4 files also matched byte for byte. The primary diagnostic output had already been removed before hashing. One explicit collection **after** the diagnostic exports reduced anonymous renderer memory from 193.6 to 49.8 MiB on the secondary, 95.2 to 42.9 MiB on the primary, and 157.5 to 47.7 MiB on the restored read path. The diagnostic trace did not yield per-allocator attribution. Production exports and the long release benchmarks do not force garbage collection.
+
+## Long exports
+
+The [60-minute release benchmark](evidence/rc3/export-60m.txt) ran revision `2e1e286` in an isolated checkout with Node 24.22.3, Chrome for Testing 160.0.8195.19 and FFmpeg 7.1.5. It reused the finished input from a [low-priority attempt](evidence/rc3/export-60m-low-priority.txt) stopped before the first progress marker during integration. That earlier attempt has no export result. The completed test retained the input SHA-256, exact harness diff and every source frame timestamp check. It produced all 86,400 frames and passed all three source and output timing windows.
+
+As contention varied, aggregate renderer anonymous memory also varied. In the hour run the median rose from 147.94 MiB during 10–20% of elapsed browser time to 291.31 MiB during 90–100%. The final reading was 244.43 MiB. This comparison uses wall time across all renderers. The controlled diagnostic comparison above uses media progress and the largest single renderer. The hour test removes the per-packet I/O pattern but still shows changes in allocation rate, garbage collection and browser memory pools.
+
 ## Reproduction and gates
 
 Run on Linux with Node 24, project dependencies, Playwright Chromium, FFmpeg with libvpx, libopus and H.264 support, FFprobe and `ps`. Use a fresh browser for each duration to avoid counting retained pools from an earlier job.

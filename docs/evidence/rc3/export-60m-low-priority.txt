@@ -1,0 +1,10 @@
+revision 09b2dea
+Mon Dec 14 11:54:00 UTC 2026
+v24.22.3
+Google Chrome for Testing 160.0.8195.19
+ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
+ffprobe version 7.1.5-0+deb13u1 Copyright (c) 2007-2026 the FFmpeg developers
+nice -n 10 node scripts/bench-export.mjs --only 60m-mp4
+Interrupted at 12:03:18 UTC during export before the first 10% progress marker. Superseded by the standard-priority run after additional integration commits. No result claimed.
+The completed input fixture was retained and rechecked in the standard-priority run.
+89f71368a16136f9f4ffd58e8395b48f5ad1cc01cc6ae53e40078d45741ad361  /tmp/mem-reference-60.webm

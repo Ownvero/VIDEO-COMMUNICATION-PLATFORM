@@ -1,0 +1,162 @@
+{
+  "measurement": "CDP Runtime.getHeapUsage and Linux RssAnon of the largest renderer immediately after export and after one CDP HeapProfiler.collectGarbage. No forced collection is used during rendering or the release benchmarks. s denotes wall time, done denotes the fraction of frames submitted. Memory units are MiB.",
+  "runs": [
+    {
+      "profile": "claude",
+      "beforeGC": {
+        "s": 1206.8,
+        "anon": 193.55859375,
+        "heap": 4.29,
+        "total": 13.72,
+        "embedder": 1.44,
+        "backing": 20.05,
+        "done": 1,
+        "slices": 133275
+      },
+      "afterGC": {
+        "s": 1207.2,
+        "anon": 49.81640625,
+        "heap": 2.01,
+        "total": 2.57,
+        "embedder": 0.45,
+        "backing": 0.17,
+        "done": 1,
+        "slices": 133275
+      },
+      "outputSha256": "919c3d1bde9846112a28abf369bdbf601d82dd82c136ff282b4a08d7cafbf540",
+      "ffprobe": {
+        "duration": 1800,
+        "bytes": 3528851,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 43200,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 930,
+          "flashPts": 930,
+          "burstPts": 930.0000208333333,
+          "avDiffMs": 0.020833333337577642
+        },
+        {
+          "targetSec": 1799,
+          "flashPts": 1799,
+          "burstPts": 1799.0000208333333,
+          "avDiffMs": 0.020833333337577642
+        }
+      ]
+    },
+    {
+      "profile": "baseline",
+      "beforeGC": {
+        "s": 91.4,
+        "anon": 95.1796875,
+        "heap": 5.43,
+        "total": 19.22,
+        "embedder": 1.36,
+        "backing": 10.52,
+        "done": 1
+      },
+      "afterGC": {
+        "s": 91.7,
+        "anon": 42.91015625,
+        "heap": 2.09,
+        "total": 2.57,
+        "embedder": 0.35,
+        "backing": 0.36,
+        "done": 1
+      },
+      "ffprobe": {
+        "duration": 1800,
+        "bytes": 3528851,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 43200,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 930,
+          "flashPts": 930,
+          "burstPts": 930,
+          "avDiffMs": 0.020833333337577642
+        },
+        {
+          "targetSec": 1799,
+          "flashPts": 1799,
+          "burstPts": 1799,
+          "avDiffMs": 0.020833333337577642
+        }
+      ],
+      "outputSha256": null
+    },
+    {
+      "profile": "perpacket",
+      "beforeGC": {
+        "s": 701.5,
+        "anon": 157.4609375,
+        "heap": 4.83,
+        "total": 8.47,
+        "embedder": 1.1,
+        "backing": 13.83,
+        "done": 1,
+        "slices": 133274
+      },
+      "afterGC": {
+        "s": 703.4,
+        "anon": 47.6953125,
+        "heap": 2.07,
+        "total": 2.82,
+        "embedder": 0.46,
+        "backing": 0.36,
+        "done": 1,
+        "slices": 133274
+      },
+      "outputSha256": "919c3d1bde9846112a28abf369bdbf601d82dd82c136ff282b4a08d7cafbf540",
+      "ffprobe": {
+        "duration": 1800,
+        "bytes": 3528851,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 43200,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 930,
+          "flashPts": 930,
+          "burstPts": 930.0000208333333,
+          "avDiffMs": 0.020833333337577642
+        },
+        {
+          "targetSec": 1799,
+          "flashPts": 1799,
+          "burstPts": 1799.0000208333333,
+          "avDiffMs": 0.020833333337577642
+        }
+      ]
+    }
+  ]
+}
