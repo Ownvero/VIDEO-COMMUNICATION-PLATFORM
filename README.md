@@ -2,7 +2,7 @@
 
 Turn one recording into a short video, an illustrated guide and a review link. Compare suggested cuts on your device, keep the changes you want and publish only the material you choose. The browser app works without an account on loopback. The macOS recorder and the Chromium extension work independently. No paid API or subscription is needed.
 
-**Evaluation build 0.3.0.** [Release evidence](docs/release.md) and [remaining V1 work](BUILD_STATUS.md) cover what has been tested. Keep backups of irreplaceable recordings.
+**Browser and self-hosted release candidate 0.4.0-rc.1.** See [readiness and test results](docs/release-candidate.md), [feature register](BUILD_STATUS.md), [media compatibility](docs/media-compatibility.md) and [open defects](DEFECT_REGISTER.md). Keep independent backups. The native Mac client remains at 0.3.0.
 
 ![The Ownvero library with recording controls and three editable sample movies](docs/images/library.png)
 
@@ -30,7 +30,7 @@ Choose **Try Smart edit**. The bundled walkthrough includes a few long pauses. S
 2. Open recording settings for the countdown, speaker notes, device test, requested resolution and frame rate. **Record separate tracks** preserves available inputs for later adjustment. One combined file uses fewer resources. Enable [Frame, mask and draw](docs/recording.md) to crop or cover a fixed area before recording, then draw while you present.
 3. Press **Start recording**. Choose the source in the system picker. Use Alt+B in the recorder to mark chapters as you go. If a take goes wrong, **Start over from here** keeps the original and trims the earlier part on stop. Stop to open Studio. For a test without opening a device, import the [two-second test movie](tests/native-fixture.mp4).
 4. Click the timeline or use arrow keys. Drag the edges to trim, split clips, reorder them or replace a take. Insert another source from Media. Camera controls appear for separately captured tracks. Try the canvas backgrounds, zoom keyframes, privacy masks and [local captions](docs/transcription.md). Press M to mark a chapter. Use **Smart edit** to find pauses and changes of focus. Check every cut and listen to the audio before distributing.
-5. Choose **Export** to keep a video on your device. For short edits up to 60 seconds, choose **Precise MP4** when available to render every frame at 30 fps. The editable project archive includes every original, even cut and masked content. Keep it private. **Share** tells you exactly where the video will go. Choose the password, expiry, download and transcript options before publishing. Opt in to chapters or request a decision. Viewers can pin comments to frames. Manage responses, chapters and revocation from Shared links. Reviewers use self-reported names.
+5. Choose **Export** to keep a video on your device. Choose MP4 or WebM for frame-by-frame rendering when available. Check the codec and disk estimate before starting. Keep the tab open until you save the finished movie. The editable project archive includes every original, even cut and masked content. Keep it private. **Share** tells you exactly where the video will go. Choose the password, expiry, download and transcript options before publishing. Opt in to chapters or request a decision. Viewers can pin comments to frames. Manage responses, chapters and revocation from Shared links. Reviewers use self-reported names.
 
 ![Guide editor with independently selectable frames and instructions](docs/images/guide.png)
 
@@ -53,7 +53,7 @@ npm run test:e2e
 node scripts/verify-package.mjs
 ```
 
-Packaging produces the ZIP files, a runtime CycloneDX inventory and SHA-256 checksums under `artifacts/`. The Mac build requires Swift and Apple Command Line Tools. Run `native/macos/test.sh`, `native/macos/editor-test.sh`, `native/macos/visual.sh` and `native/macos/build.sh` before packaging to include its checksum. See [packaging](docs/packaging.md), [performance](docs/performance.md) and [platform verification](docs/platforms.md).
+Packaging produces the ZIP files, a runtime CycloneDX inventory and SHA-256 checksums under `artifacts/`. The Mac build requires Swift and Apple Command Line Tools. Run `native/macos/test.sh`, `native/macos/editor-test.sh`, `native/macos/visual.sh` and `native/macos/build.sh` before packaging to include its checksum. See [packaging](docs/packaging.md), [recording](docs/performance.md), [export benchmarks](docs/export-benchmarks.md) and [platform verification](docs/platforms.md).
 
 ## Technical guides
 

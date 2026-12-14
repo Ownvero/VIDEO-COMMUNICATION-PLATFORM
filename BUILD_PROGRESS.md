@@ -59,3 +59,7 @@ Preserved the [initial one-hour failure](docs/evidence/hour-before.txt). FFprobe
 All 103 Node checks and 48 integrated Chrome for Testing journeys passed before the last walkthrough change. A separate test of the actual walkthrough in Linux WebKit reproduced a media process crash. Repackaging VP8 alone did not repair it. The additional H.264/AAC example in daa09cf opened and produced the expected three clips and four chapters in that engine. A new offline regression passed in Chromium. [Compatibility](docs/media-compatibility.md) distinguishes full journeys from individual codec checks.
 
 The corrected 60-minute input passed packet timing validation and produced 86,400 frames. It took 674.11 s and peaked at 1,968.9 MiB of browser RSS under load. The improved 10-minute test finished in 544.26 s. [Recording verification](docs/performance.md) separately preserves the original VP8 failure and ten-minute VP9 success. All 16 deterministic synchronization checks, 103 Node tests and nine axe views passed on the integrated runtime.
+
+### Delivery checkpoint
+
+The final runtime at daa09cf passed all 49 integrated Chrome for Testing journeys including the offline lesson. The separate 30-minute run passed all 43,200 frames. The clean source archive at 035bef3 reproduced both ZIP files and the CycloneDX inventory byte for byte. Rechecked the extracted package and retained all three checksums. See the [readiness report](docs/release-candidate.md) for scope, remaining risks and the release tag.

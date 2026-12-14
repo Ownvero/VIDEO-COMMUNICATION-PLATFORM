@@ -30,3 +30,12 @@ node scripts/bench-export.mjs  # all cases including 4 GiB, 10, 30 and 60 minute
 ## Integration checkpoint
 
 The browser and self-hosted candidate is 0.4.0-rc.1. The original Mac binary remains 0.3.0. See [raw sync](docs/evidence/sync.txt), [export data](docs/evidence/export.json), [recording limitations](DEFECT_REGISTER.md), [operational verification](docs/infrastructure-verification.md), [named versions](docs/versions.md) and [local models](docs/transcription.md). Test browser packages separately from managed desktop installations with extension restrictions.
+
+## Handoff for internal testing
+
+[Release report](docs/release-candidate.md) · [Feature register](BUILD_STATUS.md) · [Media matrix](docs/media-compatibility.md) · [Timing and resource results](docs/export-benchmarks.md) · [Security assessment](docs/infrastructure-verification.md)
+
+- The release tag is `ownvero-v0.4.0-rc.1`. Verify its exact revision with `git rev-parse ownvero-v0.4.0-rc.1^{}`. The browser runtime and tests are at daa09cf. The later commits capture evidence and handoff information. Run `(cd artifacts && sha256sum -c ../docs/evidence/SHA256SUMS)` after packaging on Linux. The recovery bundle SHA-256 is `fff36fe0d3da9738ee939741cc59ca743bcf9c16c7d0830c33630aeec9bef81c`.
+- For complete tests enable the [real speech fixtures](docs/transcription.md#linux-recovery-check-14-december-2026) and `TEST_RCLONE` as described in the [infrastructure report](docs/infrastructure-verification.md#reproduction). Keep `TEST_WHISPER`, `TEST_MODEL`, `TEST_SPEECH`, `TEST_FFMPEG`, `TEST_RCLONE` and `TEST_GIF_BROWSER=1` for Node tests. Supply service-level `OWNVERO_WHISPER_CLI` and `OWNVERO_WHISPER_DIR` to the browser suite. Missing optional settings can omit tests.
+- Use `npm run verify:browsers` after building. Linux Firefox and WebKit media checks need working audio output, including a null PulseAudio sink on a headless server. WebKit needs GStreamer codecs. See scripts/verify-accessibility.mjs for the isolated axe installation. The complete release evidence records which checks ran on each engine.
+- Prioritise D-018 on target machines with real consented cameras, displays and microphones. Repeat D-027 to D-029 against release builds of Firefox and Safari before broadening support. Keep backups, run the [recovery drill](docs/operations.md) and explicitly verify TLS, access scopes and object retention before external use.

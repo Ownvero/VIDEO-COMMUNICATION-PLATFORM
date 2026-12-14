@@ -14,3 +14,7 @@ Integration branch `codex/ownvero-rc` · baseline tag `recovery-05d134a` · 14 D
 | W8 Operations | [S3, TLS, Compose, SQLite, PostgreSQL, upgrade and restore evidence](docs/infrastructure-verification.md). Credentials and physical hardware must be tested at deployment. |
 
 See [RESUME.md](RESUME.md) for commands. Older entries in BUILD_PROGRESS.md use the previous six-stream numbering.
+
+## Release evidence
+
+The runtime and tests are pinned at daa09cf. See [release readiness](docs/release-candidate.md), [complete feature register](BUILD_STATUS.md), [media compatibility](docs/media-compatibility.md), [browser audio](docs/evidence/audio.txt), [sharing checks](docs/evidence/sharing.txt), [export report](docs/export-benchmarks.md) and [package verification](docs/evidence/package.txt). Production qualification remains open, particularly sustained capture on target devices, browser-specific playback and an independent deployment security review.

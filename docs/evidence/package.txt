@@ -1,0 +1,38 @@
+Ownvero 0.4.0-rc.1 · Linux x86-64 · Node 24.22.3
+Source tree at 035bef3e1cd6a31626434cdd342ba4914a425954
+Runtime and tests at daa09cf418be7e78fe0e5e2220f6098301482196
+
+Clean archive with no .git or pre-existing dependencies
+npm ci --offline --ignore-scripts --no-fund
+npm run package
+node scripts/verify-package.mjs
+cd artifacts && sha256sum -c SHA256SUMS
+
+added 16 packages in 4s
+
+> ownvero@0.4.0-rc.1 package
+> npm run build && node scripts/package.mjs
+
+
+> ownvero@0.4.0-rc.1 build
+> tsc --noEmit && node scripts/build.mjs
+
+3011ceeff1cee3e6118166376341d21a7e27dfb5bbd68802b5c4959e01535f4e  Ownvero-Chromium.zip
+a5956aa9ff25fac7ccb3c16b114084533cdb0fe91ffbba920030996daa3c6364  Ownvero-runtime.cdx.json
+07b7b2ee63715d2e3f57b3c159dd57bbe865bb595e6e34e2031d6b235254a9bc  Ownvero-self-hosted.zip
+Verified checksums, extension contents, extracted server, app assets, CLI publication, download and revocation.
+Ownvero-Chromium.zip: OK
+Ownvero-runtime.cdx.json: OK
+Ownvero-self-hosted.zip: OK
+
+Separate packaging from the runtime used for regression
+3011ceeff1cee3e6118166376341d21a7e27dfb5bbd68802b5c4959e01535f4e  Ownvero-Chromium.zip
+a5956aa9ff25fac7ccb3c16b114084533cdb0fe91ffbba920030996daa3c6364  Ownvero-runtime.cdx.json
+07b7b2ee63715d2e3f57b3c159dd57bbe865bb595e6e34e2031d6b235254a9bc  Ownvero-self-hosted.zip
+Verified checksums, extension contents, extracted server, app assets, CLI publication, download and revocation.
+Ownvero-Chromium.zip: OK
+Ownvero-runtime.cdx.json: OK
+Ownvero-self-hosted.zip: OK
+Identical Ownvero-Chromium.zip
+Identical Ownvero-runtime.cdx.json
+Identical Ownvero-self-hosted.zip

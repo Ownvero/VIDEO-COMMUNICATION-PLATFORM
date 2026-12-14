@@ -1,0 +1,72 @@
+
+> ownvero@0.4.0-rc.1 test:e2e
+> playwright test
+
+[WebServer] (node:86141) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 49 tests using 1 worker
+
+(node:86297) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 tests/e2e/audience.spec.mjs:25:1 › publish a listed video, brand the viewer, count playback, embed across origins and revoke (10.8s)
+  ✓   2 tests/e2e/audience.spec.mjs:128:1 › a workspace video requires a team session before playback and remains absent from the public library (6.6s)
+  ✓   3 tests/e2e/audience.spec.mjs:270:1 › resume a multi-part upload, protect a completed link on conflict and release staged data (6.3s)
+  ✓   4 tests/e2e/audience.spec.mjs:369:1 › publish an edited cut with playable output when MediaRecorder is unavailable (1.2s)
+  ✓   5 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (3.0s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+WebM -15.9 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓   6 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (8.7s)
+  ✓   7 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (663ms)
+  ✓   8 tests/e2e/extension.spec.mjs:4:1 › MV3 opens isolated offline recorder, captures synthetic camera and exports (3.2s)
+  ✓   9 tests/e2e/intelligence.spec.mjs:3:1 › Draft action items from local captions with timestamps and redaction (767ms)
+Decoded precise MP4 {"duration":1.88,"frames":[[[0,0,0],[1,0,245]],[[0,0,0],[1,0,245]],[[0,1,0],[254,0,2]],[[0,1,0],[254,0,2]]],"tones":[440,220]}
+  ✓  10 tests/e2e/precise.spec.mjs:4:1 › frame-by-frame MP4 keeps trimmed frame order, sound, time and masks after cancellation (2.7s)
+  ✓  11 tests/e2e/precise.spec.mjs:115:1 › silent camera export requires explicit consent before dropping the audio track (3.6s)
+  ✓  12 tests/e2e/recorder.spec.mjs:70:1 › Frame, mask and annotate a synthetic screen with independent sound and camera (8.3s)
+  ✓  13 tests/e2e/recorder.spec.mjs:185:1 › Preview cancellation and a late permission grant both release the generated stream (1.7s)
+  ✓  14 tests/e2e/recorder.spec.mjs:227:1 › Audio-only controls mute, pause and save with scrolling notes (3.1s)
+  ✓  15 tests/e2e/recorder.spec.mjs:278:1 › Interrupted screen, camera, mic and shared audio recover together and resist stale discard (4.4s)
+  ✓  16 tests/e2e/recorder.spec.mjs:353:1 › Recording settings reflect hot-plug and preserve an unavailable selection until explicitly changed (372ms)
+  ✓  17 tests/e2e/recorder.spec.mjs:382:1 › An independently ended screen stops the linked microphone and explains the saved take (3.1s)
+  ✓  18 tests/e2e/recorder.spec.mjs:416:1 › Low storage after startup stops safely and leaves a playable local project (2.9s)
+  ✓  19 tests/e2e/recorder.spec.mjs:442:1 › VP9 is an explicit recording choice and works with separate video and audio (3.3s)
+  ✓  20 tests/e2e/review.spec.mjs:7:1 › viewer controls, timed threads, chapters and anonymous feedback survive reload (3.3s)
+  ✓  21 tests/e2e/review.spec.mjs:181:1 › a private chapter preview, frame pin and two successive review rounds connect Studio with a guest (5.0s)
+New project through local draft 4089 ms
+  ✓  22 tests/e2e/smart.spec.mjs:13:1 › an offline walkthrough generates a local, editable rough cut with comparable playback and one undo (6.6s)
+  ✓  23 tests/e2e/smart.spec.mjs:68:1 › a private, pinned guide exports only reviewed masked frames and text, survives an archive round trip (2.5s)
+  ✓  24 tests/e2e/smart.spec.mjs:145:1 › a retake retains the original and maps a live marker into Studio (3.3s)
+  ✓  25 tests/e2e/smart.spec.mjs:175:1 › the built-in lesson opens offline even when MediaRecorder is unavailable (2.4s)
+  ✓  26 tests/e2e/studio-versions.spec.mjs:26:1 › name, reopen, restore, undo, rename and delete independent Studio versions (2.7s)
+  ✓  27 tests/e2e/studio-versions.spec.mjs:90:1 › a malicious clip reference in a saved version fails archive import atomically (949ms)
+FFmpeg pulse positions (s) [ 'h264', 'opus' ] [ 0.55, 1.25 ]
+  ✓  28 tests/e2e/studio-versions.spec.mjs:244:1 › independent microphone, system and camera shifts survive autosave and render on the source clock (2.1s)
+  ✓  29 tests/e2e/studio-versions.spec.mjs:324:1 › relink checks duration, replaces a linked microphone, and preserves original audio in saved versions (3.5s)
+  ✓  30 tests/e2e/studio-versions.spec.mjs:380:1 › reconnecting missing source fragments repairs saved versions and undo history (2.0s)
+FFmpeg pulse positions (s) [ 'vp9', 'opus' ] [ 0.75, 1.5 ]
+  ✓  31 tests/e2e/studio-versions.spec.mjs:428:1 › retrying an older interrupted job exports the relinked microphone without exposing prior speech (2.1s)
+  ✓  32 tests/e2e/studio-versions.spec.mjs:517:1 › a stale Studio tab cannot overwrite a version saved by another editor (7.5s)
+  ✓  33 tests/e2e/studio-versions.spec.mjs:547:1 › a stale editor cannot recreate a permanently deleted local project (913ms)
+Initial load through native MP4 import 635 ms
+One second edited WebM rendered in 1289 ms
+  ✓  34 tests/e2e/studio.spec.mjs:45:1 › Mac MP4 → edit → private archive → rendered WebM → review → revoke (8.4s)
+Synthetic camera start 206 ms
+  ✓  35 tests/e2e/studio.spec.mjs:188:1 › visible synthetic camera and microphone, pause, resume, local save and re-open (5.0s)
+  ✓  36 tests/e2e/studio.spec.mjs:223:1 › keyboard, permission refusal, mobile layout and offline shell (1.6s)
+  ✓  37 tests/e2e/studio.spec.mjs:255:1 › reopen persisted fragments after tab loss (3.8s)
+  ✓  38 tests/e2e/studio.spec.mjs:270:1 › separate screen, webcam, speech and shared audio survive round trip and mixdown (7.2s)
+  ✓  39 tests/e2e/studio.spec.mjs:352:1 › GIF and edited MP4 decode independently (3.7s)
+  ✓  40 tests/e2e/studio.spec.mjs:376:1 › zoom and masks follow source pixels and inspector controls have names (930ms)
+  ✓  41 tests/e2e/studio.spec.mjs:419:1 › low storage refuses capture and releases every opened synthetic track (410ms)
+  ✓  42 tests/e2e/transcription.spec.mjs:26:3 › Local Whisper recognises generated speech from an edited mix, ready for correction and export (2.6s)
+  ✓  43 tests/e2e/transcription.spec.mjs:82:1 › No audio is posted without setup or authentication (999ms)
+  ✓  44 tests/e2e/transcription.spec.mjs:107:1 › Cancel, discard, replace and undo a draft without applying stale timings (1.5s)
+  ✓  45 tests/e2e/transcription.spec.mjs:159:1 › A muted timeline is rejected before transferring any audio (940ms)
+  ✓  46 tests/e2e/transcription.spec.mjs:176:1 › Selecting a verified model restricts the language without uploading audio (554ms)
+  ✓  47 tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture (3.3s)
+  ✓  48 tests/e2e/workspace.spec.mjs:56:1 › canvas styles, draw-to-mask, point zoom and editable captions persist across reopen (2.0s)
+  ✓  49 tests/e2e/workspace.spec.mjs:103:1 › multi-import, create folder from selection, archived restoration and keyboard search (1.7s)
+
+  49 passed (2.8m)
