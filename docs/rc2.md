@@ -33,7 +33,7 @@ The [candidate runtime](https://github.com/kierantrestain/VIDEO-COMMUNICATION-PL
 | Area | Result and limits |
 | --- | --- |
 | Baseline | [Original checkpoint](evidence/rc2/baseline.txt) reproduced 103 Node tests and 49 Chromium journeys. Original release evidence remains in [RC1](release-candidate.md). |
-| Candidate suites | [149/149 Node](evidence/rc2/node.txt) with zero skips and [75/75 Chromium journeys](evidence/rc2/playwright.txt) on Chrome for Testing 160.0.8195.19. Real local Whisper and S3-compatible tests were enabled. Device inputs in these journeys are generated. Document Picture-in-Picture and the popup fallback both operated an active take. |
+| Candidate suites | [150/150 Node](evidence/rc2/node.txt) with zero skips and [75/75 Chromium journeys](evidence/rc2/playwright.txt) on Chrome for Testing 160.0.8195.19. Real local Whisper and S3-compatible tests were enabled. Device inputs in these journeys are generated. Document Picture-in-Picture and the popup fallback both operated an active take. |
 | Other browsers | [Firefox 162](evidence/rc2/firefox.txt) and [Linux WebKit 27.2](evidence/rc2/webkit.txt) each passed the selected 20 journeys. All three engines passed the [common editing path](evidence/rc2/browsers.txt). WebKit lacked MediaRecorder and the fullscreen API on this host. Firefox and Chromium used Opus for MP4 because AAC encoding was unavailable. See [preview findings and prior failures](evidence/preview-rc2.txt). |
 | Accessibility | [14 Chromium views](evidence/rc2/accessibility.txt) produced zero automated axe violations or horizontal overflow. [Mobile checks](evidence/rc2/mobile-and-library.txt) include four automated Chromium scans. Video captions, contrast, assistive technology and real devices need human review. |
 | Timing | [20/20 exports](evidence/rc2/sync.txt) within 2.5 ms. Maximum absolute error was 1.1042 ms. The original sixteen checks remain, plus MP4 and WebM output at 24 and 60 fps. This measures deterministic export against known inputs. |
@@ -54,6 +54,23 @@ The run started under concurrent test and export load with a lighter final inter
 The [initial live tab test](evidence/rc2/tab-first.json) used Chromium’s real `getDisplayMedia` path with a uniquely titled, generated motion-and-audio tab in a separate sandboxed browser. The API reported a 1280×720 browser surface at 30 fps with one shared audio track. Nine of ten pulses paired with a 101.6 ms peak offset. This exercise used automatic selection of the generated tab. Physical devices and the interactive OS picker were outside the test.
 
 On the [instrumented repeat](evidence/rc2/tab-capture.json), Studio reopened the take and the exported original matched the SHA-256 of all ten persisted fragments. FFmpeg decoded 296 VP9 and 164 Opus packets. Nine of nine pulses paired. The 10.222 s file averaged **28.96 fps** with a **79.54 ms** peak offset, **38.94 ms** drift and a **330 ms** discrepancy between packet span and audio duration. The [live recorder](evidence/rc2/screenshots/tab-capture.png) and [saved-take prompt](evidence/rc2/screenshots/tab-capture-warning.png) exposed the problem. The [muted control](evidence/rc2/tab-muted.json) had 163 Opus packets and no detected tones. Both [regular](evidence/rc2/tab-capture.log) and [muted](evidence/rc2/tab-muted.log) tests exited 2 for quality. Repeat on Linux with a private PulseAudio null sink at 48 kHz, two channels, using `PULSE_SINK=ownvero node scripts/verify-tab-capture.mjs` and again with `--muted`.
+
+### Short isolated capture trials
+
+On the same candidate and Linux host, the six profiles ran sequentially after the concurrent suites stopped. Automatic selected VP9. The generated source used Chromium 160.0.8195.19. [Integrity and cadence exit codes](evidence/rc2/repeat/serial/status.txt) and [individual failures](evidence/rc2/repeat/serial/checks.jsonl) distinguish successful decoding from the motion and pulse checks. Two short trials met all screening criteria. Neither qualifies sustained capture. This is a single run per profile on a shared virtual host with no assigned capture hardware.
+
+| Requested | Saved fps | Source deadlines missed | Requested frames absent | Paired pulses | Peak offset | 15 s check |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| [720p30](evidence/rc2/repeat/serial/720p30.json) | 29.05 | 16 | 0.00% | 14/14 | 40.02 ms | Fail |
+| [720p60](evidence/rc2/repeat/serial/720p60.json) | 59.45 | 9 | 0.11% | 14/14 | 46.52 ms | Pass |
+| [1080p30](evidence/rc2/repeat/serial/1080p30.json) | 30.00 | 2 | 0.00% | 14/14 | 45.52 ms | Pass |
+| [1080p60](evidence/rc2/repeat/serial/1080p60.json) | 54.13 | 90 | 0.00% | 14/14 | 42.02 ms | Fail |
+| [2160p30](evidence/rc2/repeat/serial/2160p30.json) | 24.18 | 88 | 0.54% | 14/15 | 61.48 ms | Fail |
+| [2160p60](evidence/rc2/repeat/serial/2160p60.json) | 35.26 | 155 | 29.50% | 13/14 | 61.48 ms | Fail |
+
+Repeat each row with `node scripts/soak.mjs --seconds 15 --height 720 --fps 30 --probe > trial.json`, substituting the requested height and rate. Run `node scripts/check-capture.mjs trial.json` after the capture process finishes. The gate uses the longer of requested and measured durations for nominal coverage. The failure pattern varied with contention. Different browser versions and durations make direct comparisons to earlier short trials approximate.
+
+### Export measurements
 
 [Export measurements and source revisions](evidence/rc2/export.json) include software and browser-selected codecs. The short runs used `97a66f9`, the three extended runs used `e5e2e07`, and the large-file check used `170a548`. The extended run preceded the last recorder diagnostics change. The large-file writer and demuxer were unchanged between those builds. The extended fixtures use simple generated imagery and three flash-and-tone comparisons per output. Throughput varies with concurrent work and source complexity.
 

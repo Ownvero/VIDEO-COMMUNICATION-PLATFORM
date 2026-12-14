@@ -39,3 +39,33 @@ test("missing measurements cannot grant capture qualification", async () => {
   delete r.recording.requests;
   assert.throws(() => checkCapture(r), /Incomplete/);
 });
+
+test("check picture counts against both the requested and actual recording times", async () => {
+  const report = JSON.parse(
+    await readFile(
+      new URL(
+        "../docs/evidence/rc2/repeat/serial/1080p30.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(checkCapture(report).cadence, true);
+  report.saved.seconds += 0.2;
+  const result = checkCapture(report);
+  assert.equal(result.integrity, true);
+  assert.equal(result.cadence, false);
+  assert.match(result.issues.join(", "), /nominal fps/);
+  // Exercise the opposite boundary. A shorter run at full speed still
+  // loses requested pictures even when it fits the one-second tail tolerance.
+  report.saved.seconds -= 0.2 + 7 / 30;
+  report.saved.video.last -= 233;
+  report.saved.audio.last -= 233;
+  report.saved.video.count -= 7;
+  report.recording.requests -= 7;
+  report.archive.streams.find((s) => s.codec_type === "video").nb_read_packets =
+    String(report.saved.video.count);
+  const short = checkCapture(report);
+  assert.equal(short.integrity, true);
+  assert.match(short.issues.join(", "), /nominal fps/);
+});

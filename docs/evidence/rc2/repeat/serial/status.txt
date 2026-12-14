@@ -1,0 +1,12 @@
+720p30 capture exit=0
+720p30 gate exit=1
+720p60 capture exit=0
+720p60 gate exit=0
+1080p30 capture exit=0
+1080p30 gate exit=0
+1080p60 capture exit=0
+1080p60 gate exit=1
+2160p30 capture exit=0
+2160p30 gate exit=1
+2160p60 capture exit=0
+2160p60 gate exit=1

@@ -66,7 +66,9 @@ export function checkCapture(report) {
     fail("Source missed at least 1% of deadlines");
   if (100 * (r.requests - s.video.count) >= r.requests)
     fail("At least 1% of requested frames missing");
-  if (100 * s.video.count < 99 * q.fps * s.seconds)
+  // Check both clocks so neither a late stop nor a truncated endpoint
+  // can conceal a shortfall against the requested run.
+  if (100 * s.video.count < 99 * q.fps * Math.max(q.seconds, s.seconds))
     fail("Below 99% of nominal fps");
   const p = archive?.pulses;
   if (
