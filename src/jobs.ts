@@ -4,6 +4,7 @@
 // interrupted, removes their partial files and offers to start again.
 import type { Project } from "./contracts.ts";
 import { exportMovie, type Preset, type Report } from "./exporter.ts";
+import { bundleInfo, type BundleInfo } from "./stills.ts";
 import { clearExports, removeExport } from "./sink.ts";
 import {
   deleteExportEntry,
@@ -28,6 +29,7 @@ export type Job = {
   blob?: Blob;
   name: string;
   original?: Project;
+  bundle?: BundleInfo;
 };
 
 const journalKey = "ownvero.exports";
@@ -190,7 +192,14 @@ export function start(
     : run();
   void task
     .then(({ blob, report }) => {
-      Object.assign(job, { state: "done", progress: 1, blob, report, eta: 0 });
+      Object.assign(job, {
+        state: "done",
+        progress: 1,
+        blob,
+        report,
+        eta: 0,
+        bundle: bundleInfo(p.edit),
+      });
       download(blob, job.name);
     })
     .catch((e) => {

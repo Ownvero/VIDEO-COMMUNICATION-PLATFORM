@@ -6,7 +6,7 @@ import { Versions } from "./versionsPanel.tsx";
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
 import { Transcription } from "./transcription.tsx";
-import { PreciseExport } from "./exportJobs.tsx";
+import { PreciseExport, StillsExport } from "./exportJobs.tsx";
 import { nativeExport } from "./nativeExport.ts";
 import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
@@ -168,6 +168,7 @@ function Export({
               seconds.
             </small>
             {!nativeStudio && <PreciseExport p={p} started={close} />}
+            {!nativeStudio && <StillsExport p={p} />}
             {p.edit.cues.length > 0 && (
               <div className="row">
                 <button onClick={() => start("SRT")}>SRT captions</button>

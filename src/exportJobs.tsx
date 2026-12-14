@@ -1,11 +1,20 @@
 import { resolveSources } from "./relink.ts";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { Download, X, RotateCcw } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Download, X, RotateCcw, FileArchive, Images } from "lucide-react";
 import type { Project } from "./contracts.ts";
-import { bytes, fmt } from "./model.ts";
+import { bytes, fmt, maskDraft } from "./model.ts";
 import { defaultPreset, plan, type Plan, type Preset } from "./exporter.ts";
 import * as jobs from "./jobs.ts";
-import { get } from "./store.ts";
+import {
+  exportStills,
+  exportBundle,
+  stillTimes,
+  maxStills,
+  type StillOptions,
+  type BundleInfo,
+} from "./stills.ts";
+import "./stills.css";
+import { download, get } from "./store.ts";
 
 const sizes = [
   [0, "Source size"],
@@ -237,6 +246,14 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
                 <Download />
                 Save again
               </button>
+              {j.blob && j.bundle && (
+                <BundleButton
+                  movie={j.blob}
+                  title={j.title}
+                  name={j.name}
+                  info={j.bundle}
+                />
+              )}
             </>
           )}
           {(j.state === "failed" ||
@@ -275,5 +292,251 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
         </div>
       ))}
     </aside>
+  );
+}
+
+// Use the same cancellation and failure handling for both archive actions.
+// An unmounted dialog/card cannot start a late download.
+function useArchive() {
+  const scope = useRef<AbortController | undefined>(undefined);
+  const [progress, update] = useState<number>();
+  const [message, say] = useState<string>();
+  useEffect(() => () => scope.current?.abort(), []);
+  async function run(
+    name: string,
+    create: (opts: {
+      signal: AbortSignal;
+      progress: (done: number) => void;
+    }) => Promise<{ blob: Blob; message?: string }>,
+  ) {
+    if (scope.current) return;
+    const controller = new AbortController();
+    scope.current = controller;
+    say(undefined);
+    update(0);
+    try {
+      let shown = 0;
+      const result = await create({
+        signal: controller.signal,
+        progress(done) {
+          const now = performance.now();
+          if (now - shown > 150 || done === 1) {
+            shown = now;
+            update(done);
+          }
+        },
+      });
+      controller.signal.throwIfAborted();
+      download(result.blob, name);
+      say(result.message);
+    } catch (e) {
+      say(
+        controller.signal.aborted
+          ? "Cancelled. Nothing was saved."
+          : e instanceof Error
+            ? e.message
+            : String(e),
+      );
+    } finally {
+      update(undefined);
+      scope.current = undefined;
+    }
+  }
+  return { progress, message, say, run, cancel: () => scope.current?.abort() };
+}
+
+function BundleButton({
+  movie,
+  title,
+  name,
+  info,
+}: {
+  movie: Blob;
+  title: string;
+  name: string;
+  info: BundleInfo;
+}) {
+  const { progress, message, run, cancel } = useArchive();
+  const contents = [
+    info.cues.length ? "captions" : "",
+    info.chapters.length ? "chapters" : "",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  return (
+    <>
+      {progress === undefined ? (
+        <button
+          onClick={() => {
+            if (
+              info.sensitive &&
+              !confirm(
+                "These captions or chapter titles may include private details. Include the original text in this local ZIP?",
+              )
+            )
+              return;
+            void run(title + ".zip", async (opts) => ({
+              blob: await exportBundle(movie, name, info, opts),
+            }));
+          }}
+        >
+          <FileArchive /> Save with {contents} (ZIP)
+        </button>
+      ) : (
+        <>
+          <progress value={progress} max={1} aria-label="Bundle progress" />
+          <button onClick={cancel}>Cancel bundle</button>
+        </>
+      )}
+      {message && <small role="status">{message}</small>}
+    </>
+  );
+}
+const stillKey = "ownvero.stillOptions";
+const intervals = [
+  [1, "Every second"],
+  [5, "Every 5 seconds"],
+  [10, "Every 10 seconds"],
+  [30, "Every 30 seconds"],
+  [60, "Every minute"],
+  [0, "One per chapter"],
+] as const;
+
+// Still-image sequence inside the Export dialog. Runs while the dialog is
+// open; closing it cancels and discards the partial archive.
+export function StillsExport({ p }: { p: Project }) {
+  const [options, choose] = useState<StillOptions>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(stillKey) || "{}");
+      return {
+        every:
+          intervals.some(([v]) => v === saved.every) &&
+          (saved.every || p.edit.chapters?.length)
+            ? saved.every
+            : 10,
+        format: saved.format === "jpeg" ? "jpeg" : "png",
+        height: sizes.some(([v]) => v === saved.height) ? saved.height : 0,
+      };
+    } catch {
+      return { every: 10, format: "png", height: 0 };
+    }
+  });
+  const { progress, message, say, run, cancel } = useArchive();
+  const change = (v: Partial<StillOptions>) => {
+    const next = { ...options, ...v };
+    try {
+      localStorage.setItem(stillKey, JSON.stringify(next));
+    } catch {
+      // Storage disabled. Keep the setting for this dialog.
+    }
+    say(undefined);
+    choose(next);
+  };
+  const count = stillTimes(p, options.every).length;
+  const chapters = p.edit.chapters?.length ?? 0;
+  function start() {
+    if (
+      options.every === 0 &&
+      p.edit.chapters?.some(
+        ({ title, omitImage }) => !omitImage && maskDraft(title) !== title,
+      ) &&
+      !confirm(
+        "Chapter titles may include private details. Include those titles in the image filenames?",
+      )
+    )
+      return;
+    void run(p.title + " images.zip", async (opts) => {
+      const { blob, report } = await exportStills(p, options, opts);
+      return {
+        blob,
+        message:
+          report.images +
+          (report.images === 1 ? " image" : " images") +
+          " · " +
+          report.width +
+          "×" +
+          report.height +
+          " · " +
+          bytes(report.bytes) +
+          ". " +
+          report.checks.join(". ") +
+          ".",
+      };
+    });
+  }
+  return (
+    <div className="stack tight stills">
+      <strong>Still images</strong>
+      <div className="row wrap">
+        <label>
+          Take
+          <select
+            aria-label="Image interval"
+            value={options.every}
+            disabled={progress !== undefined}
+            onChange={(e) => change({ every: +e.target.value })}
+          >
+            {intervals.map(([v, label]) => (
+              <option key={v} value={v} disabled={v === 0 && !chapters}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Format
+          <select
+            aria-label="Image format"
+            value={options.format}
+            disabled={progress !== undefined}
+            onChange={(e) =>
+              change({ format: e.target.value as StillOptions["format"] })
+            }
+          >
+            <option value="png">PNG (exact)</option>
+            <option value="jpeg">JPEG (smaller)</option>
+          </select>
+        </label>
+        <label>
+          Size
+          <select
+            aria-label="Image size"
+            value={options.height}
+            disabled={progress !== undefined}
+            onChange={(e) => change({ height: +e.target.value })}
+          >
+            {sizes.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {progress !== undefined ? (
+        <div className="row">
+          <progress value={progress} max={1} aria-label="Image progress" />
+          <button onClick={cancel}>Cancel images</button>
+        </div>
+      ) : (
+        <button disabled={!count || count > maxStills} onClick={start}>
+          <Images />
+          {count > maxStills
+            ? "Choose a longer interval"
+            : !count
+              ? "No pictures available"
+              : (count === 1 ? "1 image" : count + " images") + " (ZIP)"}
+        </button>
+      )}
+      {message && <small role="status">{message}</small>}
+      <small>
+        {count > maxStills && "Up to " + maxStills + " images per ZIP. "}
+        {options.every === 0
+          ? "Includes the guide’s selected frames, skipping hidden pictures. "
+          : "Uses the movie timeline, including frames hidden in the guide. "}
+        Masks and zoom match the precise movie. Keep this dialog open until the
+        download starts.
+      </small>
+    </div>
   );
 }

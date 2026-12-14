@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { Project, Chapter } from "./contracts.ts";
 import { duration, fmt, validChapters, locate, narration } from "./model.ts";
+import { chapterStill } from "./chapterTime.ts";
 import { suggestChapters } from "./smart.ts";
 import { guideHtml, guideMarkdown } from "./guideDocument.ts";
 import { load, paint, dimensions } from "./render.ts";
@@ -36,14 +37,7 @@ export function Guide({ p, time, save, close }: Props) {
   const initial = useRef(JSON.stringify(list));
   const [pinMode, aim] = useState(false);
   function sample(step: Chapter) {
-    const span = (list[list.indexOf(step) + 1]?.time ?? total) - step.time;
-    return (
-      step.time +
-      Math.min(
-        Math.max(0, span - 0.015),
-        step.still ?? Math.min(span * 0.35, 0.7),
-      )
-    );
+    return chapterStill(list, list.indexOf(step), total);
   }
   function key(step: Chapter) {
     return [sample(step), step.pin?.x, step.pin?.y].join("/");
