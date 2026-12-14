@@ -295,7 +295,7 @@ test("chapter JPEGs skip hidden pictures and bundles omit private guide text", a
       .setInputFiles("tests/native-fixture.mp4");
     await expect(button("Play")).toBeEnabled();
     await click("Guide");
-    await page.getByLabel("Step title").fill("Do not include this picture");
+    await page.getByLabel("Step title").fill("review@example.org");
     await page.getByLabel("Instructions").fill("Private notes for the author");
     await click("Add step");
     await page.getByLabel("Step title").fill("Account / setup");
@@ -333,7 +333,16 @@ test("chapter JPEGs skip hidden pictures and bundles omit private guide text", a
     const movie = page.waitForEvent("download");
     await click("Precise MP4");
     await movie;
+    // An email in a chapter title triggers review before the ZIP leaves Studio.
+    const warnings = [];
+    page.once("dialog", async (dialog) => {
+      warnings.push(dialog.message());
+      await dialog.dismiss();
+    });
+    await click("Save with chapters (ZIP)");
+    expect(warnings[0]).toContain("private details");
     const bundle = page.waitForEvent("download");
+    page.once("dialog", (dialog) => dialog.accept());
     await click("Save with chapters (ZIP)");
     const zip = extract(await (await bundle).path(), dir);
     expect(zip.bad).toBeNull();
@@ -342,7 +351,7 @@ test("chapter JPEGs skip hidden pictures and bundles omit private guide text", a
     expect(zip.names[1]).toMatch(/ chapters\.txt$/);
     const text = await readFile(join(dir, zip.names[1]), "utf8");
     expect(text).toBe(
-      "00:00:00.000 Do not include this picture\n00:00:01.000 Account / setup\n",
+      "00:00:00.000 review@example.org\n00:00:01.000 Account / setup\n",
     );
     expect(text).not.toContain("Private notes");
   } finally {
@@ -389,4 +398,83 @@ test("cancelling an image sequence discards the staged archive before a retry", 
     "All image checksums match",
   );
   expect(downloads).toHaveLength(1);
+});
+
+test("a reduced storage allowance after rendering discards the ZIP and releases its lock", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "Uses Chromium's per-origin test quota",
+  );
+  await page.goto("/");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles("tests/native-fixture.mp4");
+  await expect(button("Play")).toBeEnabled();
+  await button("Export").click();
+  await page.getByLabel("Image interval").selectOption("1");
+  const downloads = [];
+  page.on("download", (d) => downloads.push(d));
+  const dev = await context.newCDPSession(page);
+  const origin = new URL(page.url()).origin;
+  try {
+    // Chromium can report a fixed 10 GiB estimate even with a smaller actual
+    // quota. Test both a precise estimate and the browser's normal estimate
+    // with real quota changes between preflight and the first OPFS write.
+    await page.exposeFunction("originUsage", () =>
+      dev.send("Storage.getUsageAndQuota", { origin }),
+    );
+    await page.exposeFunction("reduceQuota", (quotaSize) =>
+      dev.send("Storage.overrideQuotaForOrigin", { origin, quotaSize }),
+    );
+    for (const precise of [true, false]) {
+      await dev.send("Storage.overrideQuotaForOrigin", { origin });
+      await page.evaluate((precise) => {
+        const original = HTMLCanvasElement.prototype.toBlob;
+        HTMLCanvasElement.prototype.toBlob = function (fn, ...args) {
+          HTMLCanvasElement.prototype.toBlob = original;
+          return original.call(
+            this,
+            async (image) => {
+              await window.reduceQuota(precise ? 128 * 1024 ** 2 : 1);
+              if (precise) {
+                navigator.storage.estimate = async () => {
+                  delete navigator.storage.estimate;
+                  return window.originUsage();
+                };
+              }
+              fn(image);
+            },
+            ...args,
+          );
+        };
+      }, precise);
+      await button("2 images (ZIP)").click();
+      await expect(page.locator(".stills [role=status]")).toContainText(
+        precise
+          ? "Not enough browser storage"
+          : /ran out of space|Not enough browser storage/,
+      );
+      expect(downloads).toHaveLength(0);
+      const state = await page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const folder = await root.getDirectoryHandle("exports");
+        const names = [];
+        for await (const name of folder.keys()) names.push(name);
+        const locks = (await navigator.locks.query()).held.map(
+          (lock) => lock.name,
+        );
+        return [...names, ...locks].filter((name) => name.includes("stills-"));
+      });
+      expect(state).toEqual([]);
+    }
+  } finally {
+    await dev.send("Storage.overrideQuotaForOrigin", { origin });
+    await dev.detach();
+  }
 });

@@ -107,7 +107,10 @@ export async function exportStills(
     );
   const [width, height] = outputSize(p, options.height);
   const perImage = width * height * (options.format === "png" ? 1.5 : 0.25);
-  await checkSpace(perImage * times.length);
+  // Local header + directory record + two portable names per entry.
+  const overhead = 640 * times.length + 128;
+  await checkSpace(perImage * times.length + overhead);
+  signal.throwIfAborted();
   const sink = await openSink("stills-" + crypto.randomUUID());
   let painter: Awaited<ReturnType<typeof openPainter>> | undefined;
   const writer = new ZipWriter((part) =>
@@ -121,14 +124,28 @@ export async function exportStills(
     signal.throwIfAborted();
     painter = await openPainter(p, width, height, signal);
     const { canvas } = painter;
+    let checkedBytes = 0;
     for (let i = 0; i < times.length; i++) {
       signal.throwIfAborted();
       await painter.paint(times[i].t);
       const image = await new Promise<Blob | null>((done) =>
         canvas.toBlob(done, type, 0.9),
       );
-      if (!image || image.type !== type)
+      if (!image || !image.size || image.type !== type)
         throw Error("The browser could not encode an image.");
+      signal.throwIfAborted();
+      // Image complexity and storage in use by other tabs can vary during
+      // long sequences. Recheck after encoding and before each batch of
+      // writes. The common space check keeps a 256 MiB reserve.
+      if (sink.disk && image.size > checkedBytes) {
+        await sink.drain();
+        checkedBytes = Math.max(
+          image.size,
+          Math.min(32 * 1024 ** 2, perImage * (times.length - i)),
+        );
+        await checkSpace(checkedBytes + overhead);
+      }
+      checkedBytes -= image.size;
       await writer.add(
         stillName(p.title, i, times.length, times[i], options.format),
         image,
