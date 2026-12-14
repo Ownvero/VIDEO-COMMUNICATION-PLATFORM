@@ -70,6 +70,12 @@ try {
     console.log(JSON.stringify({ view, ...result }));
     if (result.violations.length || result.overflow > 0) failures.push(view);
   }
+  async function narrow(view, control) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await control.scrollIntoViewIfNeeded();
+    await scan(view + "-mobile");
+    await page.setViewportSize({ width: 1380, height: 880 });
+  }
   await button("Start recording").waitFor();
   await expect(button("Quick actions")).toBeVisible();
   await expect(button("Library")).toHaveAccessibleDescription("0");
@@ -86,6 +92,14 @@ try {
   await page.keyboard.press("Escape");
   await click("Recording settings");
   await scan("settings");
+  const live = page.getByLabel("Upload to this server while recording");
+  await expect(live).not.toBeChecked();
+  await live.click();
+  await expect(live).toBeChecked();
+  await button("Done").scrollIntoViewIfNeeded();
+  await scan("settings-staging");
+  await narrow("settings-staging", live);
+  await live.uncheck();
   await click("Done");
   await page.getByLabel("Recording mode").selectOption("Camera");
   await click("Start recording");
@@ -101,6 +115,12 @@ try {
   await scan("studio-dark");
   await click("Export");
   await scan("export-dark");
+  await page.getByLabel("Image interval").selectOption("1");
+  await page.getByLabel("Image format").selectOption("png");
+  const stills = page.locator(".stills button").first();
+  await stills.scrollIntoViewIfNeeded();
+  await scan("stills-dark");
+  await narrow("stills-dark", stills);
   await click("Close");
   await click("Back to library");
   await page.locator("article .open").first().waitFor();
@@ -125,6 +145,46 @@ try {
   await page.getByLabel("Search recordings").fill("canvas");
   await page.locator(".searchHits button").first().waitFor();
   await scan("search");
+
+  // Exercise a genuine local recogniser when explicit fixtures are present.
+  // Never fetch model weights or send a recording off the local computer.
+  const {
+    TEST_SPEECH,
+    OWNVERO_WHISPER_CLI,
+    OWNVERO_WHISPER_DIR,
+    OWNVERO_WHISPER_MODEL,
+  } = process.env;
+  if (
+    TEST_SPEECH &&
+    OWNVERO_WHISPER_CLI &&
+    (OWNVERO_WHISPER_DIR || OWNVERO_WHISPER_MODEL)
+  ) {
+    await page.getByLabel("Search recordings").fill("");
+    await page.locator("input[type=file]").first().setInputFiles(TEST_SPEECH);
+    await expect(button("Play")).toBeEnabled();
+    await click("Captions");
+    await expect(button("Generate captions")).toBeVisible({ timeout: 20000 });
+    const models = page.getByText("Speech models", { exact: true });
+    await models.click();
+    await expect(
+      page.getByText(/^Installed:|No verified models/),
+    ).toBeVisible();
+    await scan("speech-models");
+    await models.click();
+    await click("Generate captions");
+    await expect(button("Use captions")).toBeVisible({ timeout: 90000 });
+    const preview = page.getByLabel("Caption preview");
+    await preview
+      .getByText(/% confidence/)
+      .first()
+      .click();
+    await preview.locator(".speechCorrection summary").first().click();
+    await expect(preview.getByRole("textbox").first()).toBeVisible();
+    await scan("speech-review");
+    await click("Dark theme");
+    await scan("speech-review-dark");
+    await narrow("speech-review-dark", button("Use captions"));
+  }
   expect(failures).toEqual([]);
 } finally {
   await browser?.close();

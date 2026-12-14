@@ -1,0 +1,31 @@
+Ownvero 0.4.0-rc.3 • Linux x86-64 • 14 December 2026
+Application build 2e1e286, with the expanded verification script accompanying this evidence.
+Node v24.22.3, Playwright 1.66.0, axe-core supplied from a local 4.14.1 install.
+Run npm run build, then node scripts/verify-accessibility.mjs with OWNVERO_AXE, OWNVERO_CHROMIUM, TEST_SPEECH, OWNVERO_WHISPER_CLI and OWNVERO_WHISPER_DIR set.
+A synthetic camera supplied Chromium media. Automatic captions used real local whisper.cpp with verified tiny.en weights on a generated English WAV.
+Desktop 1380 × 880, mobile viewport 390 × 844. This is not physical device or screen reader validation.
+All 22 scans finished. No reported axe violations or page-level horizontal overflow. The manual lists identify incomplete axe rules. Review dynamic colour contrast, active video captions, keyboard operation, touch interaction and assistive technology separately.
+
+Chromium 160.0.8195.19 axe-core 4.14.1
+{"view":"library","passed":32,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"storage","passed":20,"manual":[],"violations":[],"overflow":0}
+{"view":"quick-actions","passed":19,"manual":[],"violations":[],"overflow":0}
+{"view":"settings","passed":22,"manual":[],"violations":[],"overflow":0}
+{"view":"settings-staging","passed":22,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"settings-staging-mobile","passed":22,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"recording","passed":21,"manual":["video-caption"],"violations":[],"overflow":0}
+{"view":"studio","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"studio-dark","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"export-dark","passed":20,"manual":[],"violations":[],"overflow":0}
+{"view":"stills-dark","passed":20,"manual":[],"violations":[],"overflow":0}
+{"view":"stills-dark-mobile","passed":20,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"library-dark","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"mobile","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"studio-mobile","passed":36,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"smart-edit","passed":19,"manual":[],"violations":[],"overflow":0}
+{"view":"guide","passed":22,"manual":[],"violations":[],"overflow":0}
+{"view":"search","passed":37,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"speech-models","passed":40,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"speech-review","passed":42,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"speech-review-dark","passed":42,"manual":["color-contrast"],"violations":[],"overflow":0}
+{"view":"speech-review-dark-mobile","passed":39,"manual":["color-contrast"],"violations":[],"overflow":0}
