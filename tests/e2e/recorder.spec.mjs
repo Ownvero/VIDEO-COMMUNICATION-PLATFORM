@@ -349,3 +349,92 @@ test("Interrupted screen, camera, mic and shared audio recover together and resi
     )
     .toBeGreaterThan(0.1);
 });
+
+test("Recording settings reflect hot-plug and preserve an unavailable selection until explicitly changed", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.evaluate(() => {
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { deviceId: "test-mic", kind: "audioinput", label: "Test headset" },
+    ];
+  });
+  await page.getByLabel("Recording mode").selectOption("Audio");
+  await click(page, "Recording settings");
+  const input = page.getByLabel("Microphone device");
+  await input.selectOption("test-mic");
+  await page.evaluate(() => {
+    navigator.mediaDevices.enumerateDevices = async () => [
+      { deviceId: "test-dock", kind: "audioinput", label: "Test dock" },
+    ];
+    navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
+  });
+  await expect(input.locator("option:checked")).toHaveText(
+    "Selected device unavailable",
+  );
+  await expect(input).toHaveValue("test-mic");
+  await input.selectOption("test-dock");
+  await expect(input).toHaveValue("test-dock");
+  await input.selectOption("");
+  await expect(input.locator("option:checked")).toHaveText("System default");
+});
+
+test("An independently ended screen stops the linked microphone and explains the saved take", async ({
+  page,
+}) => {
+  await setup(page);
+  await click(page, "Microphone");
+  await click(page, "Recording settings");
+  await page.getByLabel("Record separate tracks").check();
+  await click(page, "Done");
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices;
+    const get = media.getUserMedia.bind(media);
+    media.getUserMedia = async (options) => {
+      window.inputs = await get(options);
+      return window.inputs;
+    };
+  });
+  await click(page, "Start recording");
+  await expect.poll(async () => (await persisted(page)).pending.length).toBe(2);
+  // stop() on this synthetic source fires MediaRecorder.onstop, without
+  // dispatching a MediaStreamTrack 'ended' event to the application's listener.
+  await page.evaluate(() => window.generated.getVideoTracks()[0].stop());
+  await expect(
+    page.getByRole("heading", { name: "Recording saved early" }),
+  ).toBeVisible({ timeout: 16000 });
+  expect(
+    await page.evaluate(() => window.inputs.getAudioTracks()[0].readyState),
+  ).toBe("ended");
+  const saved = await persisted(page);
+  expect(saved.pending).toHaveLength(0);
+  expect(saved.projects[0].sources).toHaveLength(2);
+  await click(page, "Open in Studio");
+  await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
+});
+
+test("Low storage after startup stops safely and leaves a playable local project", async ({
+  page,
+}) => {
+  await setup(page);
+  await click(page, "Start recording");
+  await expect(
+    page.getByRole("heading", { name: "Recording", exact: true }),
+  ).toBeVisible();
+  await page.evaluate(() => {
+    navigator.storage.estimate = async () => ({
+      quota: 20000000,
+      usage: 19000000,
+    });
+  });
+  await expect(
+    page
+      .getByRole("dialog", { name: "Recording saved early" })
+      .getByText(/Browser storage is almost full/),
+  ).toBeVisible({
+    timeout: 16000,
+  });
+  expect((await persisted(page)).pending).toHaveLength(0);
+  await click(page, "Open in Studio");
+  await expect(button(page, "Play")).toBeEnabled({ timeout: 16000 });
+});

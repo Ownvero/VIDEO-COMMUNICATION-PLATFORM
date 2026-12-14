@@ -4,6 +4,8 @@
 
 Choose **Screen**, **Screen + camera**, **Camera** or **Audio** in the library. Open **Recording settings** to choose devices, request shared audio, set a countdown and add speaker notes. **Test selected devices** lets you check a camera preview and microphone meter. This opens the selected devices until you stop previewing or leave settings. Noise reduction, automatic gain and echo cancellation are requests to the browser. Resolution and frame rate depend on the source, browser and available processing power.
 
+The device list refreshes when the browser reports a change. If a selected camera or microphone disappears, reconnect it or choose another device. Ownvero keeps the selection explicit so the recording does not silently switch to an unintended input.
+
 For a screen demo, close private windows, silence notifications and choose the smallest suitable source in the browser picker. Share a different tab or window from the recorder to keep your notes, controls and preview out of the recording. Shared audio is optional and some browsers or picker choices supply none. Watch for the warning and check the individual meters. Use headphones to reduce feedback.
 
 ## Crop and cover sensitive details
@@ -22,6 +24,8 @@ Draw directly on the recorder preview with a pointer or touch. Pick **Pen**, **H
 For **Screen + camera**, choose **Move camera**, drag on the preview and adjust size or shape. A combined recording captures camera changes as they happen. With **Record separate tracks**, Studio uses the final layout for the take and lets you adjust it later. Linked camera and sound sources are retained in editable projects. A single input needs only one track.
 
 Use the microphone and shared audio controls independently. Muting silences subsequent audio on the selected input. **Pause** suspends recording and automatic note scrolling while devices remain active. **Stop** ends the take and opens Studio after local media has been saved. A browser can throttle canvas drawing in background tabs. For a plain screen recording without overlays, leave framing off to record the supplied video track directly.
+
+If an input ends unexpectedly, all encoders stop together. Ownvero also stops when estimated browser storage falls below 16 MiB or the pending journal writes exceed 32 MiB or 32 fragments. These are stop thresholds. The browser can still emit a larger individual fragment and final buffers. When saving succeeds, **Recording saved early** explains the reason. If a write fails, check the Library for recoverable fragments.
 
 Press **Alt+B** with the recorder focused, or click **Mark chapter** when a new step begins. You can keep up to 80 markers. Rename them later in **Guide**. If you stumble, choose **Start over from here** and confirm. The recorder continues with the same inputs, clears the previous chapter marks and trims the earlier take when you stop. **Undo** in Studio restores the full footage. The raw recording, recoverable fragments and editable project can still contain the earlier take. Export a reviewed video to distribute the shorter version.
 
@@ -43,4 +47,4 @@ Browser locks hide active recordings, including paused takes, on browsers with W
 
 ## Verification
 
-Run `node --test tests/capture.mjs` for geometry checks. Run `npx playwright test tests/e2e/recorder.spec.mjs` with the repository configuration for generated screen, camera and sound inputs. The tests decode samples from the main track in an editable four-track archive, check mask coverage and crop dimensions, exercise live tools and audio controls, and check release after cancellation and delayed grants. They do not verify actual OS pickers, physical devices, sustained performance or every browser.
+Run `node --test tests/capture.mjs` for geometry, track grouping and retake checks. Run `npx playwright test tests/e2e/recorder.spec.mjs` with the repository configuration for generated screen, camera and sound inputs. The tests decode samples from the main track in an editable four-track archive, check mask coverage and crop dimensions, exercise live tools and audio controls, and check release after cancellation and delayed grants. They also close a paused four-input tab, recover its linked sources and chapter, and check that a stale Library cannot delete the recovered media. Device-list changes, loss of a captured source and low storage are induced at the browser boundary. See [recording measurements](performance.md) for longer runs. Actual OS pickers, physical devices and every browser require separate checks.

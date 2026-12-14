@@ -136,6 +136,7 @@ export type Session = {
   board?: Board;
   sounds: { name: string; track: MediaStreamTrack; level: () => number }[];
   interrupted: () => string;
+  stopReason: () => string;
   separate: boolean;
   pause: () => void;
   resume: () => void;
@@ -436,17 +437,33 @@ export async function record(
     const rec = main.recorder;
     let failure: unknown,
       started = performance.now(),
-      previous = 0;
+      previous = 0,
+      running = true,
+      closing = false,
+      reason = "",
+      queuedBytes = 0,
+      queuedFragments = 0;
     const elapsed = () =>
-      previous +
-      (rec.state === "recording" ? (performance.now() - started) / 1000 : 0);
+      previous + (running ? (performance.now() - started) / 1000 : 0);
     const stop = () => {
+      if (closing) return;
+      closing = true;
       previous = elapsed();
+      running = false;
       channels.forEach(({ recorder: r }) => {
         if (r.state !== "inactive") r.stop();
       });
     };
-    interrupt = stop;
+    const stopEarly = (message: string) => {
+      if (!closing) reason = message;
+      stop();
+    };
+    interrupt = () => stopEarly(compositionError!.message);
+    const lostInput = () =>
+      stopEarly(
+        "A recording input stopped. Check the selected devices or shared window before recording again.",
+      );
+    let remainingRecorders = channels.length;
     const flushed = channels.map(
       ({ recorder: r, source }) =>
         new Promise<void>((resolve, reject) => {
@@ -454,20 +471,43 @@ export async function record(
           r.ondataavailable = (e) => {
             if (!e.data.size || failure) return;
             const t = elapsed();
+            const { data } = e;
+            queuedBytes += data.size;
+            queuedFragments++;
+            // The timeslice is advisory. A backgrounded tab may return one
+            // large fragment, and a slow disk must not grow an endless queue.
+            // Stop all encoders, then flush already received and final blobs.
+            if (queuedBytes > 32 * 1024 * 1024 || queuedFragments > 32)
+              stopEarly(
+                "Local storage could not keep up. Try a lower resolution or combine the tracks.",
+              );
             writes = writes
               .then(async () => {
                 if (failure) return;
                 source.duration = t;
-                await append(source, e.data, snapshot());
+                await append(source, data, snapshot());
                 if (
-                  source.chunks % 8 === 0 &&
+                  !closing &&
+                  r === rec &&
+                  source.chunks % 2 === 0 &&
                   (await remaining()) < 16 * 1024 * 1024
                 )
-                  stop();
+                  stopEarly(
+                    "Browser storage is almost full. Free space before recording again.",
+                  );
               })
               .catch((e) => {
-                failure = e;
+                failure =
+                  e?.name === "QuotaExceededError"
+                    ? Error(
+                        "Browser storage is full. Free space and recover the saved fragments in the library.",
+                      )
+                    : e;
                 stop();
+              })
+              .finally(() => {
+                queuedBytes -= data.size;
+                queuedFragments--;
               });
           };
           r.onerror = () => {
@@ -477,6 +517,11 @@ export async function record(
             stop();
           };
           r.onstop = async () => {
+            // A recorder can stop independently when its stream ends. Never
+            // leave the microphone or companion camera recording by itself.
+            if (!closing) lostInput();
+            // Release devices even if the final disk writes are slow.
+            if (--remainingRecorders === 0) cleanup();
             await writes;
             if (failure) reject(failure);
             else if (!source.chunks)
@@ -489,7 +534,9 @@ export async function record(
           };
         }),
     );
-    inputs.forEach((t) => t.addEventListener("ended", stop, { once: true }));
+    inputs.forEach((t) =>
+      t.addEventListener("ended", lostInput, { once: true }),
+    );
     try {
       channels.forEach(({ recorder: r }) => r.start(1000));
     } catch (e) {
@@ -498,7 +545,6 @@ export async function record(
       throw e;
     }
     const done = Promise.allSettled(flushed).then(async (results) => {
-      cleanup();
       const broken = results.find((x) => x.status === "rejected");
       if (broken) throw broken.reason;
       // Give streaming WebM the active recording duration before inspection.
@@ -533,8 +579,9 @@ export async function record(
       board: composed?.board,
       separate,
       sounds,
+      stopReason: () => reason,
       interrupted: () =>
-        compositionError?.message ??
+        reason ||
         (inputs.some((t) => t.muted)
           ? "An input is temporarily unavailable. Check the selected source."
           : ""),
@@ -560,6 +607,7 @@ export async function record(
       pause: () => {
         if (rec.state === "recording") {
           previous = elapsed();
+          running = false;
           channels.forEach(({ recorder: r }) => {
             if (r.state === "recording") r.pause();
           });
@@ -568,6 +616,7 @@ export async function record(
       resume: () => {
         if (rec.state === "paused") {
           started = performance.now();
+          running = true;
           channels.forEach(({ recorder: r }) => {
             if (r.state === "paused") r.resume();
           });

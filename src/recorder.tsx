@@ -56,13 +56,30 @@ function Options({
     mic = o.mic || o.mode === "Audio";
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLMeterElement>(null);
+  const inventory = useRef(0);
+  async function listDevices() {
+    const request = ++inventory.current;
+    const list = await navigator.mediaDevices.enumerateDevices();
+    if (request === inventory.current) set(list);
+  }
   useEffect(() => {
-    if (navigator.mediaDevices?.enumerateDevices)
-      run(async () => set(await navigator.mediaDevices.enumerateDevices()));
+    const media = navigator.mediaDevices;
+    if (!media?.enumerateDevices) return;
+    const refresh = () => run(listDevices);
+    refresh();
+    media.addEventListener("devicechange", refresh);
+    return () => {
+      inventory.current++;
+      media.removeEventListener("devicechange", refresh);
+    };
   }, []);
   useEffect(() => {
     if (!stream) return;
     if (video.current) video.current.srcObject = stream;
+    const stopped = () => preview(undefined);
+    const tracks = stream.getTracks();
+    tracks.forEach((track) => track.addEventListener("ended", stopped));
+    if (tracks.some((track) => track.readyState === "ended")) stopped();
     const ctx = stream.getAudioTracks().length ? new AudioContext() : null;
     const analyser = ctx?.createAnalyser(),
       samples = new Uint8Array(256);
@@ -75,6 +92,7 @@ function Options({
     }, 100);
     return () => {
       clearInterval(timer);
+      tracks.forEach((track) => track.removeEventListener("ended", stopped));
       release(stream);
       void ctx?.close();
     };
@@ -110,7 +128,7 @@ function Options({
           return;
         }
         preview(input);
-        set(await navigator.mediaDevices.enumerateDevices());
+        await listDevices();
       } catch (e) {
         throw permissionError(
           e,
@@ -140,6 +158,12 @@ function Options({
         }}
       >
         <option value="">System default</option>
+        {o[key] &&
+          !devices.some((d) => d.kind === kind && d.deviceId === o[key]) && (
+            <option value={o[key]} disabled>
+              Selected device unavailable
+            </option>
+          )}
         {devices
           .filter(
             (d) => d.kind === kind && d.deviceId && d.deviceId !== "default",
@@ -250,8 +274,12 @@ function Options({
           </label>
         )}
         {!!(camera || mic) && (
-          <button onClick={test}>
-            {stream ? "Stop preview" : "Test selected devices"}
+          <button onClick={test} disabled={testing}>
+            {testing
+              ? "Waiting for permission…"
+              : stream
+                ? "Stop preview"
+                : "Test selected devices"}
           </button>
         )}
         {stream && camera && <video ref={video} autoPlay muted playsInline />}
@@ -626,6 +654,7 @@ export function Recorder({
     [settings, open] = useState(false),
     [busy, wait] = useState(""),
     [session, active] = useState<Session>(),
+    [saved, showSaved] = useState<{ project: Project; reason: string }>(),
     [setup, prepare] = useState<Preparation>(),
     [error, warn] = useState("");
   const scope = useRef<AbortController | null>(null);
@@ -669,7 +698,9 @@ export function Recorder({
       wait("");
       const p = await s.done;
       active(undefined);
-      complete(p);
+      const reason = s.stopReason();
+      if (reason) showSaved({ project: p, reason });
+      else complete(p);
     } catch (e) {
       if (!controller.signal.aborted) warn(errorText(e));
       refresh();
@@ -771,6 +802,23 @@ export function Recorder({
       )}
       {setup && <PrepareFrame setup={setup} cancel={cancel} />}
       {session && <Active session={session} script={o.script} />}
+      {saved && (
+        <Modal
+          title="Recording saved early"
+          close={() => {
+            showSaved(undefined);
+            refresh();
+          }}
+        >
+          <p>{saved.reason}</p>
+          <p>
+            Your recording is in the library. Review the end before sharing.
+          </p>
+          <button className="primary" onClick={() => complete(saved.project)}>
+            Open in Studio
+          </button>
+        </Modal>
+      )}
     </>
   );
 }
