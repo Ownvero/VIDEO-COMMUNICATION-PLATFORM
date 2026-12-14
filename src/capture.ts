@@ -1,4 +1,5 @@
-import { append, inspect, playable, save, saveEdit } from "./store.ts";
+import { withDuration } from "./webm.ts";
+import { append, inspect, verifiedFragments, save, saveEdit } from "./store.ts";
 import { compositor, type Selection, type Board } from "./captureMarkup.ts";
 import { id } from "./model.ts";
 import {
@@ -572,14 +573,29 @@ export async function record(
       queuedFragments = 0;
     const elapsed = () =>
       previous + (running ? (performance.now() - started) / 1000 : 0);
+    const awaitingStop = new Set<() => void>();
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
       if (closing) return;
       closing = true;
       previous = elapsed();
       running = false;
+      // A failed device or encoder may never deliver the final stop event.
+      // Only fence the encoders. Already accepted disk writes must drain.
+      flushTimer = setTimeout(() => {
+        if (!awaitingStop.size) return;
+        failure ??= Error(
+          "The encoder did not finish. Recover the saved fragments in the library.",
+        );
+        for (const finish of awaitingStop) finish();
+      }, 15000);
       channels.forEach(({ recorder: r, quality }) => {
         quality.pause();
-        if (r.state !== "inactive") r.stop();
+        try {
+          if (r.state !== "inactive") r.stop();
+        } catch (error) {
+          failure ??= error;
+        }
       });
     };
     const stopEarly = (message: string) => {
@@ -658,12 +674,17 @@ export async function record(
             );
             stop();
           };
-          r.onstop = async () => {
+          const finish = async () => {
+            if (!awaitingStop.delete(finish)) return;
+            r.onstop = r.ondataavailable = r.onerror = null;
             // A recorder can stop independently when its stream ends. Never
             // leave the microphone or companion camera recording by itself.
             if (!closing) lostInput();
             // Release devices even if the final disk writes are slow.
-            if (--remainingRecorders === 0) cleanup();
+            if (--remainingRecorders === 0) {
+              clearTimeout(flushTimer);
+              cleanup();
+            }
             await writes;
             if (failure) reject(failure);
             else if (!source.chunks)
@@ -674,6 +695,8 @@ export async function record(
               );
             else resolve();
           };
+          awaitingStop.add(finish);
+          r.onstop = finish;
         }),
     );
     inputs.forEach((t) =>
@@ -695,8 +718,16 @@ export async function record(
       // Give streaming WebM the active recording duration before inspection.
       // A seek to the end can otherwise report the last keyframe, losing
       // up to a second of the timeline and any markers placed in that tail.
-      for (const { source } of channels)
-        await inspect(await playable(source), source);
+      // This is our last chance to compare the stored bytes with the
+      // per-fragment checksums before save consumes the recovery journal.
+      for (const { source } of channels) {
+        const bytes = await verifiedFragments({
+          source,
+          updated: Date.now(),
+          integrity: globalThis.crypto?.subtle ? "sha256" : undefined,
+        });
+        await inspect(await withDuration(bytes, source.duration), source);
+      }
       const { p, undo } = assembleTake(
         channels.map((c) => c.source),
         snapshot(),

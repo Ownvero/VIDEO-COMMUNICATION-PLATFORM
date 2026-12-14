@@ -226,3 +226,68 @@ test("Cancelling, changing profile and closing settings release calibration trac
     .toEqual(["ended", "ended", "ended"]);
   expect(await state(page)).toEqual({ projects: [], pending: [] });
 });
+
+test("A same-size damaged fragment blocks finalisation and retains the complete journal", async ({
+  page,
+}) => {
+  await generated(page);
+  await button(page, "Start recording").click();
+  await expect
+    .poll(async () => (await state(page)).pending[0]?.source.chunks ?? 0)
+    .toBeGreaterThan(1);
+  const id = (await state(page)).pending[0].source.id;
+  await page.evaluate(async (source) => {
+    const db = await new Promise((resolve) => {
+      const r = indexedDB.open("ownvero");
+      r.onsuccess = () => resolve(r.result);
+    });
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("chunks", "readwrite");
+      const store = tx.objectStore("chunks"),
+        key = [source, 1],
+        r = store.get(key);
+      r.onsuccess = () =>
+        store.put(new Blob([new Uint8Array(r.result.size)]), key);
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+  }, id);
+  await page.keyboard.press("Alt+s");
+  await expect(
+    page.getByText(/Fragment 2 is missing or damaged/).first(),
+  ).toBeVisible();
+  const rows = await state(page);
+  expect(rows.projects).toHaveLength(0);
+  expect(rows.pending[0].source.chunks).toBeGreaterThanOrEqual(2);
+  expect(rows.pending[0].integrity).toEqual("sha256");
+});
+
+test("A missing stop event releases the device and leaves the take recoverable", async ({
+  page,
+}) => {
+  await generated(page);
+  await page.evaluate(() => {
+    window.MediaRecorder = class extends MediaRecorder {
+      stop() {
+        this.onstop = null;
+        window.stalled = this;
+        super.stop();
+      }
+    };
+  });
+  await button(page, "Start recording").click();
+  await expect.poll(async () => (await state(page)).pending.length).toBe(1);
+  await page.keyboard.press("Alt+s");
+  await expect(page.getByText(/encoder did not finish/)).toBeVisible({
+    timeout: 23000,
+  });
+  expect(
+    await page.evaluate(() =>
+      window.stalled.stream.getTracks().every((t) => t.readyState === "ended"),
+    ),
+  ).toBe(true);
+  const rows = await state(page);
+  expect(rows.projects).toHaveLength(0);
+  expect(rows.pending).toHaveLength(1);
+});
