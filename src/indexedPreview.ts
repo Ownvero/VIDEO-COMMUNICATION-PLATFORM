@@ -100,8 +100,12 @@ export class IndexedPreview {
     signal.addEventListener("abort", stop, { once: true });
     let queued = 0;
     const samples = Math.ceil((to - from) * rate);
+    // Keep a one-second block available while another is being decoded.
+    // A quarter-second queue underruns when a busy browser also builds
+    // the filmstrip. Two stereo float blocks use at most 768 kB at 48 kHz.
+    const block = rate;
     const chunk = async () => {
-      const count = Math.min(rate / 4, samples - queued);
+      const count = Math.min(block, samples - queued);
       const b = context.createBuffer(2, count, rate);
       await this.enqueue(signal, async () => {
         const data = await this.audio.read(
@@ -132,7 +136,7 @@ export class IndexedPreview {
         if (performance.now() - last > 10000)
           throw Error("Audio playback stalled. Check your output device.");
         if (now >= to - from && queued >= samples) return;
-        if (queued < samples && queued / rate <= now + 0.25) {
+        if (queued < samples && queued / rate <= now + block / rate) {
           if (queued) next = await chunk();
           signal.throwIfAborted();
           const when = origin + queued / rate;
