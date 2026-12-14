@@ -161,6 +161,19 @@ try {
       const manifest = JSON.parse(bytes.subarray(8, end));
       assert.equal(manifest.edit.clips.length, 3);
       assert.equal(manifest.sources[0].bytes, bytes.length - end);
+      if (!result.capabilities.recorder && result.capabilities.mp4Playback) {
+        // Playback-only WebKit builds need the alternate lesson. Exercise the
+        // actual analysis and edit, even when capture itself is unavailable.
+        await page.goto(url);
+        const movie = page.waitForResponse("**/walkthrough.mp4");
+        await button("Try Smart edit").click();
+        assert.equal((await movie).ok(), true);
+        await expect(button("Apply edits")).toBeEnabled({ timeout: 60000 });
+        await button("Apply edits").click();
+        await expect(page.locator(".chapterTrack button")).toHaveCount(4);
+        await expect(page.locator(".clips .clip")).toHaveCount(3);
+        result.mp4Lesson = "pass";
+      }
       assert.deepEqual(errors, []);
       result.journey = "pass";
     } catch (error) {

@@ -171,3 +171,23 @@ test("a retake retains the original and maps a live marker into Studio", async (
     Number(await page.getByLabel("Playhead", { exact: true }).inputValue()),
   ).toBeLessThan(1.2);
 });
+
+test("the built-in lesson opens offline even when MediaRecorder is unavailable", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis, "MediaRecorder", { value: undefined });
+  });
+  await page.reload();
+  await expect(page.getByText(/This browser cannot record/)).toBeVisible();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await context.setOffline(true);
+  const movie = page.waitForResponse("**/walkthrough.mp4");
+  await click(page, "Try Smart edit");
+  expect((await movie).ok()).toBe(true);
+  await expect(btn(page, "Apply edits")).toBeEnabled({ timeout: 30000 });
+  await click(page, "Apply edits");
+  await expect(page.locator(".chapterTrack button")).toHaveCount(4);
+  await expect(page.locator(".clips .clip")).toHaveCount(3);
+});

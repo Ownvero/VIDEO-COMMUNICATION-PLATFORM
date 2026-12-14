@@ -28,6 +28,7 @@ const staticTypes = new Map(
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".webm": "video/webm",
+    ".mp4": "video/mp4",
     ".webp": "image/webp",
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",

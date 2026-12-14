@@ -1,5 +1,6 @@
 // Capture a real Studio project in a fresh, local Playwright context, then
 // record its actions with an illustrative pointer and a generated audio track.
+import { execFileSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { writeFile, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,7 +10,9 @@ import { start } from "../server/index.mjs";
 import { withDuration } from "../src/webm.ts";
 const dir = await mkdtemp(join(tmpdir(), "ownvero-tour-"));
 const server = await start(config({ PORT: "0", DATA_DIR: dir }));
-const browser = await chromium.launch({ executablePath: process.env.OWNVERO_CHROMIUM || undefined });
+const browser = await chromium.launch({
+  executablePath: process.env.OWNVERO_CHROMIUM || undefined,
+});
 try {
   const page = await browser.newPage({
     viewport: { width: 1360, height: 820 },
@@ -155,6 +158,37 @@ try {
     });
     await window.finishVideo(data);
   }, frames);
+  // Only the developer refreshing this example needs FFmpeg.
+  execFileSync("ffmpeg", [
+    "-v",
+    "error",
+    "-y",
+    "-i",
+    "public/walkthrough.webm",
+    "-vf",
+    "fps=15,scale=1088:656",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-threads",
+    "2",
+    "-preset",
+    "veryfast",
+    "-g",
+    "15",
+    "-bf",
+    "0",
+    "-crf",
+    "19",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "128k",
+    "-movflags",
+    "+faststart",
+    "public/walkthrough.mp4",
+  ]);
 } finally {
   await browser.close();
   await new Promise((r) => server.close(r));

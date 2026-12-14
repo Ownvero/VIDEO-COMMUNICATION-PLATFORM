@@ -72,12 +72,20 @@ export async function practice(n: number) {
 }
 // Recorded in an isolated Studio window, see scripts/walkthrough.mjs.
 export async function walkthrough() {
-  const response = await fetch("/walkthrough.webm");
+  // On playback-only WebKit builds, importing the variable-rate capture
+  // can crash GStreamer even when canPlayType advertises WebM support.
+  const video = document.createElement("video");
+  const mp4 =
+    (!globalThis.MediaRecorder ||
+      !video.canPlayType('video/webm; codecs="vp8,opus"')) &&
+    !!video.canPlayType('video/mp4; codecs="avc1.64001f,mp4a.40.2"');
+  const format = mp4 ? "mp4" : "webm";
+  const response = await fetch("/walkthrough." + format);
   if (!response.ok)
     throw Error("Reload the library to update the walkthrough.");
   const s = await importSource(
-    new File([await response.blob()], "Create a canvas style.webm", {
-      type: "video/webm",
+    new File([await response.blob()], "Create a canvas style." + format, {
+      type: "video/" + format,
     }),
   );
   try {

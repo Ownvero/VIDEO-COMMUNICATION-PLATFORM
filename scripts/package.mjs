@@ -98,6 +98,7 @@ const shell = [
   "lesson-2.webp",
   "lesson-2.webm",
   "walkthrough.webm",
+  "walkthrough.mp4",
   "manifest.webmanifest",
 ];
 async function copy(source, target, name = source) {

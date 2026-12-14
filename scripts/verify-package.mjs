@@ -65,6 +65,7 @@ try {
     "lesson-2.webp",
     "lesson-2.webm",
     "walkthrough.webm",
+    "walkthrough.mp4",
     "manifest.webmanifest",
   ]) {
     assert.deepEqual(
