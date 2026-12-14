@@ -31,7 +31,19 @@ Current state per workstream: [WORKSTREAM_STATUS.md](WORKSTREAM_STATUS.md).
 
 ### Verification at the end of this session
 
-See the table in [docs/benchmark.md](docs/benchmark.md) for export timings. Test totals are recorded in [RESUME.md](RESUME.md) with the commit they ran on.
+All on the commit that adds this paragraph (code unchanged since a4835de apart from one CSS rule, D-024):
+
+| Check | Result |
+| --- | --- |
+| `TEST_GIF_BROWSER=1 npm test` | 103 passed, 0 failed, 0 skipped |
+| `npm run package` | Succeeded |
+| `npx playwright test` | 31 passed |
+| Real speech journey (`TEST_SPEECH`, whisper.cpp c331e9ca, `ggml-base.en.bin`) | Passed, with the other five transcription journeys |
+| `go vet ./... && go test ./...` in `native/linux` | Passed |
+| Export benchmark, quick and long tiers | Passed earlier in the session with the export engine of 79577ff; see [docs/benchmark.md](docs/benchmark.md). Only `src/editor.css` has changed under `src`, `server` and `tools` since. |
+| Native Mac checks | Not run (no macOS here) |
+
+Screenshots of the new Sound, Versions and Track timing panels: `node scripts/screens.mjs` writes `docs/images/export-sound.png`, `versions.png` and `track-timing.png`. They are shown in the [release report](docs/release.md#v1-functional-candidate--14-december-2026).
 
 ## Continuation
 

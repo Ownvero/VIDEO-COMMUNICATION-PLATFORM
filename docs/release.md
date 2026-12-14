@@ -2,6 +2,35 @@
 
 **Evaluation only · 12 December 2026.** The browser capture, edit, export, publish and review flow is available for local evaluation. The full V1 release remains open. See the [feature register](../BUILD_STATUS.md) for the status of individual requirements and the [platform matrix](platforms.md) for target-specific evidence.
 
+## V1 functional candidate · 14 December 2026
+
+**Development branch `claude/festive-cori-fqhjz4` only. Not a release.** The version stays 0.3.0 and nothing has been published, signed or tagged as stable. The sections after this one are the 0.3.0 report from a Mac and describe that build. Where they conflict with this section, this section describes the candidate.
+
+Changes since 0.3.0, with the full list in [BUILD_PROGRESS.md](../BUILD_PROGRESS.md):
+
+- Frame-accurate MP4 and WebM have no length limit. They render in the background to disk-backed browser storage, survive a reload as a recoverable job, and are decoded again before saving. The 60-second browser limit is gone. The Mac's five-minute native export limit is unchanged.
+- The Sound choice applies loudness normalisation, a compressor and voice noise reduction to precise movies and WAV.
+- Named versions, media relinking and per-track timing offsets in Studio, carried through editable archives.
+- whisper.cpp model management with verified downloads, per-cue confidence and language choice.
+- Resumable uploads during recording, optional S3-compatible live media and a Docker Compose deployment.
+- A command-line Linux recorder, tested on a headless rig only.
+
+| Verification on a Linux x86_64 container (4 vCPU, 15 GiB, no GPU, Chrome for Testing 158, FFmpeg 6.1.1, Go 1.24.7) | Observed result |
+| --- | --- |
+| Node suite (`TEST_GIF_BROWSER=1 npm test`) | 103 passed, 0 failed, 0 skipped. |
+| Chromium journeys (`npx playwright test`) | 31 passed. The real-speech journey is only defined when a whisper.cpp CLI, model and speech file are configured. Run separately with whisper.cpp c331e9ca and `ggml-base.en.bin` on a generated English clip, it passed with the rest of the speech file (6 of 6). It recognised “Welcome to the project. Today we will record a short walk through of the zoo.” |
+| Export benchmark | 20 s to 60 min exports and a 4.5 GB MP4. Sound within ±5 ms of the source, pictures on the presented frame. [Report](benchmark.md). |
+| Linux recorder | `go vet` and `go test` pass. `native/linux/test.sh` scenarios pass on the headless rig described in [Linux capture](linux.md). |
+| Native Mac | Not run. This host has no macOS or Swift. The ten editor checks above are from 0.3.0. |
+
+Open before any release: everything under [Open gates](#open-gates). Also open are [D-021](../DEFECT_REGISTER.md) (browser memory grows during long exports) and [D-023](../DEFECT_REGISTER.md) (Linux rig only). MP3 and still-image sequence exports are not implemented. A stable commercial release needs the owner's approval.
+
+<img src="images/export-sound.png" width="320" alt="Export dialog with the Sound choice set to clear voice with less noise">
+<img src="images/versions.png" width="320" alt="Versions tab with two saved versions">
+<img src="images/track-timing.png" width="320" alt="Linked tracks panel with shared audio delayed by 250 ms">
+
+Images come from `node scripts/screens.mjs` with a generated test pattern and tone.
+
 ## What changed
 
 Choose **Try Smart edit** in the browser library. Compare an original walkthrough to a proposed cut. Keep any combination of zooms, shorter pauses, framing and chapter suggestions. Apply once and undo once. The analysis works offline and collects no click history.

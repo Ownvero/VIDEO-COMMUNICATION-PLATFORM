@@ -1,33 +1,84 @@
-# Resume State
+# Resume state
 
-- **Active branch**: `claude/festive-cori-fqhjz4`
-- **Recovery checkpoint tag**: `recovery-checkpoint-c857e26` (pushed to `origin`)
-- **Host**: Ubuntu 24.04 x86_64, 2 vCPU, 7.8 GiB RAM, 85 GiB free disk, Node 22.23.5, Google Chrome 158.0.8127.36 (`/usr/bin/google-chrome`), FFmpeg 6.1.1 / ffprobe, Docker Engine 29.10.0 + Docker Compose v5.8.0, gcc/g++/cmake/make/python3.
-- **Note on prior local worktrees**: `.claude/worktrees/agent-*` referenced in `c1b819b` (removed in `866c689`) were local-only on the prior container and never pushed as remote branches. All six workstreams are defined in `BUILD_PROGRESS.md` and tracked in `WORKSTREAM_STATUS.md`.
+- **Branch**: `claude/festive-cori-fqhjz4` (development only; no stable release, version still 0.3.0). Recovery tag: `recovery-checkpoint-c857e26`.
+- **State**: V1 functional candidate. All six workstreams (W1 to W6) are merged. Windows, iOS and Android companions are not started. Mac work is unchanged from 0.3.0. See [WORKSTREAM_STATUS.md](WORKSTREAM_STATUS.md), [BUILD_STATUS.md](BUILD_STATUS.md) and [DEFECT_REGISTER.md](DEFECT_REGISTER.md).
+- **Last verified host**: Linux x86_64 container, 4 vCPU, 15 GiB, no GPU, Node 22.23.5, Chrome for Testing 158 at `/opt/pw-browsers/chromium`, FFmpeg 6.1.1, Go 1.24.7.
 
-## Completed in this session
+## Last recorded results (14 December 2026)
 
-1. Recovered `origin/claude/festive-cori-fqhjz4` (`c857e26`), pushed `recovery-checkpoint-c857e26`.
-2. Verified baseline: 73/73 Node tests pass; 24/25 Playwright E2E pass (extension test requires `npm run package`).
-3. Diagnosed and resolved all five streaming A/V timestamp alignment defects (`D-007`..`D-011`):
-   - Zeroed `OpusHead.pre_skip` in `AudioDecoder.configure()` and preferred `StreamReader` for WebM/MP4 (`src/pcm.ts`).
-   - Placed decoded audio by input packet positions with 2 ms container rounding tolerance, snapping cleanly across pauses/gaps/drift (`src/pcm.ts`).
-   - Parsed MP4 `mvhd` timescale, empty edits (`media_time == -1`), and multi-segment edit lists (`src/demux.ts`).
-   - Added Matroska `CodecDelay` parsing and shared non-zero container origin normalization (`src/demux.ts`).
-   - Fixed `FrameReader.at()` quantization tolerance (`index.tickUs`) eliminating 33% frame drops on 30 fps WebM and cleared `current` on `reset()` (`src/frames.ts`).
-   - Added deterministic RFC 6716 `opusSamples()` packet duration calculation (`src/exporter.ts`).
+| Command | Result |
+| --- | --- |
+| `TEST_GIF_BROWSER=1 npm test` | 103 passed, 0 failed, 0 skipped |
+| `npm run package` | Succeeded |
+| `npx playwright test` | 31 passed |
+| Real speech journey (see below) | Passed |
+| `cd native/linux && go vet ./... && go test ./...` | Passed |
+| `node scripts/bench-export.mjs` quick and long tiers | Passed on the export engine of 79577ff ([report](docs/benchmark.md)) |
+| Native Mac editor checks | Not run since 0.3.0 (needs macOS and Swift) |
 
-## Reproduction commands
+The commit that added this file is the one these results describe.
 
-```sh
-export OWNVERO_CHROMIUM=/usr/bin/google-chrome
-npm run build
-TEST_GIF_BROWSER=1 npm test
-node scripts/verify-sync.mjs
-npm run test:e2e
+## Continue
+
+```bash
+git fetch origin claude/festive-cori-fqhjz4 && git checkout claude/festive-cori-fqhjz4
 ```
 
-## Next active task
+```bash
+npm ci --ignore-scripts && npm run package
+```
 
-- Run comprehensive long-duration export benchmark suite (`scripts/bench-export.mjs`): 20s, 60s, 10m, 30m, 60m, multi-track, pauses/gaps, camera+screen, mic+system, silent, >4 GiB MP4, cancel/interrupt, storage exhaustion, MP4/WebM/WAV.
-- Proceed sequentially through W2 (Audio), W3 (Transcription with real `whisper.cpp`), W4 (Sharing/Compose/S3), W6 (Studio versions/relinking/offsets), W5 (Linux PipeWire/XDG portal), and full release verification.
+Set `OWNVERO_CHROMIUM` only when Playwright's own browser build is absent ([D-001](DEFECT_REGISTER.md)). Set `LANG=C.UTF-8` on hosts without a locale ([D-002](DEFECT_REGISTER.md)).
+
+```bash
+export OWNVERO_CHROMIUM=/opt/pw-browsers/chromium LANG=C.UTF-8
+```
+
+```bash
+TEST_GIF_BROWSER=1 npm test
+```
+
+```bash
+npx playwright test --trace off
+```
+
+Real local speech needs a whisper.cpp CLI, a model and a generated speech WAV longer than five seconds ([docs/transcription.md](docs/transcription.md)):
+
+```bash
+OWNVERO_WHISPER_CLI=/path/whisper-cli OWNVERO_WHISPER_MODEL=/path/ggml-base.en.bin TEST_SPEECH=/path/speech.wav npx playwright test tests/e2e/transcription.spec.mjs --trace off
+```
+
+Export benchmark, quick tier:
+
+```bash
+node scripts/bench-export.mjs --quick
+```
+
+Long tier. Its three exports took 716 s here, plus fixture generation. Browser memory peaked at 1,889 MiB:
+
+```bash
+node scripts/bench-export.mjs --only 10m-mp4,30m-mp4,60m-mp4
+```
+
+Screenshots of the Sound, Versions and Track timing panels:
+
+```bash
+node scripts/screens.mjs
+```
+
+Linux recorder unit checks, and the headless rig in [docs/linux.md](docs/linux.md) for capture scenarios:
+
+```bash
+cd native/linux && go vet ./... && go test ./...
+```
+
+## Next work, in order
+
+1. Mac on Apple Silicon and Intel: run the ten native editor checks and the [Mac checklist](docs/macos.md). Decide whether to raise the five-minute native export limit with segmented AVFoundation rendering.
+2. Find the source of browser memory growth during long exports ([D-021](DEFECT_REGISTER.md)) and run a two-hour export.
+3. Linux recorder on GNOME and KDE with real hardware and a person at the picker ([D-023](DEFECT_REGISTER.md)).
+4. Remaining export formats: MP3 (needs a licensed encoder decision), image sequences, ZIP bundles. Resume a crashed export from its last frame.
+5. Windows (Graphics Capture), iOS (ReplayKit) and Android (MediaProjection) companions. These need their own hosts; none exists here.
+6. Real-device capture journeys, signing, notarisation and the owner's release decision. Do not publish a stable release without approval.
+
+Give `playwright.config.mjs` a free port before running suites from several worktrees on one host ([D-018](DEFECT_REGISTER.md)).
