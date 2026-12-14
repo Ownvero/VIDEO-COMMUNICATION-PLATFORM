@@ -45,3 +45,41 @@ test("MV3 opens isolated offline recorder, captures synthetic camera and exports
     await context.close();
   }
 });
+
+test("MV3 badge follows the active recording through pause, resume and save", async () => {
+  const dir = resolve("artifacts/extension");
+  const context = await chromium.launchPersistentContext("", {
+    ...(process.env.OWNVERO_CHROMIUM
+      ? { executablePath: process.env.OWNVERO_CHROMIUM }
+      : { channel: "chromium" }),
+    args: [
+      "--disable-extensions-except=" + dir,
+      "--load-extension=" + dir,
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+  });
+  try {
+    const worker =
+      context.serviceWorkers()[0] ||
+      (await context.waitForEvent("serviceworker"));
+    const p = await context.newPage();
+    await p.goto(worker.url().replace("launch.js", "index.html"));
+    await p.getByLabel("Recording mode").selectOption("Audio");
+    await p.getByText("Start recording").click();
+    const badge = () => worker.evaluate(() => chrome.action.getBadgeText({}));
+    await expect.poll(badge).toBe("REC");
+    await p.getByRole("button", { name: /^Pause/ }).click();
+    await expect.poll(badge).toBe("Ⅱ");
+    await p.getByRole("button", { name: /^Resume/ }).click();
+    await expect.poll(badge).toBe("REC");
+    await p.waitForTimeout(1300);
+    await p.getByRole("button", { name: /^Stop/ }).click();
+    await expect(
+      p.getByRole("button", { name: "Play", exact: true }),
+    ).toBeEnabled();
+    await expect.poll(badge).toBe("");
+  } finally {
+    await context.close();
+  }
+});

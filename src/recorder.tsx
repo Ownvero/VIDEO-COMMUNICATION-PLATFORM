@@ -27,6 +27,7 @@ import {
   permissionError,
   type Preparation,
 } from "./capture.ts";
+import { FloatingControls } from "./floating.tsx";
 import { PrepareFrame, LiveTools } from "./recordingTools.tsx";
 import "./recording.css";
 import type { CaptureOptions, Session, Mode } from "./capture.ts";
@@ -399,9 +400,15 @@ function Options({
     </Modal>
   );
 }
-function Sound({ source }: { source: Session["sounds"][number] }) {
+function Sound({
+  source,
+  change,
+}: {
+  source: Session["sounds"][number];
+  change: () => void;
+}) {
   const meter = useRef<HTMLMeterElement>(null);
-  const [muted, mute] = useState(!source.track.enabled);
+  const muted = !source.track.enabled;
   useEffect(() => {
     const timer = setInterval(() => {
       if (meter.current)
@@ -421,10 +428,7 @@ function Sound({ source }: { source: Session["sounds"][number] }) {
     <div className="captureSound">
       <Icon
         label={(muted ? "Unmute " : "Mute ") + source.name.toLowerCase()}
-        onClick={() => {
-          source.track.enabled = muted;
-          mute(!muted);
-        }}
+        onClick={change}
       >
         <Symbol />
       </Icon>
@@ -488,6 +492,11 @@ function Active({ session, script }: { session: Session; script: string }) {
     [resolution, setResolution] = useState("");
   const video = useRef<HTMLVideoElement>(null),
     notes = useRef<HTMLDivElement>(null);
+  const [, redraw] = useState(0);
+  function mute(source: Session["sounds"][number]) {
+    source.track.enabled = !source.track.enabled;
+    redraw((value) => value + 1);
+  }
   const toggle = () => {
     if (stopped) return;
     paused ? session.resume() : session.pause();
@@ -572,6 +581,18 @@ function Active({ session, script }: { session: Session; script: string }) {
                 {stopped ? "Saving" : paused ? "Paused" : "Recording"}
               </h2>
               <time>{fmt(Math.max(0, time - from), true)}</time>
+              <FloatingControls
+                session={session}
+                time={Math.max(0, time - from)}
+                paused={paused}
+                stopped={stopped}
+                toggle={toggle}
+                finish={finish}
+                mute={mute}
+                mark={() => count(session.bookmark())}
+                marks={marks}
+                warning={warning || session.warning}
+              />
               {from > 0 && <small>Retake · original retained</small>}
             </div>
             <small>
@@ -594,7 +615,7 @@ function Active({ session, script }: { session: Session; script: string }) {
           <div className="captureActions">
             <div className="row wrap">
               {session.sounds.map((s) => (
-                <Sound key={s.name} source={s} />
+                <Sound key={s.name} source={s} change={() => mute(s)} />
               ))}
               {!session.sounds.length && (
                 <small>

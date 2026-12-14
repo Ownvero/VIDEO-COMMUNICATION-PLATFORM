@@ -171,6 +171,7 @@ try {
     "auth",
     "database",
     "downloads",
+    "files",
     "index",
     "media",
     "review",
