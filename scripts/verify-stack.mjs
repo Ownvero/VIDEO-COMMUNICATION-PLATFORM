@@ -360,6 +360,31 @@ volumes:
     staged.length,
     "bytes",
   );
+  // A different recording is private and still in progress at backup time.
+  const owner = { "staging-owner": "room/creator" };
+  const journal = await call(
+    "POST",
+    "/api/staging",
+    200,
+    { mime: "video/mp4" },
+    owner,
+  );
+  const privatePath = "/api/staging/" + journal.id;
+  const split = Math.floor(bytes.length / 2);
+  await call("PATCH", privatePath, 403, bytes.subarray(0, split), {
+    "upload-offset": "0",
+    "staging-owner": "room/other",
+  });
+  const cursor = await call(
+    "PATCH",
+    privatePath,
+    200,
+    bytes.subarray(0, split),
+    { ...owner, "upload-offset": "0" },
+  );
+  assert.equal(cursor.offset, split);
+  assert.equal(sql("SELECT count(*) FROM staging"), "1");
+  await call("GET", "/api/shares/" + journal.id + "/media", 404);
   compose("stop", "ownvero", "media");
   const copied = compose(
     "run",
@@ -469,7 +494,56 @@ volumes:
   console.log(
     "Restored job published with exact bytes, denied guest playback and retained its token on repeated completion.",
   );
-  for (const item of [second, link]) {
+  const restored = await call("GET", privatePath, 200, undefined, owner);
+  assert.deepEqual(restored, cursor);
+  await call("PATCH", privatePath, 200, bytes.subarray(split), {
+    ...owner,
+    "upload-offset": String(split),
+  });
+  const digest = createHash("sha256")
+    .update(createHash("sha256").update(bytes).digest())
+    .digest("hex");
+  await call(
+    "POST",
+    privatePath + "/seal",
+    200,
+    { size: bytes.length, digest },
+    owner,
+  );
+  const publication = {
+    title: "Recovered take",
+    mime: "video/mp4",
+    size: bytes.length,
+    duration: 0.3,
+    download: false,
+    audience: "team",
+    source: { skip: 0, head: "", digest },
+  };
+  const adopted = await call(
+    "POST",
+    privatePath + "/publish",
+    200,
+    publication,
+    owner,
+  );
+  assert.equal(adopted.offset, bytes.length);
+  assert.deepEqual(
+    await call("POST", privatePath + "/publish", 200, publication, owner),
+    adopted,
+  );
+  await call("GET", privatePath, 404, undefined, owner);
+  const recovered = await call(
+    "POST",
+    "/api/uploads/" + adopted.id + "/complete",
+    200,
+    {},
+  );
+  const third = "/api/shares/" + recovered.token;
+  assert.deepEqual(await call("GET", third + "/media", 200), bytes);
+  console.log(
+    "Restored private recording resumed at its durable offset, verified both digests and published exact bytes via encrypted S3.",
+  );
+  for (const item of [third, second, link]) {
     await call("DELETE", item, 200);
     await call("GET", item + "/media", 404);
   }

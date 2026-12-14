@@ -1,0 +1,17 @@
+Checked 2026-12-14 UTC on Linux. Docker image built from a732f74124bb81606a19e061f5bcb01d6449148b.
+BuildKit used the host CA bundle as a build-only npm_ca secret with strict TLS.
+Docker 29.9.2
+Docker Compose version v2.40.3
+rclone v1.76.1
+Ownvero image ID sha256:f4e3d22f7b9a13db65cd8fc4c6eed27da5031572a2a0b56dd69611ae7e0dc79a
+PostgreSQL 17 image ID sha256:850a2f036953dbe09006295666ee46737e4a15f9ede370bf3bf5718ec0a9e087
+node scripts/verify-stack.mjs with the extended staging test exited 0. Disposable local services and volumes. No offsite recovery or cloud-provider claim.
+Active app PostgreSQL connection and TLS t|TLSv1.3
+Committed encrypted remote media record and HTTPS S3 object verified against actual bytes 1102 including authentication overhead
+Accepted queued, checksummed team publication with worker paused. 49025 bytes
+Checked copied file hashes with SHA-256 5
+Cold pg_dump restored into a fresh database. Verified replacement staging and object volume mounts.
+Restored whole media matched 1074 source bytes
+Restored job published with exact bytes, denied guest playback and retained its token on repeated completion.
+Restored private recording resumed at its durable offset, verified both digests and published exact bytes via encrypted S3.
+Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.
