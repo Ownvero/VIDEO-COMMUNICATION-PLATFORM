@@ -72,6 +72,17 @@ Still-image export moved the exporter's frame painter into `openPainter`, which 
 
 The recovery scenario failed once on this run. It made its "crashed" file with the live page's own sink, and that sink now holds a Web Lock, so cleanup correctly kept the file ([D-025](../DEFECT_REGISTER.md)). The scenario now writes the leftover file directly, as a dead page would, and also checks that a file a live page holds survives cleanup. Both checks pass. The 30 and 60-minute exports were not repeated.
 
+## Where the memory goes
+
+The benchmark records memory by Chromium process type from `/proc` (Linux only): anonymous, file-backed and shared-memory resident pages, proportional set size (PSS), and a 10-second series. On a 30-minute export (189 s):
+
+- The renderer's shared memory rises from about 150 to 450 MiB in the first ten seconds and stays there, so it is a fixed pool.
+- Renderer anonymous memory grows from 108 to about 282 MiB.
+- The JS heap swings between 9 and 98 MiB as garbage collection runs. Its low point rises only to about 20 MiB.
+- Total PSS goes from 543 to about 1,085 MiB. The summed RSS in the tables above counts shared library pages once per process, so it reads higher.
+
+The cause of the anonymous growth is open ([D-021](../DEFECT_REGISTER.md)).
+
 ## Not measured
 
 - AAC sound, hardware encoders, 1080p and 4K long exports, 60 fps long exports, WebM above 60 s.

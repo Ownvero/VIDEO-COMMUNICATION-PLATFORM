@@ -48,6 +48,36 @@ async function sampleTree(cdp) {
   return { t: performance.now(), cpu, rssMiB };
 }
 
+// Linux only: memory by Chromium process type, split into anonymous,
+// file-backed and shared-memory resident pages, plus proportional set size
+// (PSS), which counts pages shared between processes once.
+async function memoryDetail(cdp) {
+  const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
+  const out = {};
+  let pss = 0;
+  for (const p of processInfo) {
+    let status, rollup;
+    try {
+      status = readFileSync("/proc/" + p.id + "/status", "utf8");
+      rollup = readFileSync("/proc/" + p.id + "/smaps_rollup", "utf8");
+    } catch {
+      continue;
+    }
+    const kb = (text, key) =>
+      Number(new RegExp("^" + key + ":\\s+(\\d+)", "m").exec(text)?.[1] ?? 0);
+    const type = (out[p.type] ??= { count: 0, anon: 0, file: 0, shmem: 0, pss: 0 });
+    type.count++;
+    type.anon += kb(status, "RssAnon") / 1024;
+    type.file += kb(status, "RssFile") / 1024;
+    type.shmem += kb(status, "RssShmem") / 1024;
+    type.pss += kb(rollup, "Pss") / 1024;
+    pss += kb(rollup, "Pss") / 1024;
+  }
+  for (const v of Object.values(out))
+    for (const k of ["anon", "file", "shmem", "pss"]) v[k] = round(v[k], 1);
+  return { pssMiB: round(pss, 1), byType: out };
+}
+
 function cpuPercent(a, b) {
   const dt = (b.t - a.t) / 1000;
   if (!(dt > 0)) return 0;
@@ -552,6 +582,10 @@ try {
     }
 
     const startSnap = await sampleTree(cdp);
+    const detailStart = await memoryDetail(cdp).catch(() => null);
+    let detailPeak = detailStart;
+    const series = [];
+    let ticks = 0;
     let peakRss = startSnap.rssMiB;
     const rssSamples = [startSnap.rssMiB];
     // The page's JavaScript heap, to tell script retention from native
@@ -569,7 +603,18 @@ try {
         rssSamples.push(s.rssMiB);
         if (s.rssMiB > peakRss) peakRss = s.rssMiB;
       }
-      peakHeap = Math.max(peakHeap, await heap());
+      const used = await heap();
+      peakHeap = Math.max(peakHeap, used);
+      const d = await memoryDetail(cdp).catch(() => null);
+      if (d && d.pssMiB > (detailPeak?.pssMiB ?? 0)) detailPeak = d;
+      if (d && ticks++ % 10 === 0)
+        series.push({
+          s: Math.round((performance.now() - t0) / 1000),
+          pss: d.pssMiB,
+          rendererShmem: d.byType.renderer?.shmem,
+          rendererAnon: d.byType.renderer?.anon,
+          heap: round(used, 1),
+        });
     }, 1000);
 
     const t0 = performance.now();
@@ -730,6 +775,7 @@ try {
       bytes: report.bytes,
       sizeMiB: round(report.bytes / MiB, 2),
       peakRssMiB: round(peakRss, 1),
+      memory: { start: detailStart, peak: detailPeak, series },
       endRssMiB: round(endSnap.rssMiB, 1),
       startHeapMiB: round(startHeap, 1),
       peakHeapMiB: round(peakHeap, 1),
