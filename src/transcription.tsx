@@ -1,8 +1,9 @@
 import { AudioLines, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { Cue, Project } from "./contracts.ts";
+import type { Cue, Project, RecognisedCue } from "./contracts.ts";
 import { duration, fmt, parseCues } from "./model.ts";
 import { render } from "./render.ts";
+import { SpeechModels } from "./speechModels.tsx";
 import "./transcription.css";
 
 type Props = { p: Project; setCues: (cues: Cue[]) => void };
@@ -44,6 +45,97 @@ const languageName = (value: string) =>
   value === "auto"
     ? "Detect automatically"
     : (new Intl.DisplayNames(["en"], { type: "language" }).of(value) ?? value);
+// Review thresholds for mean token probability. Uncalibrated heuristics: a
+// confident cue can still be wrong, so every caption needs a human check.
+export const reviewBelow = 0.6;
+const unsureWord = 0.4;
+type Draft = RecognisedCue & { recognised: string };
+type Option = { name: string; multilingual?: boolean };
+const low = (c: RecognisedCue) =>
+  c.confidence !== undefined && c.confidence < reviewBelow;
+
+// Accept optional details from the local service only if every field is sane.
+// Otherwise the plain SRT in the same response is used.
+function recognised(value: unknown, total: number): Draft[] | null {
+  if (!Array.isArray(value) || !value.length || value.length > 3000)
+    return null;
+  const out: Draft[] = [];
+  const finite = (n: unknown): n is number =>
+    typeof n === "number" && Number.isFinite(n);
+  for (const c of value) {
+    if (
+      !c ||
+      typeof c.text !== "string" ||
+      c.text.length > 4000 ||
+      !finite(c.start) ||
+      !finite(c.end)
+    )
+      return null;
+    const start = Math.max(0, c.start),
+      end = Math.min(total, c.end),
+      text = c.text.trim();
+    if (!(start < end) || !text) continue;
+    const cue: Draft = { start, end, text, recognised: text };
+    if (finite(c.confidence) && c.confidence >= 0 && c.confidence <= 1)
+      cue.confidence = c.confidence;
+    if (
+      Array.isArray(c.words) &&
+      c.words.length <= 1000 &&
+      c.words.every(
+        (w: unknown) =>
+          !!w &&
+          typeof (w as Draft).text === "string" &&
+          finite((w as Draft).start) &&
+          finite((w as Draft).end) &&
+          finite((w as Draft).confidence),
+      )
+    )
+      cue.words = c.words.map(
+        (w: {
+          start: number;
+          end: number;
+          text: string;
+          confidence: number;
+        }) => ({
+          start: w.start,
+          end: w.end,
+          text: w.text,
+          confidence: w.confidence,
+        }),
+      );
+    out.push(cue);
+  }
+  return out.length ? out.sort((a, b) => a.start - b.start) : null;
+}
+
+function Words({ cue }: { cue: Draft }) {
+  const words = cue.words;
+  // Highlight words only when they reproduce the cue text exactly.
+  if (
+    cue.text !== cue.recognised ||
+    !words?.length ||
+    words.map((w) => w.text).join(" ") !== cue.text
+  )
+    return <span dir="auto">{cue.text}</span>;
+  return (
+    <span dir="auto">
+      {words.map((w, i) => (
+        <span key={i}>
+          {i ? " " : ""}
+          {w.confidence < unsureWord ? (
+            <mark
+              title={"Uncertain word, " + Math.round(w.confidence * 100) + "%"}
+            >
+              {w.text}
+            </mark>
+          ) : (
+            w.text
+          )}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 // The renderer already applies cuts, linked tracks and gain. Decode just that
 // mix at Whisper's sample rate and send a fixed mono PCM layout to loopback.
@@ -155,8 +247,13 @@ function LocalSpeech({ p, setCues }: Props) {
     "checking" | "off" | "ready" | "locked" | "unreachable"
   >("checking");
   const [language, select] = useState("auto"),
-    [multi, allow] = useState(false);
-  const [draft, preview] = useState<Cue[]>([]);
+    [automatic, allow] = useState(false);
+  const [models, offer] = useState<Option[]>([]),
+    [model, use] = useState("");
+  const [detected, detect] = useState("");
+  const [only, focus] = useState(false);
+  const quiet = useRef(false);
+  const [draft, preview] = useState<Draft[]>([]);
   const [phase, stage] = useState<"mix" | "speech" | null>(null);
   const [progress, report] = useState(0);
   const [error, warn] = useState("");
@@ -164,7 +261,8 @@ function LocalSpeech({ p, setCues }: Props) {
   const running = useRef<AbortController | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    connect("checking");
+    if (!quiet.current) connect("checking");
+    quiet.current = false;
     void (async () => {
       try {
         const response = await fetch(endpoint, {
@@ -183,6 +281,21 @@ function LocalSpeech({ p, setCues }: Props) {
           return connect("off");
         select(state.language);
         allow(state.language === "auto");
+        const options: Option[] = Array.isArray(state.models)
+          ? state.models.filter(
+              (m: Option) =>
+                typeof m?.name === "string" &&
+                /^(configured|(tiny|base|small)(\.en)?)$/.test(m.name),
+            )
+          : [];
+        offer(options);
+        use((name) =>
+          options.some((m) => m.name === name)
+            ? name
+            : typeof state.model === "string"
+              ? state.model
+              : "",
+        );
         connect("ready");
       } catch {
         if (!controller.signal.aborted) connect("unreachable");
@@ -194,6 +307,10 @@ function LocalSpeech({ p, setCues }: Props) {
     };
   }, [attempt]);
 
+  const english = models.find((m) => m.name === model)?.multilingual === false;
+  const multi = automatic && !english;
+  const spoken = english ? "en" : language;
+  const flagged = draft.filter(low).length;
   async function generate() {
     if (running.current || service !== "ready") return;
     const controller = new AbortController();
@@ -202,6 +319,8 @@ function LocalSpeech({ p, setCues }: Props) {
     const signal = AbortSignal.any([controller.signal, timeout]);
     announce("");
     warn("");
+    detect("");
+    focus(false);
     report(0);
     stage("mix");
     try {
@@ -215,7 +334,11 @@ function LocalSpeech({ p, setCues }: Props) {
         method: "POST",
         body: audio,
         signal,
-        headers: { "X-Ownvero": "1", "X-Ownvero-Language": language },
+        headers: {
+          "X-Ownvero": "1",
+          "X-Ownvero-Language": spoken,
+          ...(model && models.length ? { "X-Ownvero-Model": model } : {}),
+        },
       });
       if (response.status === 401) {
         connect("locked");
@@ -229,9 +352,19 @@ function LocalSpeech({ p, setCues }: Props) {
         result.captions.length > 1024 ** 2
       )
         throw Error("Unexpected result from the local service.");
-      const next = parseCues(result.captions, total);
+      const next =
+        recognised(result.cues, total) ??
+        parseCues(result.captions, total).map((c) => ({
+          ...c,
+          recognised: c.text,
+        }));
       if (next.length > 3000)
         throw Error("Too many captions. Try a shorter cut.");
+      if (
+        typeof result.language === "string" &&
+        /^[a-z]{2,3}$/.test(result.language)
+      )
+        detect(result.language);
       preview(next);
     } catch (e) {
       if (!controller.signal.aborted)
@@ -279,13 +412,20 @@ function LocalSpeech({ p, setCues }: Props) {
               <p>
                 Start the local server with <code>OWNVERO_WHISPER_CLI</code> and{" "}
                 <code>OWNVERO_WHISPER_MODEL</code> pointing to a trusted
-                whisper-cli and model. See the transcription guide in the
+                whisper-cli and model. Instead of a model path, you can download
+                a verified model below. See the transcription guide in the
                 download.
               </p>
               <button className="text" onClick={() => reconnect(attempt + 1)}>
                 <RefreshCw />
                 Check again
               </button>
+              <SpeechModels
+                changed={() => {
+                  quiet.current = true;
+                  reconnect((n) => n + 1);
+                }}
+              />
             </details>
           ) : (
             <>
@@ -301,21 +441,80 @@ function LocalSpeech({ p, setCues }: Props) {
         <>
           <p role="status">
             {draft.length} {draft.length === 1 ? "caption" : "captions"} ready.
+            {flagged
+              ? " " +
+                flagged +
+                (flagged === 1 ? " has" : " have") +
+                " low recogniser confidence and " +
+                (flagged === 1 ? "is" : "are") +
+                " marked Check."
+              : ""}{" "}
             Check the words and timing before sharing.
           </p>
+          {detected && (
+            <p>
+              {spoken === "auto" ? "Detected language: " : "Language: "}
+              {languageName(detected)}
+            </p>
+          )}
+          {flagged > 0 && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={only}
+                onChange={(e) => focus(e.target.checked)}
+              />
+              Show only captions to check
+            </label>
+          )}
           <ol className="speechDraft" aria-label="Caption preview" tabIndex={0}>
-            {draft.map((cue, i) => (
-              <li key={i}>
-                <time>{fmt(cue.start, true)}</time>
-                <span dir="auto">{cue.text}</span>
-              </li>
-            ))}
+            {draft.map((cue, i) =>
+              only && !low(cue) ? null : (
+                <li key={i} className={low(cue) ? "speechLow" : undefined}>
+                  <div className="speechCue">
+                    <time>{fmt(cue.start, true)}</time>
+                    {low(cue) && (
+                      <span
+                        className="speechScore"
+                        title="Mean token probability from Whisper. Not an accuracy measure."
+                      >
+                        {cue.text === cue.recognised ? "Check" : "Edited"} ·{" "}
+                        {Math.round(cue.confidence! * 100)}%
+                      </span>
+                    )}
+                  </div>
+                  <Words cue={cue} />
+                  {low(cue) && (
+                    <input
+                      dir="auto"
+                      aria-label={"Correct caption at " + fmt(cue.start, true)}
+                      value={cue.text}
+                      onChange={(e) =>
+                        preview(
+                          draft.map((c, k) =>
+                            k === i ? { ...c, text: e.target.value } : c,
+                          ),
+                        )
+                      }
+                    />
+                  )}
+                </li>
+              ),
+            )}
           </ol>
           <div className="speechActions">
             <button
               className="primary"
               onClick={() => {
-                setCues(draft);
+                setCues(
+                  draft
+                    .map(({ start, end, text }) => ({
+                      start,
+                      end,
+                      text: text.trim(),
+                    }))
+                    .filter((c) => c.text),
+                );
                 preview([]);
                 announce("Captions added. Edit the text and timing below.");
               }}
@@ -364,6 +563,21 @@ function LocalSpeech({ p, setCues }: Props) {
             {message ||
               "Process only the edited audio mix with Whisper on this computer."}
           </p>
+          {models.length > 1 ? (
+            <label>
+              Speech model
+              <select value={model} onChange={(e) => use(e.target.value)}>
+                {models.map((m) => (
+                  <option key={m.name} value={m.name}>
+                    {m.name === "configured"
+                      ? "Server default"
+                      : m.name +
+                        (m.multilingual ? " · multilingual" : " · English")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           {multi ? (
             <label>
               Spoken language
@@ -386,9 +600,15 @@ function LocalSpeech({ p, setCues }: Props) {
             Generate captions
           </button>
           <div className="speechMeta">
-            {multi ? "Whisper" : languageName(language)} · {fmt(total, true)} of
+            {multi ? "Whisper" : languageName(spoken)} · {fmt(total, true)} of
             audio
           </div>
+          <SpeechModels
+            changed={() => {
+              quiet.current = true;
+              reconnect((n) => n + 1);
+            }}
+          />
         </>
       )}
     </section>

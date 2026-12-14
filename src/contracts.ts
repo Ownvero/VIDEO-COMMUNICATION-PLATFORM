@@ -1,5 +1,17 @@
 // All times use seconds. A clip is a half-open interval of a source.
 export type Cue = { start: number; end: number; text: string };
+// Local speech output under review. Confidence is a mean decoder probability
+// in 0..1, not calibrated accuracy. Applied captions keep only Cue fields.
+export type RecognisedWord = {
+  start: number;
+  end: number;
+  text: string;
+  confidence: number;
+};
+export type RecognisedCue = Cue & {
+  confidence?: number;
+  words?: RecognisedWord[];
+};
 export type Focus = { at: number; scale: number; x: number; y: number };
 export type Clip = {
   focus?: Focus[];
