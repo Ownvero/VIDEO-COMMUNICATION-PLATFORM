@@ -10,9 +10,17 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { parseCues, subtitles } from "../src/model.ts";
-import { modelLibrary } from "./whisperModels.mjs";
+import {
+  catalog,
+  downloadModel,
+  listModels,
+  modelLibrary,
+  ModelError,
+  source,
+  verifiedModel,
+} from "./whisperModels.mjs";
 import { check, RequestError } from "./auth.mjs";
 
 const maxAudio = 44 + 600 * 32000;
@@ -224,10 +232,127 @@ async function recognise({ cli, model, language }, audio, signal) {
   }
 }
 
+function modelManager(options, env, dir, checkLocal) {
+  const list = catalog;
+  const workspaces = new Set(
+    Array.from(options.keys?.values() ?? [], (user) => user.workspace),
+  );
+  const enabled = env.OWNVERO_WHISPER_DOWNLOADS !== "0";
+  let closed = false;
+
+  // OWNVERO_WHISPER_MODEL_BASE is an operator-only mirror. HTTPS is required,
+  // except a loopback HTTP mirror for tests. Digests are verified either way.
+  const base = env.OWNVERO_WHISPER_MODEL_BASE || source;
+  let job = null;
+  const state = () =>
+    job && {
+      name: job.name,
+      state: job.state,
+      received: job.received,
+      total: job.total,
+      ...(job.error ? { error: job.error } : {}),
+    };
+  return {
+    close() {
+      closed = true;
+      job?.controller.abort();
+      return job?.done;
+    },
+    async handle(req, input, user) {
+      checkLocal(req);
+      const authorize = () =>
+        check(
+          !closed && workspaces.size <= 1 && user()?.role === "owner",
+          403,
+          "Only a local, single-workspace owner can manage models.",
+        );
+      authorize();
+      check(
+        dir && isAbsolute(dir),
+        404,
+        "Set an absolute OWNVERO_WHISPER_DIR to manage models.",
+      );
+      if (req.method === "GET")
+        return {
+          models: await listModels(dir),
+          job: state(),
+          downloads: enabled,
+          mirror: base !== source,
+        };
+      check(enabled, 403, "The operator disabled model downloads.");
+      check(
+        req.headers.origin === "http://" + req.headers.host,
+        403,
+        "Use the local Studio origin.",
+      );
+      if (req.method === "DELETE") {
+        if (job?.state === "downloading") job.controller.abort();
+        return { job: state() };
+      }
+      const body = await input(req, 1024);
+      authorize();
+      const { name } = body;
+      check(
+        typeof name === "string" &&
+          Object.keys(body).length === 1 &&
+          Object.hasOwn(list, name),
+        400,
+        "Choose a listed model.",
+      );
+      check(
+        job?.state !== "downloading",
+        409,
+        "Another model is downloading. Cancel it or wait.",
+      );
+      const controller = new AbortController();
+      const current = {
+        name,
+        state: "downloading",
+        received: 0,
+        total: list[name].bytes,
+        controller,
+      };
+      job = current;
+      current.done = downloadModel({
+        name,
+        dir,
+        base,
+        list,
+        signal: controller.signal,
+        progress: (received) => {
+          current.received = received;
+        },
+      }).then(
+        () => {
+          current.received = current.total;
+          current.state = "installed";
+        },
+        (error) => {
+          current.state = controller.signal.aborted ? "cancelled" : "failed";
+          if (!controller.signal.aborted)
+            current.error =
+              error instanceof ModelError
+                ? error.message
+                : error.name === "TimeoutError"
+                  ? "The model download timed out."
+                  : error.code === "ENOSPC" || error.code === "EDQUOT"
+                    ? "Not enough free space for this model."
+                    : "Could not download the model. Check the connection and try again.";
+        },
+      );
+      return { job: state() };
+    },
+  };
+}
+
 export function localTranscription(options, env = process.env) {
   const cli = env.OWNVERO_WHISPER_CLI,
     configuredModel = env.OWNVERO_WHISPER_MODEL,
-    directory = env.OWNVERO_WHISPER_DIR;
+    directory =
+      env.OWNVERO_WHISPER_DIR ||
+      (!configuredModel && options.data
+        ? resolve(options.data, "models")
+        : null);
   const language = env.OWNVERO_WHISPER_LANGUAGE || "auto";
   const inspect = modelLibrary(directory, language);
   const local =
@@ -236,7 +361,7 @@ export function localTranscription(options, env = process.env) {
   // Status checks share these promises and inspect current file identities.
   if (local && directory && cli) void inspect();
   let busy = false;
-  return async (req, res, bytes, user) => {
+  const checkLocal = (req) => {
     check(
       local &&
         loopback.includes(req.socket.remoteAddress) &&
@@ -244,6 +369,10 @@ export function localTranscription(options, env = process.env) {
       403,
       "Local captions require a direct loopback connection.",
     );
+  };
+  const manager = modelManager(options, env, directory, checkLocal);
+  const handler = async (req, res, bytes, user) => {
+    checkLocal(req);
     const configured =
       /^(auto|[a-z]{2,3})$/.test(language) &&
       (await ready(cli, constants.X_OK));
@@ -302,6 +431,12 @@ export function localTranscription(options, env = process.env) {
       const audio = await bytes(req, "audio/wav", maxAudio);
       validateSpeechAudio(audio);
       check(user(), 401, "Sign in again to generate captions.");
+      if (selected.id)
+        check(
+          (await verifiedModel(directory, selected.id)) === selected.path,
+          409,
+          "The speech model changed. Reopen Captions to refresh.",
+        );
       if (res.destroyed) cancel();
       const timeout = AbortSignal.timeout(300000);
       const signal = AbortSignal.any([timeout, disconnected.signal]);
@@ -330,4 +465,7 @@ export function localTranscription(options, env = process.env) {
       busy = false;
     }
   };
+  handler.close = manager.close;
+  handler.models = manager.handle;
+  return handler;
 }
