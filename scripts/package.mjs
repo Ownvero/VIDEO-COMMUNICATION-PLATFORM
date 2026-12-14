@@ -25,7 +25,7 @@ const format = (obj) => JSON.stringify(obj, null, 2) + "\n";
 const pkg = await json("package.json");
 const manifest = await json("extension/manifest.json");
 if (
-  manifest.version !== pkg.version.split("-")[0] ||
+  manifest.version !== pkg.version.replace(/-rc\.(\d+)$/, ".$1") ||
   (manifest.version_name ?? manifest.version) !== pkg.version ||
   manifest.manifest_version !== 3
 )
