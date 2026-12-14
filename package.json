@@ -1,7 +1,7 @@
 {
   "name": "ownvero",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0-rc.1",
   "type": "module",
   "engines": {
     "node": ">=22.22"
@@ -11,6 +11,9 @@
     "start": "node server/index.mjs",
     "test": "node --experimental-strip-types --test tests/*.mjs",
     "test:e2e": "playwright test",
+    "verify:sync": "node scripts/verify-sync.mjs",
+    "verify:browsers": "node scripts/verify-browsers.mjs",
+    "bench:export": "node scripts/bench-export.mjs",
     "package": "npm run build && node scripts/package.mjs"
   },
   "dependencies": {
