@@ -3,6 +3,7 @@
 // After a closed tab or crash the next visit lists them as
 // interrupted, removes their partial files and offers to start again.
 import type { Project } from "./contracts.ts";
+import { describeSound } from "./sound.ts";
 import { exportMovie, type Preset, type Report } from "./exporter.ts";
 import { bundleInfo, type BundleInfo } from "./stills.ts";
 import { clearExports, removeExport } from "./sink.ts";
@@ -125,6 +126,7 @@ export const presetLabel = (p: Preset) =>
     p.height ? p.height + "p" : "source size",
     p.fps + " fps",
     p.quality,
+    ...(p.sound ? [describeSound(p.sound)] : []),
   ].join(" · ");
 
 export function start(

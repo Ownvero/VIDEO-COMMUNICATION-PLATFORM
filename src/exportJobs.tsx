@@ -15,6 +15,7 @@ import {
 } from "./stills.ts";
 import "./stills.css";
 import { download, get } from "./store.ts";
+import { profileOf, soundProfiles } from "./sound.ts";
 
 const sizes = [
   [0, "Source size"],
@@ -26,10 +27,11 @@ const sizes = [
 const presetKey = "ownvero.exportPreset";
 function remembered(): Preset {
   try {
-    return {
-      ...defaultPreset,
-      ...JSON.parse(localStorage.getItem(presetKey) || "{}"),
-    };
+    const saved = JSON.parse(localStorage.getItem(presetKey) || "{}");
+    const sound = soundProfiles.find(
+      ([key]) => key === profileOf(saved?.sound),
+    )?.[2];
+    return { ...defaultPreset, ...saved, sound };
   } catch {
     return defaultPreset;
   }
@@ -40,15 +42,33 @@ const silent = () =>
     "One or more clips have missing or unreadable sound. Export the entire movie without audio? Cancel to keep the timeline unchanged and fix the sound first.",
   );
 
+// The movie and WAV buttons share a snapshot for this dialog. Preferences
+// from another tab must not change the sound between selection and download.
+export function useExportPreset() {
+  const [preset, choose] = useState<Preset>(remembered);
+  const change = (v: Partial<Preset>) => {
+    const next = { ...preset, ...v };
+    try {
+      localStorage.setItem(presetKey, JSON.stringify(next));
+    } catch {
+      // Storage may be full or unavailable. Keep this dialog usable.
+    }
+    choose(next);
+  };
+  return [preset, change] as const;
+}
+
 // Frame-accurate export settings inside the Export dialog.
 export function PreciseExport({
   p,
   started,
+  settings,
 }: {
   p: Project;
   started: () => void;
+  settings: ReturnType<typeof useExportPreset>;
 }) {
-  const [preset, choose] = useState<Preset>(remembered);
+  const [preset, change] = settings;
   const [result, set] = useState<Plan | string>();
   useEffect(() => {
     let alive = true;
@@ -61,11 +81,6 @@ export function PreciseExport({
       alive = false;
     };
   }, [p.edit, preset]);
-  const change = (v: Partial<Preset>) => {
-    const next = { ...preset, ...v };
-    localStorage.setItem(presetKey, JSON.stringify(next));
-    choose(next);
-  };
   const ready = typeof result === "object";
   return (
     <div className="stack tight precise">
@@ -128,7 +143,37 @@ export function PreciseExport({
             <option value="light">Lightweight</option>
           </select>
         </label>
+        <label>
+          Sound
+          <select
+            aria-label="Sound"
+            value={profileOf(preset.sound)}
+            onChange={(e) =>
+              change({
+                sound: soundProfiles.find(
+                  ([key]) => key === e.target.value,
+                )?.[2],
+              })
+            }
+          >
+            {soundProfiles.map(([key, name]) => (
+              <option key={key} value={key}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
+      {preset.sound && (
+        <small>
+          Precise movies and WAV use a loudness scan
+          {preset.sound.compress ? " and replace Studio compression" : ""}.
+          {preset.sound.denoise
+            ? " Noise reduction may soften sustained music."
+            : ""}{" "}
+          Your Studio mix stays unchanged.
+        </small>
+      )}
       <small aria-live="polite" className="plan">
         {result === undefined
           ? "Checking this browser's encoders…"
@@ -239,7 +284,24 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
                   ))}
                   <li>
                     {j.report.video} · {j.report.audio} sound
+                    {j.report.sound ? " · " + j.report.sound : ""}
                   </li>
+                  {j.report.loudness && (
+                    <li>
+                      {Number.isFinite(j.report.loudness.measured)
+                        ? "Loudness " +
+                          j.report.loudness.reached.toFixed(1) +
+                          " LUFS (was " +
+                          j.report.loudness.measured.toFixed(1) +
+                          "), sample peak " +
+                          j.report.loudness.peak.toFixed(1) +
+                          " dBFS, estimated before encoding." +
+                          (j.report.loudness.limited
+                            ? " Gain limited for sample peaks or the 24 dB boost cap."
+                            : "")
+                        : "No measurable loudness. Very short or quiet clips receive no boost."}
+                    </li>
+                  )}
                 </ul>
               </details>
               <button onClick={() => jobs.save(j.id)}>

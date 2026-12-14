@@ -6,7 +6,7 @@ import { Versions } from "./versionsPanel.tsx";
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
 import { Transcription } from "./transcription.tsx";
-import { PreciseExport, StillsExport } from "./exportJobs.tsx";
+import { PreciseExport, StillsExport, useExportPreset } from "./exportJobs.tsx";
 import { nativeExport } from "./nativeExport.ts";
 import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
@@ -97,6 +97,8 @@ function Export({
   archive: Project;
   close: () => void;
 }) {
+  const settings = useExportPreset();
+  const wavSound = nativeStudio ? undefined : settings[0].sound;
   const [progress, update] = useState<number>(),
     [format, choose] = useState("");
   const scope = useRef(new AbortController());
@@ -122,11 +124,22 @@ function Export({
           blob = new Blob([subtitles(p.edit.cues, f === "SRT")], {
             type: "text/plain",
           });
-        else if (original(p) && p.sources[0].mime.includes(f.toLowerCase()))
+        else if (
+          !(f === "WAV" && wavSound) &&
+          original(p) &&
+          p.sources[0].mime.includes(f.toLowerCase())
+        )
           blob = await playable(p.sources[0]);
         else if (nativeStudio && f === "MP4")
           blob = await nativeExport(p, scope.current.signal, update);
-        else blob = await render(p, f as Format, scope.current.signal, update);
+        else
+          blob = await render(
+            p,
+            f as Format,
+            scope.current.signal,
+            update,
+            f === "WAV" ? wavSound : undefined,
+          );
         if (!scope.current.signal.aborted) {
           download(blob, p.title + "." + f.toLowerCase());
           close();
@@ -164,10 +177,13 @@ function Export({
               ))}
             </div>
             <small>
-              WAV requires decodable audio. GIF is available for clips up to 30
-              seconds.
+              WAV requires decodable audio
+              {nativeStudio ? "" : " and uses the Sound choice below"}. GIF is
+              available for clips up to 30 seconds.
             </small>
-            {!nativeStudio && <PreciseExport p={p} started={close} />}
+            {!nativeStudio && (
+              <PreciseExport p={p} started={close} settings={settings} />
+            )}
             {!nativeStudio && <StillsExport p={p} />}
             {p.edit.cues.length > 0 && (
               <div className="row">
