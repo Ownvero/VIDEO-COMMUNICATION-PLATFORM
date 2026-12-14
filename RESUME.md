@@ -76,7 +76,7 @@ cd native/linux && go vet ./... && go test ./...
 ## Next work, in order
 
 1. Mac on Apple Silicon and Intel: run the ten native editor checks and the [Mac checklist](docs/macos.md). Decide whether to raise the five-minute native export limit with segmented AVFoundation rendering.
-2. Find the source of browser memory growth during long exports ([D-021](DEFECT_REGISTER.md)) and run a two-hour export.
+2. Find the source of the renderer's anonymous memory growth during long exports ([D-021](DEFECT_REGISTER.md): about 5 to 6 MiB per output minute, not live JS objects) with heap snapshots and Chromium memory tracing, then run a two-hour export.
 3. Linux recorder on GNOME and KDE with real hardware and a person at the picker ([D-023](DEFECT_REGISTER.md)).
 4. Remaining export formats: MP3 (needs an encoder decision: write one, or add a dependency), animated WebP or APNG, image sequences as background jobs. Resume a crashed export from its last frame.
 5. Windows (Graphics Capture), iOS (ReplayKit) and Android (MediaProjection) companions. These need their own hosts; none exists here.
