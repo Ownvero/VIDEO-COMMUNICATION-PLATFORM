@@ -249,6 +249,20 @@ export class CaptureQuality {
     const issues: string[] = [];
     const { audio } = m;
     if (t >= 5 && this.audio) {
+      // Startup silence is outside the span of the first and last packets.
+      // Compare against the first picture so a shifted container origin
+      // alone cannot cause a sync warning.
+      if (
+        this.video &&
+        audio.count &&
+        m.video.count &&
+        Math.abs(audio.first - m.video.first) > 500
+      )
+        issues.push(
+          audio.first > m.video.first
+            ? "The sound starts more than half a second after the picture. Check the beginning before sharing."
+            : "The picture starts more than half a second after the sound. Check the beginning before sharing.",
+        );
       if (audio.maxGap > 500 || (final && t - audio.last / 1000 > 1))
         issues.push(
           "There may be a gap in the recorded sound. Check your audio before sharing.",

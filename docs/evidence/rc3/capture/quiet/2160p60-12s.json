@@ -1,0 +1,108 @@
+{
+  "device": {
+    "platform": "linux 6.18.64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "memoryMiB": 18008,
+    "node": "v24.22.3",
+    "chromium": "160.0.8195.19"
+  },
+  "requested": {
+    "seconds": 12,
+    "height": 2160,
+    "fps": 60,
+    "recover": false,
+    "codec": "auto",
+    "software": false,
+    "probe": true
+  },
+  "timing": {
+    "loadMs": 178.7,
+    "recordingUiMs": 193.58,
+    "previewMs": 289.8,
+    "finalizeMs": 783.24,
+    "studioReplayDurationSeconds": 12.23
+  },
+  "recording": {
+    "sourceAudioMs": 11730.666666666666,
+    "requests": 583,
+    "missed": 154,
+    "elapsedMs": 12297.5,
+    "savedStatus": " · VP9 · 39.5 fps saved",
+    "warning": "Fewer frames than requested. If the picture is moving, close other apps.",
+    "totalVideoFrames": 579,
+    "droppedVideoFrames": 25,
+    "finalWarning": "Saved 36.5 fps on average. Still screens can produce fewer frames. Review motion before sharing. "
+  },
+  "saved": {
+    "trailingBytes": 0,
+    "mime": "video/webm;codecs=vp9,opus",
+    "width": 3840,
+    "height": 2160,
+    "seconds": 12.233,
+    "chunks": 13,
+    "bytes": 2556165,
+    "storedBytes": 2556165,
+    "video": {
+      "type": 1,
+      "count": 447,
+      "first": 0,
+      "last": 11851
+    },
+    "audio": {
+      "type": 2,
+      "count": 195,
+      "first": 292,
+      "last": 12145
+    },
+    "endpointDeltaMs": -2
+  },
+  "archive": {
+    "streams": [
+      {
+        "codec_name": "vp9",
+        "codec_type": "video",
+        "width": 3840,
+        "height": 2160,
+        "nb_read_packets": "447"
+      },
+      {
+        "codec_name": "opus",
+        "codec_type": "audio",
+        "nb_read_packets": "195"
+      }
+    ],
+    "decoded": true,
+    "pulses": {
+      "periods": 11,
+      "paired": 11,
+      "unmatchedFlashes": 0,
+      "unmatchedTones": 0,
+      "missingFlash": 0,
+      "missingTone": 0,
+      "firstAudioMinusVideoMs": 3.52,
+      "lastAudioMinusVideoMs": 16.52,
+      "changeMs": 13,
+      "p95AbsoluteMs": 270.48,
+      "maxAbsoluteMs": 270.48
+    }
+  },
+  "resources": {
+    "samples": 3,
+    "chromiumCpuPercentOneCore": 330.25,
+    "peakSampledRssMiB": 2065.1,
+    "before": {
+      "freeMiB": 3143.19,
+      "quotaLeftMiB": 10240
+    },
+    "after": {
+      "freeMiB": 3139.81,
+      "quotaLeftMiB": 10240
+    }
+  },
+  "metrics": {
+    "encodedFps": 36.54,
+    "encodedKbps": 1671.65,
+    "previewDroppedPercent": 4.32,
+    "requestShortfallPercent": 23.33
+  }
+}

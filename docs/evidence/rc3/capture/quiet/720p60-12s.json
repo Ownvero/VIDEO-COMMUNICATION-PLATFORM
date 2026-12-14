@@ -1,0 +1,106 @@
+{
+  "device": {
+    "platform": "linux 6.18.64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "memoryMiB": 18008,
+    "node": "v24.22.3",
+    "chromium": "160.0.8195.19"
+  },
+  "requested": {
+    "seconds": 12,
+    "height": 720,
+    "fps": 60,
+    "recover": false,
+    "codec": "auto",
+    "software": false,
+    "probe": true
+  },
+  "timing": {
+    "loadMs": 159.18,
+    "recordingUiMs": 163.53,
+    "previewMs": 196.5,
+    "finalizeMs": 482.43,
+    "studioReplayDurationSeconds": 12.03
+  },
+  "recording": {
+    "sourceAudioMs": 11197.333333333332,
+    "requests": 688,
+    "missed": 35,
+    "elapsedMs": 12053,
+    "savedStatus": " · VP9 · 58.1 fps saved",
+    "totalVideoFrames": 686,
+    "droppedVideoFrames": 11
+  },
+  "saved": {
+    "trailingBytes": 0,
+    "mime": "video/webm;codecs=vp9,opus",
+    "width": 1280,
+    "height": 720,
+    "seconds": 12.0333,
+    "chunks": 12,
+    "bytes": 1617562,
+    "storedBytes": 1617562,
+    "video": {
+      "type": 1,
+      "count": 688,
+      "first": 0,
+      "last": 12019
+    },
+    "audio": {
+      "type": 2,
+      "count": 186,
+      "first": 880,
+      "last": 11987
+    },
+    "endpointDeltaMs": 912
+  },
+  "archive": {
+    "streams": [
+      {
+        "codec_name": "vp9",
+        "codec_type": "video",
+        "width": 1280,
+        "height": 720,
+        "nb_read_packets": "688"
+      },
+      {
+        "codec_name": "opus",
+        "codec_type": "audio",
+        "nb_read_packets": "186"
+      }
+    ],
+    "decoded": true,
+    "pulses": {
+      "periods": 11,
+      "paired": 10,
+      "unmatchedFlashes": 0,
+      "unmatchedTones": 0,
+      "missingFlash": 1,
+      "missingTone": 1,
+      "firstAudioMinusVideoMs": 33.52,
+      "lastAudioMinusVideoMs": 39.52,
+      "changeMs": 6,
+      "p95AbsoluteMs": 49.48,
+      "maxAbsoluteMs": 49.48
+    }
+  },
+  "resources": {
+    "samples": 3,
+    "chromiumCpuPercentOneCore": 109.52,
+    "peakSampledRssMiB": 1262.61,
+    "before": {
+      "freeMiB": 3143.2,
+      "quotaLeftMiB": 10240
+    },
+    "after": {
+      "freeMiB": 3140.88,
+      "quotaLeftMiB": 10240
+    }
+  },
+  "metrics": {
+    "encodedFps": 57.17,
+    "encodedKbps": 1075.39,
+    "previewDroppedPercent": 1.6,
+    "requestShortfallPercent": 0
+  }
+}

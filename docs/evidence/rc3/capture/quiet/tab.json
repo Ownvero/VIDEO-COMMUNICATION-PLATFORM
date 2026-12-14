@@ -1,0 +1,63 @@
+{
+  "chromium": "160.0.8195.19",
+  "muted": false,
+  "requested": {
+    "height": 720,
+    "fps": 30,
+    "seconds": 10
+  },
+  "input": {
+    "displaySurface": "browser",
+    "width": 1280,
+    "height": 720,
+    "frameRate": 30,
+    "audioTracks": 1
+  },
+  "quality": " · VP9 · 30.3 fps saved",
+  "message": null,
+  "duration": 10.213099,
+  "saved": {
+    "bytes": 644897,
+    "chunks": 10,
+    "sha256": "352795b105c51fcf82528c0b011fc2825d8a00ffb365c12f2c7e642470d44dc2"
+  },
+  "archiveMatches": true,
+  "decoded": true,
+  "streams": [
+    {
+      "index": 0,
+      "codec_name": "vp9",
+      "codec_type": "video",
+      "width": 1280,
+      "height": 720,
+      "nb_read_packets": "298"
+    },
+    {
+      "index": 1,
+      "codec_name": "opus",
+      "codec_type": "audio",
+      "nb_read_packets": "169"
+    }
+  ],
+  "encodedFps": 29.18,
+  "audioGapMs": 60,
+  "pulses": {
+    "periods": 9,
+    "paired": 9,
+    "unmatchedFlashes": 0,
+    "unmatchedTones": 1,
+    "missingFlash": 0,
+    "missingTone": 0,
+    "firstAudioMinusVideoMs": 29.25,
+    "lastAudioMinusVideoMs": 91.56,
+    "changeMs": 62.31,
+    "p95AbsoluteMs": 93.83,
+    "maxAbsoluteMs": 93.83
+  },
+  "issues": [
+    "Below 99% of nominal fps",
+    "Missing or ambiguous pulse pairs",
+    "Peak pulse offset unmeasured or at least 50 ms",
+    "Pulse drift unmeasured or at least 50 ms"
+  ]
+}

@@ -278,3 +278,50 @@ test("Temporary audio clock jumps remain visible alongside frame loss when the e
   assert.match(health.warning(6, true), /sound and its timestamps/);
   assert.match(health.warning(6, true), /frozen picture/);
 });
+
+test("Delayed first audio packet is visible even when every subsequent timestamp agrees", async () => {
+  const both = element(0x1654ae6b, [
+    tracks.subarray(5),
+    element(0xae, hex("d781038381028686415f4f505553")),
+  ]);
+  for (const delay of [-501, -500, 0, 500, 501, 911]) {
+    const quality = new CaptureQuality(
+      {
+        getVideoTracks: () => [{ getSettings: () => ({ frameRate: 8 }) }],
+        getAudioTracks: () => [{}],
+      },
+      "video/webm;codecs=vp8,opus",
+      8,
+    );
+    // Non-zero cluster clock tests a common shifted time origin as well.
+    const packets = Array.from({ length: 300 }, (_, i) => {
+      const at = delay + i * 20;
+      return element(0xa3, [
+        Uint8Array.of(0x83, at >> 8, at & 255, 0x80),
+        hex("f8fffe"),
+      ]);
+    });
+    await quality.saved(
+      new Blob([
+        ...segment,
+        info,
+        both,
+        ...cluster,
+        hex("e78203e8"),
+        finite.subarray(275, 564),
+        ...packets,
+      ]),
+      7,
+    );
+    assert.equal(quality.monitor.audioClockDeltaMs, 0);
+    assert.equal(
+      quality.monitor.audio.first - quality.monitor.video.first,
+      delay,
+    );
+    for (const final of [false, true]) {
+      const message = quality.warning(7, final);
+      assert.equal(message.includes("sound starts"), delay > 500);
+      assert.equal(message.includes("picture starts"), delay < -500);
+    }
+  }
+});

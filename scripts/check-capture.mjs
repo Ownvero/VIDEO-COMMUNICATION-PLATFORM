@@ -55,6 +55,10 @@ export function checkCapture(report) {
     )
       fail("Missing " + track + " tail");
   }
+  // Recovery can lose a final fragment. That allowance must never hide
+  // a missing beginning, even in an otherwise decodable short project.
+  if (Math.abs(s.audio.first - s.video.first) > 500)
+    fail("Audio and picture start more than 500 ms apart");
   const integrity = issues.length === 0;
   if (q.recover)
     return { scope: "interrupted recovery", integrity, cadence: null, issues };

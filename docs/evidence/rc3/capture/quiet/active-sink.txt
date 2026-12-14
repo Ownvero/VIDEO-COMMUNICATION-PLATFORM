@@ -1,0 +1,6 @@
+src/captureQuality.ts 126ms
+tests/webm-monitor.mjs 47ms
+0	ownvero	module-null-sink.c	s16le 2ch 48000Hz	IDLE
+	Name: ownvero
+	Latency: 1769 usec, configured 2500 usec
+{"file":"active-sink-720p30-12s.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Below 99% of nominal fps"]}

@@ -1,0 +1,28 @@
+✔ a decodable recording can still fail the motion and pulse checks (7.440647ms)
+✔ recovery reports verify playback without certifying frame rate (2.3131ms)
+✔ missing measurements cannot grant capture qualification (3.676372ms)
+✔ check picture counts against both the requested and actual recording times (5.118232ms)
+✔ an interrupted tail allowance cannot hide missing audio at the start (1.99416ms)
+✔ Automatic recording honours smooth, power-efficient hints and falls back to supported WebM (4.63259ms)
+✔ Bitrate follows the actual camera and scales from 720p30 to UHD60 (0.228043ms)
+✔ Rate changes retain capture source constraints and reject ignored limits (0.819984ms)
+✔ Decoded pulse comparison reports unmatched events, drift and signed offsets (0.334303ms)
+✔ Calibration suggests a lower pixel budget only when one is available (0.231438ms)
+✔ Live WebM block counting survives every byte boundary and matches one-pass parsing (34.840434ms)
+✔ Trimming live audio never cuts a group or counts an incomplete packet (20.664745ms)
+✔ Invalid, indexed, finite and laced inputs are never declared safe to trim (4.736677ms)
+✔ Sustained encoder pressure reduces rate only when delivered frames outrun saved packets (2.488314ms)
+✔ An unsupported container disables the counter without discarding the recording (0.331349ms)
+✔ Firefox's empty index and zero duration allow live counts without authorising recovery edits (0.348484ms)
+✔ Opus timing counts only whole packets and flags cumulative losses even with no large gap (14.47473ms)
+✔ A 28 fps take requested at 30 warns at completion even without input counters (1.230662ms)
+✔ Temporary audio clock jumps remain visible alongside frame loss when the endpoint offset cancels (2.374863ms)
+✔ Delayed first audio packet is visible even when every subsequent timestamp agrees (10.884929ms)
+ℹ tests 20
+ℹ suites 0
+ℹ pass 20
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 286.049237

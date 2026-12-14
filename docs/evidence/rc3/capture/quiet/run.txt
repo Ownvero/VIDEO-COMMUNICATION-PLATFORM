@@ -1,0 +1,84 @@
+Starting /tmp/rc3-profiles/720p30-600s.json Mon Dec 14 12:21:13 UTC 2026
+Synthetic capture 31 / 600 s
+Synthetic capture 61 / 600 s
+Synthetic capture 91 / 600 s
+Synthetic capture 122 / 600 s
+Synthetic capture 152 / 600 s
+Synthetic capture 182 / 600 s
+Synthetic capture 212 / 600 s
+Synthetic capture 243 / 600 s
+Synthetic capture 273 / 600 s
+Synthetic capture 303 / 600 s
+Synthetic capture 333 / 600 s
+Synthetic capture 363 / 600 s
+Synthetic capture 394 / 600 s
+Synthetic capture 424 / 600 s
+Synthetic capture 454 / 600 s
+Synthetic capture 484 / 600 s
+Synthetic capture 515 / 600 s
+Synthetic capture 545 / 600 s
+Synthetic capture 575 / 600 s
+Capture status 0
+{"file":"720p30-600s.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Peak pulse offset unmeasured or at least 50 ms"]}
+Starting /tmp/rc3-profiles/720p30-12s.json Mon Dec 14 12:31:31 UTC 2026
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Missing tail of recorded audio or video
+    at measure (file:///tmp/rc3-film2/scripts/soak.mjs:611:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async file:///tmp/rc3-film2/scripts/soak.mjs:639:3 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v24.22.3
+Capture status 1
+{"file":"720p30-12s.json","scope":"synthetic capture","integrity":false,"cadence":false,"issues":["Missing audio tail","Source missed at least 1% of deadlines","At least 1% of requested frames missing","Below 99% of nominal fps","Missing or ambiguous decoded pulse pairs","Peak pulse offset unmeasured or at least 50 ms"]}
+Starting /tmp/rc3-profiles/720p60-12s.json Mon Dec 14 12:31:47 UTC 2026
+Capture status 0
+{"file":"720p60-12s.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Below 99% of nominal fps","Missing or ambiguous decoded pulse pairs"]}
+Starting /tmp/rc3-profiles/1080p30-12s.json Mon Dec 14 12:32:03 UTC 2026
+Capture status 0
+{"file":"1080p30-12s.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Missing or ambiguous decoded pulse pairs","Peak pulse offset unmeasured or at least 50 ms"]}
+Starting /tmp/rc3-profiles/1080p60-12s.json Mon Dec 14 12:32:19 UTC 2026
+Capture status 0
+{"file":"1080p60-12s.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Below 99% of nominal fps","Missing or ambiguous decoded pulse pairs"]}
+Starting /tmp/rc3-profiles/2160p30-12s.json Mon Dec 14 12:32:36 UTC 2026
+Capture status 0
+{"file":"2160p30-12s.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Below 99% of nominal fps","Peak pulse offset unmeasured or at least 50 ms"]}
+Starting /tmp/rc3-profiles/2160p60-12s.json Mon Dec 14 12:32:53 UTC 2026
+Capture status 0
+{"file":"2160p60-12s.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","At least 1% of requested frames missing","Below 99% of nominal fps","Peak pulse offset unmeasured or at least 50 ms"]}
+Starting /tmp/rc3-profiles/720p30-12s--recover.json Mon Dec 14 12:33:12 UTC 2026
+Capture status 0
+{"file":"720p30-12s--recover.json","scope":"interrupted recovery","integrity":true,"cadence":null,"issues":[]}
+Selected {
+  displaySurface: 'browser',
+  width: 1280,
+  height: 720,
+  frameRate: 30,
+  audioTracks: 1
+}
+Streams [
+  {
+    index: 0,
+    codec_name: 'vp9',
+    codec_type: 'video',
+    width: 1280,
+    height: 720,
+    nb_read_packets: '298'
+  },
+  {
+    index: 1,
+    codec_name: 'opus',
+    codec_type: 'audio',
+    nb_read_packets: '169'
+  }
+]
+Tab exit 2

@@ -69,3 +69,18 @@ test("check picture counts against both the requested and actual recording times
   assert.equal(short.integrity, true);
   assert.match(short.issues.join(", "), /nominal fps/);
 });
+
+test("an interrupted tail allowance cannot hide missing audio at the start", async () => {
+  for (const name of ["720p30--recover", "720p30"]) {
+    const report = await trial(name);
+    const { audio, video } = report.saved;
+    const span = audio.last - audio.first;
+    for (const offset of [500, 501, 911]) {
+      audio.first = video.first + offset;
+      audio.last = audio.first + span;
+      const result = checkCapture(report);
+      assert.equal(result.integrity, offset === 500);
+      if (offset > 500) assert.match(result.issues.join(", "), /start more/);
+    }
+  }
+});
