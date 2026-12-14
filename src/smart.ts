@@ -111,7 +111,12 @@ export function chooseMoves(candidates: Interest[], edit: Edit) {
   }
   return selected.sort((a, b) => a.time - b.time);
 }
-export function chooseGaps(gaps: Gap[], edit: Edit, moves: Interest[]) {
+export function chooseGaps(
+  gaps: Gap[],
+  edit: Edit,
+  moves: Interest[],
+  scenes: number[] = [],
+) {
   const total = duration(edit.clips);
   const candidates: Gap[] = [];
   let saved = 0;
@@ -121,7 +126,14 @@ export function chooseGaps(gaps: Gap[], edit: Edit, moves: Interest[]) {
       end = gap.end - 0.14;
     if (end - start < 0.65 || end - start > 25 || start < 0 || end >= total)
       continue;
+    const { clip, at } = locate(edit.clips, start);
+    const finish = at + end - start;
+    const focus = clip.focus ?? [];
     if (
+      finish > clip.end ||
+      (focus.length && at <= focus.at(-1)!.at && finish >= focus[0].at) ||
+      scenes.some((t) => t >= start && t <= end) ||
+      candidates.some((g) => g.start < end && g.end > start) ||
       edit.cues.some((c) => c.start < end && c.end > start) ||
       (edit.chapters || []).some((c) => c.time >= start && c.time <= end) ||
       moves.some((m) => m.time > start - 0.35 && m.time < end + 0.35)

@@ -8,15 +8,73 @@ import {
   type Gap,
   type Findings,
 } from "./smart.ts";
-import { decoded, type Deck } from "./render.ts";
-import { seek } from "./store.ts";
+import { decoded, sampleFrame, type Deck } from "./render.ts";
+import { media } from "./store.ts";
+import { audioIndex } from "./demux.ts";
+import { StreamReader, smallSource, type PcmReader } from "./pcm.ts";
+import { trackPeaks, peaksPerSecond } from "./smartPeaks.ts";
 import { audioInputs } from "./mixer.ts";
+
+function large(source: Source) {
+  return (
+    source.duration > smallSource.seconds || source.bytes > smallSource.bytes
+  );
+}
+
+async function analysisReader(source: Source): Promise<PcmReader> {
+  if (!large(source)) {
+    const audio = await decoded(source);
+    return {
+      rate: audio.sampleRate,
+      heavy: true,
+      async read(first, count) {
+        return Array.from({ length: audio.numberOfChannels }, (_, i) =>
+          audio.getChannelData(i).subarray(first, first + count),
+        );
+      },
+      close() {},
+    };
+  }
+  const blob = await media(source);
+  const index = await audioIndex(blob, source.mime);
+  if (!globalThis.AudioDecoder || ![1, 2].includes(index.channels))
+    throw Error(
+      "Long pause analysis needs a streaming mono or stereo decoder.",
+    );
+  return new StreamReader(blob, index, index.sampleRate);
+}
 
 // Both the inspector and Smart edit analyse the same source-clock windows.
 // Check every channel conservatively, even if a track is currently muted.
-export async function silenceReader(p: Project, source: Source) {
+export async function silenceReader(
+  p: Project,
+  source: Source,
+  signal?: AbortSignal,
+  progress?: (n: number) => void,
+) {
   const inputs = audioInputs(p, source);
   if (!inputs.length) return;
+  if (inputs.some(({ source }) => large(source))) {
+    // Decode linked tracks sequentially and retain peaks only. Never sum
+    // channels, since a phase cancellation can otherwise erase speech.
+    const peaks: Float32Array[] = [];
+    const ranges = p.edit.clips.filter((c) => c.source === source.id);
+    for (const [i, { source, delay }] of inputs.entries()) {
+      signal?.throwIfAborted();
+      peaks.push(
+        await trackPeaks(
+          await analysisReader(source),
+          source.duration,
+          delay,
+          signal,
+          (n) => progress?.((i + n) / inputs.length),
+          ranges,
+        ),
+      );
+    }
+    return (start: number, end: number) =>
+      quietSpans(peaks, peaksPerSecond, start, end);
+  }
   const buffers = await Promise.all(
     inputs.map(({ source }) => decoded(source)),
   );
@@ -63,9 +121,7 @@ export async function inspectTimeline(
       { clip, at } = locate(edit.clips, t);
     const v = deck.get(clip.source)!;
     if (v.videoWidth) {
-      await seek(v, at);
-      signal.throwIfAborted();
-      ctx.drawImage(v, 0, 0, w, h);
+      await sampleFrame(v, at, ctx, signal);
       const now = ctx.getImageData(0, 0, w, h).data;
       if (previous && last === clip.id) {
         const hit = compareFrames(previous, now, w, h, edit.layout.masks);
@@ -82,7 +138,9 @@ export async function inspectTimeline(
   for (const [i, id] of ids.entries()) {
     signal.throwIfAborted();
     try {
-      const gapsFor = await silenceReader(p, source(id));
+      const gapsFor = await silenceReader(p, source(id), signal, (n) =>
+        progress(0.68 + (0.32 * (i + n)) / ids.length),
+      );
       if (!gapsFor) continue;
       hasAudio = true;
       let offset = 0;
@@ -99,6 +157,7 @@ export async function inspectTimeline(
         offset += c.end - c.start;
       }
     } catch {
+      signal.throwIfAborted();
       limited = true;
     }
     progress(0.68 + (0.32 * (i + 1)) / ids.length);
@@ -112,6 +171,7 @@ export async function inspectTimeline(
       gaps.sort((a, b) => a.start - b.start),
       edit,
       moves,
+      scenes,
     ),
     hasAudio,
     frames,

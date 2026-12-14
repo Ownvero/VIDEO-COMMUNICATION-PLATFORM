@@ -427,11 +427,17 @@ export function quietSpans(
       result.push({ start: start + 0.08, end: at - 0.08 });
     start = -1;
   };
+  // Correct sub-sample float error at exact bin edges (4.14 * 50 is
+  // 206.99999999999997). Otherwise a full 20 ms window can disappear.
   const limit = Math.min(
-    Math.floor(to * rate),
+    Math.floor(to * rate + 1e-7),
     ...channels.map((a, i) => a.length + (delays[i] ?? 0)),
   );
-  for (let i = Math.ceil(from * rate); i + stride <= limit; i += stride) {
+  for (
+    let i = Math.ceil(from * rate - 1e-7);
+    i + stride <= limit;
+    i += stride
+  ) {
     const quiet = channels.every((samples, channel) => {
       const from = i - (delays[channel] ?? 0);
       for (let k = Math.max(0, from); k < from + stride; k++)
