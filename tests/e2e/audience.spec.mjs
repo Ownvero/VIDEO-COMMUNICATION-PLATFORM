@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { config, randomId } from "../../server/auth.mjs";
 import { start } from "../../server/index.mjs";
 
@@ -190,5 +190,125 @@ test("a workspace video requires a team session before playback and remains abse
     await closed;
     await server.closedDatabase;
     await rm(data, { recursive: true, force: true });
+  }
+});
+
+test("resume a multi-part upload, protect a completed link on conflict and release staged data", async ({
+  page,
+}) => {
+  const boundary = 4 * 1024 * 1024;
+  const movie = await readFile("public/walkthrough.webm");
+  expect(movie.length).toBeGreaterThan(boundary);
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles("public/walkthrough.webm");
+  await click(page, "Share");
+  const paused = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const published = Promise.withResolvers(),
+    close = Promise.withResolvers();
+  let token;
+  try {
+    await page.route("**/api/uploads/*", async (route) => {
+      const req = route.request();
+      if (
+        req.method() === "PATCH" &&
+        Number(req.headers()["upload-offset"]) === boundary
+      ) {
+        paused.resolve();
+        await release.promise;
+        await route.abort().catch(() => {});
+      } else await route.continue();
+    });
+    await click(page, "Publish link");
+    await paused.promise;
+    await click(page, "Stop and close");
+    release.resolve();
+    await page.unroute("**/api/uploads/*");
+    // Drop the response after the real server has committed publication.
+    await page.route(
+      "**/api/uploads/*/complete",
+      async (route) => {
+        const completed = await route.fetch();
+        published.resolve(await completed.json());
+        await close.promise;
+        await route.abort().catch(() => {});
+      },
+      { times: 1 },
+    );
+    await page.reload();
+    await page.locator("article .open").click();
+    await click(page, "Share");
+    await click(page, "Resume upload");
+    ({ token } = await published.promise);
+    expect(token).toMatch(/^[\w-]{32}$/);
+    await click(page, "Close and check later");
+    close.resolve();
+    await click(page, "Share");
+    page.once("dialog", (dialog) => dialog.accept());
+    await click(page, "Discard upload");
+    await expect(
+      page.getByText(/server is busy or this video has already published/),
+    ).toBeVisible();
+    await click(page, "Resume upload");
+    await expect(page.getByLabel("Share URL")).toHaveValue(
+      new RegExp("/s/" + token + "$"),
+    );
+    const media = await page.request.get("/api/shares/" + token + "/media");
+    expect(media.status()).toBe(200);
+    expect((await media.body()).equals(movie)).toBe(true);
+    const count = await page.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const req = indexedDB.open("ownvero");
+        req.onsuccess = () => resolve(req.result);
+      });
+      return new Promise((resolve) => {
+        const req = db.transaction("uploads").objectStore("uploads").count();
+        req.onsuccess = () => resolve(req.result);
+      });
+    });
+    expect(count).toBe(0);
+  } finally {
+    release.resolve();
+    close.resolve();
+    if (token) await page.request.delete("/api/shares/" + token, { headers });
+  }
+});
+
+test("publish an edited cut with playable output when MediaRecorder is unavailable", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "MediaRecorder", {
+      value: undefined,
+      configurable: true,
+    }),
+  );
+  let token;
+  try {
+    await page.goto("/");
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles("tests/native-fixture.mp4");
+    await page.getByLabel("Text overlay").fill("Rendered draft");
+    await click(page, "Share");
+    await click(page, "Publish link");
+    const url = await page.getByLabel("Share URL").inputValue();
+    token = url.split("/").pop();
+    const media = await page.request.get("/api/shares/" + token + "/media");
+    expect(media.status()).toBe(200);
+    expect(media.headers()["content-type"]).toBe("video/mp4");
+    expect(
+      (await media.body()).equals(await readFile("tests/native-fixture.mp4")),
+    ).toBe(false);
+    await page.goto(url);
+    await expect
+      .poll(() => page.locator("video").evaluate((v) => v.readyState))
+      .toBeGreaterThanOrEqual(2);
+  } finally {
+    if (token) await page.request.delete("/api/shares/" + token, { headers });
   }
 });
