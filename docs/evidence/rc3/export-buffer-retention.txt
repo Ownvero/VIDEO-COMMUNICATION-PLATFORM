@@ -1,0 +1,31 @@
+Run this command from each revision root (b1f1941 and the candidate).
+
+node --expose-gc --input-type=module <<'EOF'
+import { createHash } from "node:crypto";
+import { openSink } from "./src/sink.ts";
+const snap = async () => {
+  for (let i = 0; i < 3; i++) {
+    globalThis.gc();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  const { heapUsed, arrayBuffers } = process.memoryUsage();
+  return { heapUsed, arrayBuffers };
+};
+const sink = await openSink("no-opfs", false);
+const start = await snap();
+for (let i = 0; i < 266400; i++) {
+  const packet = new Uint8Array(256);
+  packet[0] = i & 255;
+  sink.write(packet.subarray(0, 24));
+}
+const full = await snap();
+const output = await sink.finish();
+const hash = createHash("sha256").update(new Uint8Array(await output.arrayBuffer())).digest("hex");
+console.log(JSON.stringify({node:process.version,start,full,bytes:output.size,sha256:hash}));
+EOF
+
+Measured results, SHA-256 of the tested module followed by the Node result
+c095a25009f22b7c7d8a1812034bdd2551a8d21a372d7941137b5ad7e1f877f9  src/sink.ts
+{"node":"v24.22.3","start":{"heapUsed":8766544,"arrayBuffers":143635},"full":{"heapUsed":65149656,"arrayBuffers":68342035},"bytes":6393600,"sha256":"a71133ee9e5da47b5c135746cded768e97ad8bb209224b279d6db31f1cec7363"}
+52c0af779c5c134f6e871507a5217a0680800c0e85af3ed1fb0f93a9c69f4b54  src/sink.ts
+{"node":"v24.22.3","start":{"heapUsed":8768464,"arrayBuffers":143635},"full":{"heapUsed":8787864,"arrayBuffers":6697235},"bytes":6393600,"sha256":"a71133ee9e5da47b5c135746cded768e97ad8bb209224b279d6db31f1cec7363"}

@@ -72,3 +72,54 @@ test("memory peaks retain the full breakdown even between trend samples", () => 
   );
   assert.equal(row.memory.series[1].backing, 5);
 });
+
+test("diskless export owns only the written bytes, across tiny packets and oversized slices", async () => {
+  const { openSink } = await import("../src/sink.ts");
+  const sink = await openSink("no-disk", false);
+  assert.equal(sink.disk, false);
+  const page = 256 * 1024;
+  const scratch = new Uint8Array(page * 3 + 17);
+  const expected = new Uint8Array(3 * page + 11);
+  const tiny = scratch.subarray(5, 8);
+  for (let i = 0; i < page + 2; i += tiny.length) {
+    tiny.fill(i & 255);
+    sink.write(tiny);
+    expected.set(tiny, i);
+  }
+  const remaining = scratch.subarray(2, 2 + expected.length - sink.size);
+  remaining.fill(63);
+  expected.set(remaining, sink.size);
+  sink.write(remaining);
+  scratch.fill(0);
+  assert.equal(sink.size, expected.length);
+  const blob = await sink.finish();
+  await sink.discard();
+  assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), expected);
+});
+
+test("diskless export handles empty and page-aligned outputs without padding", async () => {
+  const { openSink } = await import("../src/sink.ts");
+  for (const length of [0, 256 * 1024, 2 * 256 * 1024]) {
+    const sink = await openSink("aligned", false);
+    sink.write(new Uint8Array(length));
+    sink.write(new Uint8Array());
+    const blob = await sink.finish();
+    assert.equal(blob.size, length);
+    assert.equal(sink.size, length);
+  }
+});
+
+test("diskless export rejects excess bytes before storing any part of a packet", async () => {
+  const { openSink } = await import("../src/sink.ts");
+  const sink = await openSink("quota", false);
+  sink.write(Uint8Array.of(42));
+  assert.throws(
+    () => sink.write(new Uint8Array(128 * 1024 ** 2)),
+    /disk storage/,
+  );
+  assert.equal(sink.size, 1);
+  assert.deepEqual(
+    new Uint8Array(await (await sink.finish()).arrayBuffer()),
+    Uint8Array.of(42),
+  );
+});

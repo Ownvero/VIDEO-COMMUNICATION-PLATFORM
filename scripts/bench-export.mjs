@@ -605,6 +605,7 @@ try {
     syncPoints = [],
     wav = false,
     allowSilent = false,
+    diskless = false,
     extraTracks = null,
     expectedDuration = null,
   }) {
@@ -649,6 +650,7 @@ try {
           quality,
           wav,
           allowSilent,
+          diskless,
           trackKeys,
           expectedDuration,
         }) => {
@@ -715,6 +717,9 @@ try {
               },
               allowSilent: () => allowSilent,
               name: "bench-" + id,
+              sink: diskless
+                ? await window.OWN.sink.openSink("bench-" + id, false)
+                : undefined,
             },
           );
           await fetch(`/upload/${id}.${container}`, {
@@ -735,6 +740,7 @@ try {
           quality,
           wav,
           allowSilent,
+          diskless,
           trackKeys,
           expectedDuration,
         },
@@ -759,6 +765,13 @@ try {
           count > 0 && count < report.frames / 4,
           `${id}: ${count} ${kind} for ${report.frames} frames`,
         );
+    }
+    if (diskless) {
+      assert.equal(report.disk, false);
+      assert.ok(
+        report.bytes > 256 * 1024,
+        "Diskless test must cross a block boundary",
+      );
     }
     const cpuPct = round(cpuPercent(startSnap, endSnap), 1);
 
@@ -910,17 +923,25 @@ try {
     ["1080p", 1920, 1080],
     ["4k", 3840, 2160],
   ]) {
-    if (!want(name)) continue;
+    const diskless = name === "motion" && want("diskless");
+    if (!want(name) && !diskless) continue;
     const path = join(dir, name + ".webm");
     makeSegment(path, width, height, 30, 10, [1, 5, 9], name === "motion");
-    await runScenario({
-      id: "10s-" + name + "-mp4",
+    const scenario = {
       fixturePath: path,
       expectedDuration: 10,
       height,
       fps: 30,
       syncPoints: [1, 5, 9],
-    });
+    };
+    if (want(name))
+      await runScenario({ ...scenario, id: "10s-" + name + "-mp4" });
+    if (diskless)
+      await runScenario({
+        ...scenario,
+        id: "10s-motion-diskless-mp4",
+        diskless,
+      });
   }
 
   // --- 3. Multi-track (screen + camera + mic + system audio) ---

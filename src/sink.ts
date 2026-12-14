@@ -12,6 +12,7 @@ export type Sink = {
 };
 
 export const exportFolder = "exports";
+const blockSize = 256 * 1024;
 
 function memorySink(): Sink {
   const parts: Uint8Array<ArrayBuffer>[] = [];
@@ -26,12 +27,28 @@ function memorySink(): Sink {
         throw Error(
           "This export needs disk storage. Enable site storage or choose a smaller export.",
         );
-      parts.push(b);
-      size += b.byteLength;
+      // A packet view can pin an arbitrarily large backing buffer. Pack
+      // only its visible bytes into at most 512 owned blocks, even for a
+      // long low-bitrate recording with hundreds of thousands of packets.
+      for (let i = 0; i < b.byteLength;) {
+        const at = size % blockSize;
+        if (!at) parts.push(new Uint8Array(blockSize));
+        const n = Math.min(b.byteLength - i, blockSize - at);
+        parts[parts.length - 1].set(b.subarray(i, i + n), at);
+        i += n;
+        size += n;
+      }
     },
     async drain() {},
     async finish() {
-      return new Blob(parts);
+      const used = size % blockSize;
+      if (used && parts.length) {
+        const last = parts.length - 1;
+        parts[last] = parts[last].subarray(0, used);
+      }
+      const blob = new Blob(parts);
+      parts.length = 0;
+      return blob;
     },
     async discard() {
       parts.length = 0;
@@ -90,7 +107,6 @@ export async function openSink(name: string, preferDisk = true): Promise<Sink> {
     chain = Promise.resolve();
   // Coalesce small encoded packets. An hour of Opus at 20 ms per packet
   // otherwise needs 180,000 separate cross-process file writes for sound.
-  const blockSize = 256 * 1024;
   let block = new Uint8Array(blockSize),
     used = 0;
   const enqueue = (b: Uint8Array<ArrayBuffer>) => {
