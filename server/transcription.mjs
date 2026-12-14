@@ -279,12 +279,12 @@ function modelManager(options, env, dir, checkLocal) {
 
 export function localTranscription(options, env = process.env) {
   const cli = env.OWNVERO_WHISPER_CLI,
-    configuredModel = env.OWNVERO_WHISPER_MODEL,
+    // An explicit directory is exclusive. Never fall back to a custom
+    // path after failing to verify an operator-managed catalogue.
+    configuredModel = !env.OWNVERO_WHISPER_DIR && env.OWNVERO_WHISPER_MODEL,
     directory =
       env.OWNVERO_WHISPER_DIR ||
-      (!configuredModel && options.data
-        ? resolve(options.data, "models")
-        : null);
+      (options.data ? resolve(options.data, "models") : null);
   const language = env.OWNVERO_WHISPER_LANGUAGE || "auto";
   const inspect = modelLibrary(directory, language);
   const local =
@@ -308,29 +308,27 @@ export function localTranscription(options, env = process.env) {
     const configured =
       /^(auto|[a-z]{2,3})$/.test(language) &&
       (await ready(cli, constants.X_OK));
-    // A directory takes precedence so a failed digest cannot fall back to
-    // unverified weights. The original single-path deployment still works.
-    const models = !configured
-      ? []
-      : directory
-        ? await inspect()
-        : (await ready(configuredModel, constants.R_OK))
-          ? [{ id: undefined, path: configuredModel, language }]
-          : [];
+    // An existing single-path installation keeps its default. Names
+    // downloaded to the data directory can be selected alongside it.
+    const models = configured && directory ? await inspect() : [];
+    const named = models.length > 0;
+    const custom = configured && (await ready(configuredModel, constants.R_OK));
+    if (custom)
+      models.unshift({ id: "configured", path: configuredModel, language });
     if (req.method === "GET") {
       if (!models.length) return { available: false };
       return {
         available: true,
         language: models[0].language,
-        ...(directory
+        ...(named
           ? { models: models.map(({ id, language }) => ({ id, language })) }
           : {}),
       };
     }
     check(models.length, 503, "Local transcription is not configured.");
-    const selected = models.find(
-      ({ id }) => id === req.headers["x-ownvero-model"],
-    );
+    const choice =
+      req.headers["x-ownvero-model"] ?? (custom ? "configured" : undefined);
+    const selected = models.find(({ id }) => id === choice);
     check(
       selected,
       400,
@@ -363,7 +361,7 @@ export function localTranscription(options, env = process.env) {
       const audio = await bytes(req, "audio/wav", maxAudio);
       validateSpeechAudio(audio);
       check(user(), 401, "Sign in again to generate captions.");
-      if (selected.id)
+      if (selected.id !== "configured")
         check(
           (await verifiedModel(directory, selected.id)) === selected.path,
           409,

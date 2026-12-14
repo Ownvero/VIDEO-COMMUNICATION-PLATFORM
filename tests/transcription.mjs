@@ -99,12 +99,14 @@ async function launch(t) {
   writeFileSync(
     cli,
     `#!${process.execPath}
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 const arg=(name)=>process.argv[process.argv.indexOf(name)+1];
 const mode=readFileSync(arg("-m"),"utf8");
 const prefix=arg("-of"), cwd=process.cwd();
 if (process.env.PUBLISH_KEY || process.env.OWNVERO_WHISPER_CLI || !arg("-f").endsWith("audio.wav")) process.exit(3);
-writeFileSync(${JSON.stringify(marker)},JSON.stringify({cwd,language:arg("-l")}));
+const markerPath = ${JSON.stringify(marker)};
+writeFileSync(markerPath+".tmp",JSON.stringify({cwd,language:arg("-l")}));
+renameSync(markerPath+".tmp",markerPath);
 if(mode==="wait")setTimeout(()=>{},10000);
 else if(mode==="fail")process.exit(2);
 else if(mode==="score") {

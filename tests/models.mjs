@@ -462,3 +462,37 @@ if (process.env.TEST_MODEL?.endsWith("ggml-tiny.en.bin")) {
     assert.deepEqual(leftovers(models), []);
   });
 }
+
+if (process.env.TEST_MODEL?.endsWith("ggml-tiny.en.bin")) {
+  test("A configured custom path stays selectable alongside installed models in the default catalogue", async (t) => {
+    const dir = folder(t);
+    const { installModel } = await import("../server/whisperModels.mjs");
+    await installModel(dir, "tiny.en", process.env.TEST_MODEL);
+    const { dirname } = await import("node:path");
+    const svc = localTranscription(
+      { host: "127.0.0.1", data: dirname(dir) },
+      {
+        OWNVERO_WHISPER_CLI: process.execPath,
+        OWNVERO_WHISPER_MODEL: process.env.TEST_MODEL,
+      },
+    );
+    const req = {
+      method: "GET",
+      socket: { localAddress: "127.0.0.1", remoteAddress: "127.0.0.1" },
+    };
+    assert.deepEqual(await svc(req), {
+      available: true,
+      language: "auto",
+      models: [
+        { id: "configured", language: "auto" },
+        { id: "tiny.en", language: "en" },
+      ],
+    });
+    for (const headers of [{}, { "x-ownvero-model": "configured" }]) {
+      await assert.rejects(svc({ ...req, method: "POST", headers }), {
+        status: 403,
+        message: "Use the local Studio origin.",
+      });
+    }
+  });
+}

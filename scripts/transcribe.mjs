@@ -195,26 +195,35 @@ export async function transcribe(opts, signal) {
       await wavDuration(wav),
     );
     signal?.throwIfAborted();
-    const output = /\.json$/i.test(opts.out)
-      ? JSON.stringify(
-          reviewTrack(
-            cues,
-            await readDetails(detail, cues, signal, { cli: true }),
-          ),
-          null,
-          2,
-        ) + "\n"
+    const review = /\.json$/i.test(opts.out)
+      ? reviewTrack(
+          cues,
+          await readDetails(detail, cues, signal, { cli: true }),
+        )
+      : null;
+    const output = review
+      ? JSON.stringify(review, null, 2) + "\n"
       : subtitles(cues, /\.srt$/i.test(opts.out));
     signal?.throwIfAborted();
     await writeFile(opts.out, output, {
       flag: "wx",
       mode: 0o600,
     });
-    return cues.length;
+    return review
+      ? {
+          count: review.cues.length,
+          language: review.language,
+          uncertain: review.cues.filter((c) => c.confidence < lowConfidence)
+            .length,
+        }
+      : cues.length;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+// Match Studio’s cue threshold. Word-level warnings remain separate.
+export const lowConfidence = 0.6;
 
 if (import.meta.main) {
   const stop = new AbortController();
@@ -223,13 +232,24 @@ if (import.meta.main) {
   try {
     const opts = options(process.argv.slice(2));
     if (!opts) console.log(usage);
-    else
-      console.log(
-        "Wrote",
-        await transcribe(opts, stop.signal),
-        "cues to",
-        opts.out,
-      );
+    else {
+      const result = await transcribe(opts, stop.signal);
+      if (typeof result === "number")
+        console.log("Wrote", result, "cues to", opts.out);
+      else
+        console.log(
+          "Wrote",
+          result.count,
+          "cues to",
+          opts.out +
+            (result.language ? " (language " + result.language + ")" : "") +
+            ". " +
+            result.uncertain +
+            " below " +
+            lowConfidence * 100 +
+            "% mean word confidence.",
+        );
+    }
   } catch (error) {
     console.error(
       error.code === "EEXIST"

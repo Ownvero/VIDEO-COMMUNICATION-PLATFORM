@@ -95,10 +95,22 @@ if (TEST_WHISPER && TEST_MODEL && TEST_SPEECH) {
     await assert.rejects(transcribe(opts), { code: "EEXIST" });
     assert.equal(await readFile(opts.out, "utf8"), raw);
     opts.out = join(directory, "track.json");
-    const jsonCount = await transcribe(opts);
+    const summary = await transcribe(opts);
     const track = JSON.parse(await readFile(opts.out, "utf8"));
     assert.equal(track.language, "en");
-    assert.equal(track.cues.length, jsonCount);
+    assert.equal(track.cues.length, summary.count);
+    assert.equal(summary.language, track.language);
+    assert.equal(
+      summary.uncertain,
+      track.cues.filter((c) => c.confidence < 0.6).length,
+    );
+    assert.ok(
+      track.cues.every(
+        (c) =>
+          c.confidence === undefined ||
+          (c.confidence >= 0 && c.confidence <= 1),
+      ),
+    );
     assert.ok(
       track.cues.some((c) =>
         c.words?.some(
