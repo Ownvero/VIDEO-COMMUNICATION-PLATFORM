@@ -869,16 +869,22 @@ export function Studio({
   initial,
   back,
   smart = false,
+  initialTime = 0,
 }: {
   initial: Project;
   smart?: boolean;
+  initialTime?: number;
   back: () => void;
 }) {
   const [stored, set] = useState(initial),
     [relink, chooseSource] = useState<Source>(),
     [history, past] = useState<Edit[]>([]),
     [future, ahead] = useState<Edit[]>([]);
-  const [time, clock] = useState(0),
+  const [time, clock] = useState(() =>
+      Number.isFinite(initialTime)
+        ? Math.max(0, Math.min(duration(initial.edit.clips), initialTime))
+        : 0,
+    ),
     [isPlaying, playing] = useState(false),
     [snap, magnet] = useState(true),
     [tool, draw] = useState<Tool>(""),
