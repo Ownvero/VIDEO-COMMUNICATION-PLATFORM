@@ -2,7 +2,7 @@ import "./styles.css";
 import { createRoot } from "react-dom/client";
 import { ExportJobs } from "./exportJobs.tsx";
 import { nativeStudio } from "./runtime.ts";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -61,6 +61,7 @@ import {
 } from "./store.ts";
 import type { Pending, Folder as Collection } from "./store.ts";
 import { bytes, duration, fmt, project, id } from "./model.ts";
+import { librarySearch, type Hit } from "./librarySearch.ts";
 import { lessons, practice, walkthrough } from "./lessons.ts";
 import "./workspace.css";
 const pages = [
@@ -83,6 +84,49 @@ const day = (t: number) =>
     day: "numeric",
     year: "numeric",
   });
+function Excerpt({ hit }: { hit: Hit }) {
+  return (
+    <span className="excerptText">
+      {hit.before}
+      <mark>{hit.match}</mark>
+      {hit.after}
+    </span>
+  );
+}
+
+function SearchHits({
+  hits,
+  open,
+}: {
+  hits: Hit[];
+  open: (at: number) => void;
+}) {
+  const [limit, show] = useState(3);
+  return (
+    <div className="searchHits">
+      {hits.slice(0, limit).map((hit, i) =>
+        hit.at === undefined ? (
+          <p key={i}>
+            <strong>{hit.kind}</strong> <Excerpt hit={hit} />
+          </p>
+        ) : (
+          <button key={i} onClick={() => open(hit.at!)}>
+            <span className="matchType">
+              {hit.kind} <time>{fmt(hit.at, true)}</time>
+            </span>
+            <Excerpt hit={hit} />
+          </button>
+        ),
+      )}
+      {hits.length > limit && (
+        <button className="text" onClick={() => show(limit + 10)}>
+          Show more matches ({hits.length - limit})
+        </button>
+      )}
+    </div>
+  );
+}
+
 function App() {
   const [tour, launch] = useState(false);
   const [projects, set] = useState<Project[]>([]),
@@ -90,6 +134,7 @@ function App() {
     [folders, setFolders] = useState<Collection[]>([]);
   const [page, go] = useState("Library"),
     [current, open] = useState<Project>(),
+    [startTime, seek] = useState(0),
     [list, view] = useState(localStorage.getItem("view") === "list"),
     [sort, order] = useState("Last edited");
   const [query, search] = useState(""),
@@ -105,14 +150,24 @@ function App() {
   // Focus and busy-state refreshes must not clear an import failure.
   const { error: refreshError, run: reload } = useEscapeError();
   const file = useRef<HTMLInputElement>(null),
-    palette = useRef<HTMLDivElement>(null);
+    palette = useRef<HTMLDivElement>(null),
+    searchInput = useRef<HTMLInputElement>(null);
+  function openAt(p: Project, at = 0) {
+    seek(at);
+    open(p);
+  }
+  function filter(value: string) {
+    // Never leave hidden rows selected after narrowing a bulk operation.
+    choose([]);
+    search(value);
+  }
   const active = projects.filter((p) => !p.trashed && !p.archived);
   const tags = [...new Set(active.flatMap((p) => p.tags))].sort();
   const folder = folders.find((f) => f.id === page);
   const library = page === "Library",
     inBin = page === "Bin",
     examples = page === "Practice projects";
-  const selected = projects.filter((p) => selection.includes(p.id));
+
   const shares = page === "Shared links";
   function clear() {
     choose([]);
@@ -147,7 +202,24 @@ function App() {
     if (current || busy) return;
     refresh();
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector("dialog[open],.activeCapture")) return;
+      if (
+        e.isComposing ||
+        document.querySelector("dialog[open],.activeCapture")
+      )
+        return;
+      if (
+        e.key === "/" &&
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !(e.target as HTMLElement)?.closest?.(
+          "input,select,textarea,[contenteditable]",
+        ) &&
+        searchInput.current
+      ) {
+        e.preventDefault();
+        searchInput.current.focus();
+        searchInput.current.select();
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         command();
@@ -287,55 +359,80 @@ function App() {
       refresh();
     });
   }
-  const filtered = projects
-    .filter(
-      (p) =>
-        (inBin
-          ? p.trashed
-          : !p.trashed && !!p.archived === (page === "Archive")) &&
-        (!folder || p.folder === page) &&
-        (page !== "Starred" || p.favorite) &&
-        (!page.startsWith("#") || p.tags.includes(page.slice(1))) &&
-        [
-          p.title,
-          p.notes,
-          ...p.tags,
-          ...p.edit.cues.map((c) => c.text),
-          ...(p.edit.chapters ?? []).flatMap((c) => [c.title, c.detail || ""]),
-        ]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.toLowerCase()),
-    )
-    .sort((a, b) =>
-      sort === "Last edited"
-        ? b.updated - a.updated
-        : sort === "Name"
-          ? a.title.localeCompare(b.title)
-          : duration(b.edit.clips) - duration(a.edit.clips),
-    );
+  const scoped = useMemo(
+    () =>
+      projects
+        .filter(
+          (p) =>
+            (inBin
+              ? p.trashed
+              : !p.trashed && !!p.archived === (page === "Archive")) &&
+            (!folder || p.folder === page) &&
+            (page !== "Starred" || p.favorite) &&
+            (!page.startsWith("#") || p.tags.includes(page.slice(1))),
+        )
+        .sort((a, b) =>
+          sort === "Last edited"
+            ? b.updated - a.updated
+            : sort === "Name"
+              ? a.title.localeCompare(b.title)
+              : duration(b.edit.clips) - duration(a.edit.clips),
+        ),
+    [projects, folder, inBin, page, sort],
+  );
+  const matches = useMemo(() => {
+    const find = librarySearch(query);
+    if (!find) return;
+    const names = new Map(folders.map((f) => [f.id, f.name]));
+    const results = new Map<string, Hit[]>();
+    for (const p of scoped) {
+      const hits = find(p, p.folder ? names.get(p.folder) : undefined);
+      if (hits.length) results.set(p.id, hits);
+    }
+    return results;
+  }, [query, scoped, folders]);
+  const filtered = matches ? scoped.filter((p) => matches.has(p.id)) : scoped;
+  const selected = filtered.filter((p) => selection.includes(p.id));
+  const actionProjects = useMemo(() => {
+    if (panel !== "Commands") return [];
+    const find = librarySearch(term);
+    return projects.flatMap((p) => {
+      if (p.trashed || p.archived) return [];
+      const hit = find?.(p)[0];
+      if (find && !hit) return [];
+      return [{ name: p.title, hit, act: () => openAt(p, hit?.at) }];
+    });
+  }, [projects, term, panel]);
   if (current)
     return (
       <Studio
         initial={current}
+        initialTime={startTime}
         smart={tour}
         back={() => {
           clear();
           launch(false);
+          seek(0);
           open(undefined);
+          if (query) requestAnimationFrame(() => searchInput.current?.focus());
         }}
       />
     );
-  const actions = [
-    ...pages
-      .concat("Practice projects")
-      .map((n) => ({ name: n, act: () => navigate(n) })),
-    { name: "Try Smart edit", act: () => lesson(3) },
-    { name: "Import files", act: () => file.current?.click() },
-    { name: "New folder", act: createFolder },
-    ...folders.map((f) => ({ name: f.name, act: () => navigate(f.id) })),
-    ...active.map((p) => ({ name: p.title, act: () => open(p) })),
-  ].filter((a) => a.name.toLowerCase().includes(term.toLowerCase()));
+  const actions: { name: string; hit?: Hit; act: () => void }[] =
+    panel === "Commands"
+      ? [
+          ...pages
+            .concat("Practice projects")
+            .map((n) => ({ name: n, act: () => navigate(n) })),
+          { name: "Try Smart edit", act: () => lesson(3) },
+          { name: "Import files", act: () => file.current?.click() },
+          { name: "New folder", act: createFolder },
+          ...folders.map((f) => ({ name: f.name, act: () => navigate(f.id) })),
+        ].filter((a) =>
+          a.name.toLowerCase().includes(term.trim().toLowerCase()),
+        )
+      : [];
+  actions.push(...actionProjects);
   const execute = (i: number) => {
     if (actions[i]) {
       show("");
@@ -614,15 +711,54 @@ function App() {
                   <div className="between sectionTitle">
                     {library && <h2>Recordings</h2>}
                     <div className="row filters">
-                      <label className="filter">
+                      <div className="filter">
                         <Search />
                         <input
+                          ref={searchInput}
                           aria-label="Search recordings"
-                          placeholder="Search recordings"
+                          aria-keyshortcuts="Control+/ Meta+/"
+                          placeholder="Find titles or captions"
+                          maxLength={240}
                           value={query}
-                          onChange={(e) => search(e.target.value)}
+                          onChange={(e) => filter(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing) return;
+                            if (e.key === "Escape" && query) {
+                              e.stopPropagation();
+                              filter("");
+                            }
+                            if (
+                              e.key === "Enter" &&
+                              !inBin &&
+                              !selecting &&
+                              matches &&
+                              filtered.length === 1
+                            ) {
+                              openAt(
+                                filtered[0],
+                                matches.get(filtered[0].id)?.[0].at,
+                              );
+                            }
+                          }}
                         />
-                      </label>
+                        {query ? (
+                          <Icon
+                            label="Clear search"
+                            onClick={() => {
+                              filter("");
+                              searchInput.current?.focus();
+                            }}
+                          >
+                            <X />
+                          </Icon>
+                        ) : (
+                          <kbd aria-hidden="true">
+                            {/Mac|iPhone|iPad/.test(navigator.platform)
+                              ? "⌘ /"
+                              : "Ctrl /"}
+                          </kbd>
+                        )}
+                      </div>
                       <select
                         aria-label="Sort recordings"
                         value={sort}
@@ -659,6 +795,12 @@ function App() {
                       </div>
                     </div>
                   </div>
+                  <div role="status" className="resultCount">
+                    {matches &&
+                      (matches.size === 1
+                        ? "1 recording"
+                        : matches.size + " recordings")}
+                  </div>
                   {selecting && (
                     <div className="row wrap choices">
                       <button onClick={() => choose(filtered.map((p) => p.id))}>
@@ -668,7 +810,7 @@ function App() {
                       <div className="grow" />
                       {inBin ? (
                         <button
-                          disabled={!selection.length}
+                          disabled={!selected.length}
                           onClick={() => change(selected, { trashed: false })}
                         >
                           Restore selected
@@ -676,14 +818,14 @@ function App() {
                       ) : (
                         <>
                           <button
-                            disabled={!selection.length}
+                            disabled={!selected.length}
                             onClick={() => show("Move recordings")}
                           >
                             <FolderInput />
                             Move
                           </button>
                           <button
-                            disabled={!selection.length}
+                            disabled={!selected.length}
                             onClick={() =>
                               change(selected, { archived: page !== "Archive" })
                             }
@@ -693,7 +835,7 @@ function App() {
                               : "Archive selected"}
                           </button>
                           <button
-                            disabled={!selection.length}
+                            disabled={!selected.length}
                             onClick={() => change(selected, { trashed: true })}
                           >
                             Move to bin
@@ -737,112 +879,123 @@ function App() {
                     <div className={"collection " + (list ? "list" : "")}>
                       {filtered.map((p) => (
                         <article className="card" key={p.id}>
-                          <button
-                            className="open"
-                            disabled={p.trashed && !selecting}
-                            onClick={() =>
-                              selecting
-                                ? choose(
-                                    selection.includes(p.id)
-                                      ? selection.filter((v) => v !== p.id)
-                                      : [...selection, p.id],
-                                  )
-                                : open(p)
-                            }
-                            aria-pressed={
-                              selecting ? selection.includes(p.id) : undefined
-                            }
-                          >
-                            <div className="thumb">
-                              <Poster source={p.edit.clips[0].source} />
-                              <time>{fmt(duration(p.edit.clips))}</time>
-                              {selecting ? (
-                                <div className="selectBox">
-                                  {selection.includes(p.id) && <Check />}
-                                </div>
-                              ) : (
-                                !p.trashed && (
-                                  <div className="openArrow">
-                                    <Play fill="currentColor" />
+                          <div className="cardBase">
+                            <button
+                              className="open"
+                              disabled={p.trashed && !selecting}
+                              onClick={() =>
+                                selecting
+                                  ? choose(
+                                      selection.includes(p.id)
+                                        ? selection.filter((v) => v !== p.id)
+                                        : [...selection, p.id],
+                                    )
+                                  : open(p)
+                              }
+                              aria-pressed={
+                                selecting ? selection.includes(p.id) : undefined
+                              }
+                            >
+                              <div className="thumb">
+                                <Poster source={p.edit.clips[0].source} />
+                                <time>{fmt(duration(p.edit.clips))}</time>
+                                {selecting ? (
+                                  <div className="selectBox">
+                                    {selection.includes(p.id) && <Check />}
                                   </div>
-                                )
-                              )}
-                            </div>
-                            <div>
-                              <h3>{p.title}</h3>
-                              <p>
-                                {day(p.updated)}{" "}
-                                {p.tags.length ? " · " + p.tags.join(", ") : ""}
-                              </p>
-                            </div>
-                          </button>
-                          {!selecting && (
-                            <div className="row actions">
-                              {inBin ? (
-                                <>
-                                  <Icon
-                                    label="Restore"
-                                    onClick={() =>
-                                      change([p], { trashed: false })
-                                    }
-                                  >
-                                    <ArchiveRestore />
-                                  </Icon>
-                                  <Icon
-                                    label="Delete permanently"
-                                    onClick={() =>
-                                      run(async () => {
-                                        if (
-                                          confirm(
-                                            "Permanently erase this project and local media? Shared links remain until revoked separately.",
-                                          )
-                                        ) {
-                                          await erase(p);
-                                          refresh();
-                                        }
-                                      })
-                                    }
-                                  >
-                                    <Trash2 />
-                                  </Icon>
-                                </>
-                              ) : (
-                                <>
-                                  <Icon
-                                    label="Star"
-                                    aria-pressed={p.favorite}
-                                    onClick={() =>
-                                      change([p], { favorite: !p.favorite })
-                                    }
-                                  >
-                                    <Star
-                                      fill={
-                                        p.favorite ? "currentColor" : "none"
+                                ) : (
+                                  !p.trashed && (
+                                    <div className="openArrow">
+                                      <Play fill="currentColor" />
+                                    </div>
+                                  )
+                                )}
+                              </div>
+                              <div>
+                                <h3>{p.title}</h3>
+                                <p>
+                                  {day(p.updated)}{" "}
+                                  {p.tags.length
+                                    ? " · " + p.tags.join(", ")
+                                    : ""}
+                                </p>
+                              </div>
+                            </button>
+                            {!selecting && (
+                              <div className="row actions">
+                                {inBin ? (
+                                  <>
+                                    <Icon
+                                      label="Restore"
+                                      onClick={() =>
+                                        change([p], { trashed: false })
                                       }
-                                    />
-                                  </Icon>
-                                  <Icon
-                                    label="Recording options"
-                                    onClick={() => {
-                                      choose([p.id]);
-                                      entry(p.title);
-                                      show("Recording options");
-                                    }}
-                                  >
-                                    <MoreHorizontal />
-                                  </Icon>
-                                  <Icon
-                                    className="binAction"
-                                    label="Move to bin"
-                                    onClick={() =>
-                                      change([p], { trashed: true })
-                                    }
-                                  >
-                                    <Trash2 />
-                                  </Icon>
-                                </>
-                              )}
-                            </div>
+                                    >
+                                      <ArchiveRestore />
+                                    </Icon>
+                                    <Icon
+                                      label="Delete permanently"
+                                      onClick={() =>
+                                        run(async () => {
+                                          if (
+                                            confirm(
+                                              "Permanently erase this project and local media? Shared links remain until revoked separately.",
+                                            )
+                                          ) {
+                                            await erase(p);
+                                            refresh();
+                                          }
+                                        })
+                                      }
+                                    >
+                                      <Trash2 />
+                                    </Icon>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Icon
+                                      label="Star"
+                                      aria-pressed={p.favorite}
+                                      onClick={() =>
+                                        change([p], { favorite: !p.favorite })
+                                      }
+                                    >
+                                      <Star
+                                        fill={
+                                          p.favorite ? "currentColor" : "none"
+                                        }
+                                      />
+                                    </Icon>
+                                    <Icon
+                                      label="Recording options"
+                                      onClick={() => {
+                                        choose([p.id]);
+                                        entry(p.title);
+                                        show("Recording options");
+                                      }}
+                                    >
+                                      <MoreHorizontal />
+                                    </Icon>
+                                    <Icon
+                                      className="binAction"
+                                      label="Move to bin"
+                                      onClick={() =>
+                                        change([p], { trashed: true })
+                                      }
+                                    >
+                                      <Trash2 />
+                                    </Icon>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          {matches && !selecting && !inBin && (
+                            <SearchHits
+                              key={query}
+                              hits={matches.get(p.id)!}
+                              open={(at) => openAt(p, at)}
+                            />
                           )}
                         </article>
                       ))}
@@ -955,12 +1108,14 @@ function App() {
               aria-label="Find action"
               autoFocus
               value={term}
-              placeholder="Go to a page, folder or project"
+              placeholder="Find a page, action or recording"
+              maxLength={240}
               onChange={(e) => {
                 find(e.target.value);
                 highlight(0);
               }}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   execute(activeIndex);
@@ -984,7 +1139,15 @@ function App() {
                 aria-current={i === activeIndex}
                 onClick={() => execute(i)}
               >
-                {a.name}
+                <span className="commandResult">
+                  {a.name}
+                  {a.hit && a.hit.kind !== "Title" && (
+                    <small>
+                      {a.hit.at !== undefined && fmt(a.hit.at, true) + " · "}
+                      {a.hit.kind} · <Excerpt hit={a.hit} />
+                    </small>
+                  )}
+                </span>
                 <ChevronRight />
               </button>
             ))}
@@ -1010,6 +1173,7 @@ function App() {
             </p>
             {[
               ["Quick actions", "⌘ / Ctrl K"],
+              ["Search recordings", "⌘ / Ctrl + /"],
               ["Pause or resume recording", "Alt P"],
               ["Stop recording", "Alt S"],
               ["Mark a chapter while recording", "Alt B"],

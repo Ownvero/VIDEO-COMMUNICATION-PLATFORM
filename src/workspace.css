@@ -501,3 +501,180 @@
     justify-content: space-between;
   }
 }
+
+/* Keep actions aligned with the card, even when a transcript has many hits. */
+.cardBase {
+  position: relative;
+}
+.workspace .filter input:not([type="checkbox"]) {
+  width: 250px;
+  padding-right: 34px;
+}
+.workspace .filter kbd,
+.workspace .filter .icon {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+}
+.workspace .filter kbd {
+  top: 8px;
+  right: 10px;
+  pointer-events: none;
+}
+.workspace .filter .icon svg {
+  position: static;
+}
+.resultCount:not(:empty) {
+  margin: -6px 0 15px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.searchHits {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+.searchHits button:not(.text),
+.searchHits p {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  justify-content: stretch;
+  padding: 10px 12px;
+  line-height: 1.4;
+  font-size: 13px;
+  text-align: left;
+  white-space: normal;
+  font-weight: 420;
+  color: var(--ink);
+  border-radius: 10px;
+  background: var(--rail);
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+.searchHits button:not(.text):hover,
+.searchHits button:not(.text):focus-visible {
+  background: var(--hover);
+  border-color: var(--line);
+}
+.searchHits .matchType,
+.searchHits strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
+  color: var(--sub);
+  font-size: 12px;
+}
+.searchHits time {
+  color: var(--accent);
+}
+.excerptText {
+  overflow-wrap: anywhere;
+}
+.excerptText mark {
+  color: var(--redText);
+  background: var(--highlight);
+  font-weight: 650;
+}
+.commandResult {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1050px) {
+  .workspace .sectionTitle {
+    gap: 12px;
+  }
+  .workspace .filters {
+    flex: 1;
+    min-width: min(100%, 450px);
+  }
+  .workspace .filter {
+    flex: 1;
+    min-width: 0;
+  }
+  .workspace .filter input:not([type="checkbox"]) {
+    width: 100%;
+  }
+}
+@media (max-width: 640px) {
+  .workspace .filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px;
+  }
+  .workspace .filter {
+    grid-column: 1 / -1;
+  }
+  .workspace .filters select {
+    width: auto;
+    justify-self: start;
+  }
+  .workspace .filter kbd {
+    display: none;
+  }
+  .workspace .list .thumb {
+    width: 26%;
+  }
+  .workspace .list .open {
+    gap: 8px;
+  }
+  .workspace .list .open > div:last-child {
+    padding-right: 94px;
+  }
+  .workspace .list .open h3 {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+  }
+  .workspace .list .thumb time {
+    bottom: 3px;
+    right: 3px;
+    font-size: 10px;
+    padding: 1px 3px;
+  }
+  .shell .sidebar nav[aria-label="Workspace"] {
+    gap: 0;
+  }
+  .shell .sidebar nav[aria-label="Workspace"] button {
+    height: auto;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    padding: 7px 5px;
+  }
+  .shell .sidebar nav[aria-label="Workspace"] svg {
+    width: 17px;
+    height: 17px;
+  }
+  .workspace .recordControls .mode {
+    max-width: none;
+  }
+}
+@media (max-width: 425px) {
+  .workspace .recordControls .inputs button[aria-pressed] {
+    width: 38px;
+    flex: none;
+  }
+  .workspace .recordControls .inputs button[aria-pressed] span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .workspace .recordControls .mode {
+    padding-inline: 7px;
+  }
+  .workspace .recordControls .mode select {
+    padding-right: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell .lesson img,
+  .shell .lesson span,
+  .shell .openArrow {
+    transition: none;
+  }
+}
