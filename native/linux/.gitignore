@@ -1,0 +1,4 @@
+# Build outputs and local test artifacts
+/ownvero-record
+/.work/
+*.test
