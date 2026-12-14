@@ -190,7 +190,34 @@ async function lock(path) {
   }
 }
 
-async function inspectData(data, token, upgrading) {
+// An explicit download places weights beside the catalogue by default.
+// Preserve complete files and interrupted transfers. Startup checks the file
+// layout only. The speech service still verifies each model before use.
+async function inspectModels(release, path) {
+  await directory(path);
+  const { catalog } = await moduleAt(release, "server/whisperModels.mjs");
+  for (const name of await readdir(path)) {
+    const entry = join(path, name);
+    if (/^\.install-[A-Za-z0-9]{6}$/.test(name)) {
+      await directory(entry);
+      for (const child of await readdir(entry)) {
+        if (child !== "model") throw Error("Unexpected file in model staging.");
+        await file(join(entry, child));
+      }
+      continue;
+    }
+    const model =
+      /^ggml-([a-z.]+)\.bin$/.exec(name) ??
+      /^\.ggml-([a-z.]+)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.part$/.exec(
+        name,
+      );
+    if (!model || !Object.hasOwn(catalog, model[1]))
+      throw Error("Unexpected file in the model directory.");
+    await file(entry);
+  }
+}
+
+async function inspectData(release, data, token, upgrading) {
   await directory(data);
   if ((await small(join(data, ".studio-local"))) !== token)
     throw Error("Unrecognised data directory.");
@@ -199,10 +226,11 @@ async function inspectData(data, token, upgrading) {
     if (upgrading && /^catalog\.sqlite-(?:wal|shm|journal)$/.test(name))
       throw Error("Stop the previous release cleanly before upgrading.");
     const path = join(data, name);
-    if (name === "media") {
+    if (name === "models") await inspectModels(release, path);
+    else if (name === "media") {
       await directory(path);
       for (const object of await readdir(path)) {
-        if (!/^[\w-]{32}\.bin$/.test(object))
+        if (!/^[\w-]{32}\.(?:bin|staging)$/.test(object))
           throw Error(
             "Unexpected media or external storage. Use the operator guide.",
           );
@@ -228,7 +256,19 @@ async function inspectData(data, token, upgrading) {
   const db = new DatabaseSync(catalog);
   try {
     db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
+    // Older catalogues predate private uploads.
+    const hasStaging = db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='staging'",
+      )
+      .get();
     if (
+      (hasStaging &&
+        db
+          .prepare(
+            "SELECT 1 FROM staging WHERE workspace!='local' OR actor!='local' LIMIT 1",
+          )
+          .get()) ||
       db
         .prepare(
           "SELECT 1 FROM uploads WHERE workspace!='local' OR actor!='local' LIMIT 1",
@@ -407,6 +447,7 @@ async function main() {
     const writer = await lock(join(data, ".writer.sqlite"));
     try {
       const hasCatalog = await inspectData(
+        release,
         data,
         token,
         !!prior && prior.version !== build.version,

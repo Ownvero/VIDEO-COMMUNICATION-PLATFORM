@@ -232,3 +232,135 @@ test("Upgrades lock out live writers, snapshot published media, retain the origi
   await assert.rejects(run(), /Workspace data detected/);
   assert.equal((await active()).version, "0.4.0-rc.2");
 });
+
+test("An installed private recording survives restart, upgrade and encrypted restore", async (t) => {
+  const { root, studio, data, run, version } = await setup(t);
+  await run();
+  const release = join(studio, "releases", version);
+  const { start } = await import(
+    pathToFileURL(join(release, "server/index.mjs")).href
+  );
+  const { config } = await import(
+    pathToFileURL(join(release, "server/auth.mjs")).href
+  );
+  const bytes = await readFile("tests/server-colours.webm");
+  async function withServer(directory, action) {
+    const server = await start(config({ PORT: "0", DATA_DIR: directory }));
+    try {
+      return await action(async (tail, method, body, offset) => {
+        const response = await fetch(
+          "http://127.0.0.1:" + server.address().port + "/api/staging" + tail,
+          {
+            method,
+            headers: {
+              "X-Ownvero": "1",
+              "Staging-Owner": "local/local",
+              "Content-Type": Buffer.isBuffer(body)
+                ? "application/octet-stream"
+                : "application/json",
+              ...(offset === undefined
+                ? {}
+                : { "Upload-Offset": String(offset) }),
+            },
+            body,
+          },
+        );
+        const result = await response.json();
+        assert.ok(response.ok, JSON.stringify(result));
+        return result;
+      });
+    } finally {
+      const stopped = once(server, "close");
+      server.close();
+      await stopped;
+      await server.closedDatabase;
+    }
+  }
+  const stage = await withServer(data, async (call) => {
+    const { id } = await call(
+      "",
+      "POST",
+      JSON.stringify({ mime: "video/webm" }),
+    );
+    const result = await call("/" + id, "PATCH", bytes.subarray(0, 300), 0);
+    assert.equal(result.offset, 300);
+    return id;
+  });
+  const journal = join("media", stage + ".staging");
+  assert.match(await run(), /Installed/);
+  assert.deepEqual(await readFile(join(data, journal)), bytes.subarray(0, 300));
+  await inventory(root, "0.4.0-rc.2");
+  const saved = await run();
+  const id = saved.match(/Verified encrypted backup ([a-f0-9]{32})/)?.[1];
+  assert.ok(id, saved);
+  const recovered = join(studio, "restored");
+  await restore(
+    new DirectoryStorage(join(studio, "backups")),
+    await readFile(join(studio, "backup.key"), "utf8"),
+    id,
+    recovered,
+  );
+  for (const directory of [data, recovered]) {
+    await withServer(directory, async (call) => {
+      const status = await call("/" + stage, "GET");
+      assert.equal(status.offset, 300);
+      const updated = await call(
+        "/" + stage,
+        "PATCH",
+        bytes.subarray(300),
+        300,
+      );
+      assert.equal(updated.offset, bytes.length);
+    });
+    assert.deepEqual(await readFile(join(directory, journal)), bytes);
+  }
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(join(data, "catalog.sqlite"));
+  try {
+    db.prepare("UPDATE staging SET actor='another' WHERE id=?").run(stage);
+  } finally {
+    db.close();
+  }
+  await assert.rejects(run(), /Workspace data detected/);
+});
+
+test("Installer preserves the default model directory and interrupted downloads while rejecting unknown files and links", async (t) => {
+  const { root, data, run } = await setup(t);
+  await run();
+  const dir = join(data, "models");
+  await mkdir(dir);
+  const part = join(
+    dir,
+    ".ggml-tiny.8419c8bc-35ba-452d-a4c2-ab6139e54642.part",
+  );
+  await writeFile(part, "partial");
+  const staged = await mkdtemp(join(dir, ".install-"));
+  await writeFile(join(staged, "model"), "incomplete");
+  const { installModel, verifiedModel } =
+    await import("../server/whisperModels.mjs");
+  const real = process.env.TEST_MODEL?.endsWith("ggml-tiny.en.bin");
+  if (real) await installModel(dir, "tiny.en", process.env.TEST_MODEL);
+  assert.match(await run(), /Installed/);
+  await inventory(root, "0.4.0-rc.2");
+  assert.match(await run(), /Installed/);
+  if (real)
+    assert.equal(
+      await verifiedModel(dir, "tiny.en"),
+      join(dir, "ggml-tiny.en.bin"),
+    );
+  assert.equal(await readFile(part, "utf8"), "partial");
+  assert.equal(await readFile(join(staged, "model"), "utf8"), "incomplete");
+  for (const path of [join(dir, "ggml-other.bin"), join(staged, "extra")]) {
+    await writeFile(path, "foreign");
+    await assert.rejects(run(), /Unexpected/);
+    await rm(path);
+  }
+  const alias = join(dir, "ggml-base.bin");
+  await symlink(staged, alias, "junction");
+  await assert.rejects(run(), /unlinked regular file/);
+  await rm(alias);
+  const media = join(data, "media");
+  await mkdir(media);
+  await symlink(staged, join(media, "x".repeat(32) + ".staging"), "junction");
+  await assert.rejects(run(), /unlinked regular file/);
+});
