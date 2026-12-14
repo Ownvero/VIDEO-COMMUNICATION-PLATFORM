@@ -2,7 +2,8 @@
 // a local production image, TEST_RCLONE to a trusted static Linux executable,
 // and have postgres:17-bookworm already pulled. Requires Docker Compose, Node and
 // OpenSSL. Uses disposable private credentials, two certificates, two databases,
-// an encrypted bucket, temporary volumes, and a random loopback port. This
+// an encrypted bucket, temporary volumes, and a random loopback port. The
+// static rclone binary must be executable by the image’s node user. This
 // copies private local staging data directly between disposable volumes on
 // the same test machine. It does not perform offsite backup.
 import assert from "node:assert/strict";
@@ -190,8 +191,8 @@ try {
       timeout: 5s
       retries: 25
   coldcopy:
-    tmpfs: ["/var/lib/postgresql/data"]
-    image: postgres:17-bookworm
+    image: ${JSON.stringify(image)}
+    user: "0:0"
     profiles: ["maintenance"]
     network_mode: none
     entrypoint: ["sh", "-ec"]
@@ -211,10 +212,9 @@ try {
         sha256sum --quiet -c /tmp/checksums
         echo "Checked copied file hashes with SHA-256" "$$(wc -l < /tmp/checksums)"
   media:
-    tmpfs: ["/var/lib/postgresql/data"]
-    image: postgres:17-bookworm
+    image: ${JSON.stringify(image)}
     volumes:
-      - original-objects:/objects
+      - original-objects:/data
       - ${privateDir}/media.key:/auth/key:ro
       - ${privateDir}/media.pem:/auth/cert:ro
       - ${privateDir}/rclone.key:/auth/credentials:ro
@@ -222,8 +222,8 @@ try {
     entrypoint: ["sh","-ec"]
     command:
       - |
-        mkdir -p /objects/demo-test
-        exec rclone serve s3 --addr 0.0.0.0:8443 --config=/dev/null --cert=/auth/cert --key=/auth/key --min-tls-version=tls1.2 --auth-key="$$(cat /auth/credentials)" /objects
+        mkdir -p /data/demo-test
+        exec rclone serve s3 --addr 0.0.0.0:8443 --config=/dev/null --cert=/auth/cert --key=/auth/key --min-tls-version=tls1.2 --auth-key="$$(cat /auth/credentials)" /data
   ownvero:
     depends_on:
       db:
@@ -314,7 +314,7 @@ volumes:
       "media",
       "sh",
       "-ec",
-      "find /objects/demo-test/ownvero/live -type f -exec stat -c %s {} +",
+      "find /data/demo-test/ownvero/live -type f -exec stat -c %s {} +",
     ).trim(),
   );
   assert.equal(size, bytes.length + 28);
@@ -386,6 +386,9 @@ volumes:
   assert.equal(sql("SELECT count(*) FROM staging"), "1");
   await call("GET", "/api/shares/" + journal.id + "/media", 404);
   compose("stop", "ownvero", "media");
+  // VFS drivers copy a complete root filesystem per container. Release the
+  // disposable layers before restoring, keeping both named volumes intact.
+  compose("rm", "--force", "ownvero", "media");
   const copied = compose(
     "run",
     "--rm",
@@ -421,7 +424,7 @@ volumes:
     override,
     (await readFile(override, "utf8"))
       .replace("/db.url:/run/secrets/db:ro", "/restored.url:/run/secrets/db:ro")
-      .replace("original-objects:/objects", "restored-objects:/objects")
+      .replace("original-objects:/data", "restored-objects:/data")
       .replace("recordings:/data", "restored-stage:/data")
       .replace('PUBLICATION_WORKER: "0"', 'PUBLICATION_WORKER: "1"'),
   );
@@ -443,7 +446,7 @@ volumes:
   );
   for (const [service, path, volume] of [
     ["ownvero", "/data", "restored-stage"],
-    ["media", "/objects", "restored-objects"],
+    ["media", "/data", "restored-objects"],
   ]) {
     const id = compose("ps", "--quiet", service).trim();
     const mounts = JSON.parse(

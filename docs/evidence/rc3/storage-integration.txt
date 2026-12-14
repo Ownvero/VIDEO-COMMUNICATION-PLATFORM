@@ -1,0 +1,26 @@
+2026-12-14 UTC. Local Linux server checks. No external provider or offsite recovery tested.
+Service source 0cbe12f3249d715ca6482b24086f5a4d74c9c1ec. Includes account validation on normal publication fallback.
+Docker 29.9.2
+Docker Compose version v2.40.3
+rclone v1.76.1
+BuildKit strict npm TLS with an additional build-only CA bundle. Production image build exited 0.
+Ownvero image ID sha256:7ece240888d468e6ace683c6ce891a2396bb2f9a4dbb2712fa023c0c3f6f8a8e
+PostgreSQL 17 image ID sha256:850a2f036953dbe09006295666ee46737e4a15f9ede370bf3bf5718ec0a9e087
+
+verify-tls.mjs with a temporary trusted loopback certificate, exit 0
+Verified certificate-checked HTTPS proxy and S3 storage, origin rejection, team publication, guest denial, byte-exact download and revocation.
+
+verify-compose.mjs with the production image, exit 0
+Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.
+
+verify-stack.mjs with the production image, exit 0 after reducing Docker VFS temporary disk use.
+The initial run stopped at cold-copy container creation with ENOSPC. The revised harness releases the stopped containers before starting the helper and retains the original named volumes during restore.
+Active app PostgreSQL connection and TLS t|TLSv1.3
+Committed encrypted remote media record and HTTPS S3 object verified against actual bytes 1102 including authentication overhead
+Accepted queued, checksummed team publication with worker paused. 49025 bytes
+Checked copied file hashes with SHA-256 5
+Cold pg_dump restored into a fresh database. Verified replacement staging and object volume mounts.
+Restored whole media matched 1074 source bytes
+Restored job published with exact bytes, denied guest playback and retained its token on repeated completion.
+Restored private recording resumed at its durable offset, verified both digests and published exact bytes via encrypted S3.
+Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.
