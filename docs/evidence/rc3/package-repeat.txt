@@ -1,0 +1,25 @@
+> ownvero@0.4.0-rc.3 build
+> tsc --noEmit && node scripts/build.mjs
+
+5a604efa24cb216de9cae019566280eb0af1d305bd048d19e217055027fecd80  Ownvero-0.4.0-rc.3-linux-x64.tar.gz
+0398876a8f22492944c1f7ec9b3605639611aecaddd59d482c19565e6627573a  Ownvero-0.4.0-rc.3-windows-x64-setup.exe
+90df307aeb41f0891326548a6918a1161595fa473d0b177c7464fe1145b167ac  Ownvero-Chromium.zip
+5d3c59b6d3208156566c5eacc1b185803da72440381b95a26bdae6564d3e4249  Ownvero-runtime.cdx.json
+61f8c7a61105606b982c10d826d49ca80ce81301a99217676753e600c5bdc7b9  Ownvero-self-hosted.zip
+Verified 82 relative guide links offline.
+Verified 0.4.0-rc.3 121 files
+Verified HTTP download Ownvero-0.4.0-rc.3-linux-x64.tar.gz 1701456 bytes
+Verified HTTP download Ownvero-0.4.0-rc.3-windows-x64-setup.exe 691022 bytes
+Verified HTTP download Ownvero-Chromium.zip 13065188 bytes
+Verified HTTP download Ownvero-runtime.cdx.json 6848 bytes
+Verified HTTP download Ownvero-self-hosted.zip 14680120 bytes
+Verified HTTP download SHA256SUMS 477 bytes
+Verified checksums, extension contents, extracted server, app assets, CLI publication, download and revocation.
+v24.22.3 linux x64 Ownvero-self-hosted.zip 61f8c7a61105606b982c10d826d49ca80ce81301a99217676753e600c5bdc7b9
+Verified 0.4.0-rc.3 121 files
+Linux shell installer twice, --no-browser and local health passed
+Chromium 160.0.8195.19
+Server stopped and browser offline. Cached reload, Smart edit and save passed {"before":15.9564,"after":12.116399999999999,"clips":3,"chapters":4}
+Offline precise export and complete FFmpeg decode passed {"programs":[],"stream_groups":[],"streams":[{"codec_name":"h264","codec_type":"video","width":1360,"height":820,"duration":"12.116396","nb_read_frames":"364"},{"codec_name":"opus","codec_type":"audio","duration":"12.116396","nb_read_frames":"607"}],"format":{"duration":"12.116396","size":"2708813"}}
+Full browser and service restart from installed copy, reopened cut and undo/redo passed
+No external HTTP(S) requests observed by Playwright, no page errors.
