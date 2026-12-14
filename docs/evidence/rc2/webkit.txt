@@ -1,0 +1,33 @@
+[WebServer] (node:115746) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 20 tests using 1 worker
+
+(node:115758) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+Skipping host requirements validation logic because `PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS` env variable is set.
+  ✓   1 tests/e2e/audience.spec.mjs:25:1 › publish a listed video, brand the viewer, count playback, embed across origins and revoke (9.5s)
+  ✓   2 tests/e2e/audience.spec.mjs:128:1 › a workspace video requires a team session before playback and remains absent from the public library (5.1s)
+  ✓   3 tests/e2e/audience.spec.mjs:270:1 › resume a multi-part upload, protect a completed link on conflict and release staged data (8.2s)
+  ✓   4 tests/e2e/audience.spec.mjs:369:1 › publish an edited cut with playable output when MediaRecorder is unavailable (7.5s)
+  ✓   5 tests/e2e/audio-processing.spec.mjs:6:1 › AudioWorklet produces the same stereo samples as streaming dynamics (2.1s)
+WAV -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+Precise MP4 -16 LUFS Normalisation gain 9.6 dB. Measure again after editing the mix.
+  ✓   6 tests/e2e/audio-processing.spec.mjs:48:1 › Studio measures the mix, persists effects, previews and normalises exports (10.2s)
+  ✓   7 tests/e2e/audio-processing.spec.mjs:176:1 › the joined Mac AAC timeline exports both tones in order after negative preroll (3.0s)
+  ✓   8 tests/e2e/library-concurrency.spec.mjs:20:1 › folder drafts in two tabs cannot overwrite a committed folder (4.6s)
+  ✓   9 tests/e2e/library-concurrency.spec.mjs:48:1 › removing an apparently empty folder protects a recording moved from another tab (6.7s)
+  ✓  10 tests/e2e/library-concurrency.spec.mjs:80:1 › a completed import survives removal of the destination in another tab (5.8s)
+  ✓  11 tests/e2e/library-search.spec.mjs:6:1 › open a matching caption offline, return to the query and jump from quick actions (3.8s)
+  ✓  12 tests/e2e/library-search.spec.mjs:49:1 › search narrowing cannot move hidden projects and mobile controls stay within the viewport (2.9s)
+  ✓  13 tests/e2e/library-storage.spec.mjs:4:1 › check actual device storage, back up from the library and restore the untouched original (3.1s)
+Fullscreen API unavailable
+  ✓  14 tests/e2e/mobile-review.spec.mjs:58:1 › published video supports touch, keyboard, chapter and fullscreen navigation on a narrow display (4.0s)
+  ✓  15 tests/e2e/playback.spec.mjs:12:1 › Studio scrubs directly to the second Mac edit and resumes from the selected picture (2.7s)
+  ✓  16 tests/e2e/playback.spec.mjs:54:1 › Direct VP8 capture import plays locally and preserves the original alpha recording in the archive (3.3s)
+  ✓  17 tests/e2e/playback.spec.mjs:84:1 › Processed preview remains audible across seeks, pauses and rewinds (4.4s)
+  ✓  18 tests/e2e/workspace.spec.mjs:17:1 › offline lessons, actual filmstrip, pointer trim, reorder and a single undo per gesture (4.3s)
+  ✓  19 tests/e2e/workspace.spec.mjs:56:1 › canvas styles, draw-to-mask, point zoom and editable captions persist across reopen (4.2s)
+  ✓  20 tests/e2e/workspace.spec.mjs:103:1 › multi-import, create folder from selection, archived restoration and keyboard search (4.2s)
+
+  20 passed (1.7m)
