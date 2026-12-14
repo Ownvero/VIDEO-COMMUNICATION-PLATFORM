@@ -1,0 +1,130 @@
+Local speech integration results, 14 December 2026, Linux x86-64
+Node v24.22.3, Chromium 160.0.8195.19, Playwright 1.66.0, FFmpeg 7.1.5, whisper.cpp 4979e04.
+whisper-cli SHA-256 66133ba8a04fc3548421d872ccf0a1a0b57f4d4ec895d0e9c3789f84ccb3ef7a
+Generated English WAV SHA-256 47a840939745d7f418b848f66b9ba34a9bb54d83f5fc4c1b3855b3fab8a0cc14
+Weights installed locally in OWNVERO_WHISPER_DIR were tiny and tiny.en. The English inference fixture used tiny.en.
+Set TEST_SPEECH to the generated WAV, TEST_WHISPER and OWNVERO_WHISPER_CLI to the local executable, TEST_MODEL to ggml-tiny.en.bin, TEST_FFMPEG to FFmpeg and OWNVERO_CHROMIUM to Chromium.
+The HTTP installation fixture served pinned bytes on loopback. The network failure and German review browser cases used deterministic test responses. No live remote model service or physical input device was tested.
+
+1. Application source ef837cb (0.4.0-rc.3)
+npm run build
+node --experimental-strip-types --test tests/transcription.mjs tests/transcribe.mjs tests/whisper-json.mjs tests/whisper-models.mjs tests/models.mjs tests/smart-speech.mjs
+
+✔ The allow-list pins six GGML models with sizes and SHA-256 digests (4.98459ms)
+✔ A verified download is streamed to a private temporary file and atomically published (183.40625ms)
+✔ Digest, size, scheme and name mismatches leave nothing installed (703.932334ms)
+✔ Cancelling a download removes the partial file (502.080487ms)
+✔ Studio installs only allow-listed models from the loopback origin and refuses bad bytes (424.569018ms)
+✔ Closing the server stops a running download and removes its partial file (160.370878ms)
+✔ A mirror redirect cannot change ports, even on loopback (7.923814ms)
+✔ Only the direct local owner can manage the host catalogue (19.484542ms)
+✔ The CLI uses the same absolute model directory and strict model names as Studio (7.614729ms)
+✔ Studio streams genuine pinned tiny.en from a loopback mirror and makes it available offline (8016.53833ms)
+✔ A configured custom path stays selectable alongside installed models in the default catalogue (2237.413576ms)
+✔ Long speech windows split in a pause and preserve every PCM sample and timestamp (2702.226259ms)
+✔ Silent audio never leaves the mixer, including leading sections of long recordings (2109.492077ms)
+✔ Cancelling speech between sections closes the mixer without reading any more source (1804.290022ms)
+✔ Transcription requires local files and explicit conversion (40.534667ms)
+✔ Whisper receives paths as arguments with no conversion step for WAV (4.109203ms)
+✔ Video conversion allows only local input and passes a private mono WAV to recognition (4.355733ms)
+✔ Local inference produces editable cues and preserves existing outputs (60391.094982ms)
+✔ WAV duration bounds the final cue even with padded metadata and truncated data (18.030002ms)
+✔ Only bounded fixed-layout mono PCM is eligible for local processing (208.879761ms)
+✔ Public origins, proxies and non-loopback interfaces cannot enable the CLI (38.416386ms)
+✔ Authenticated service validates the request and removes audio after success or error (3331.700441ms)
+✔ A disconnected tab and recognition deadline release the single job slot (1932.634506ms)
+✔ Caption scores align words with split tokens and exclude punctuation, controls and unaligned metadata (151.271429ms)
+✔ The local API clips overrun at the last audio sample and returns only aligned probabilities (542.308289ms)
+✔ Whisper JSON retains only aligned words and timings without system and model metadata (103.477227ms)
+✔ Invalid metadata never creates invented word timings or changes SRT cues (9.239582ms)
+✔ Literal control characters are recoverable, and excess cues never yield partial confidence (37.371745ms)
+✔ Word timings move with the audio window and stop at the end of the cut (934.126967ms)
+✔ The draft rejects malformed confidence records without losing valid caption text (5.133444ms)
+✔ Model staging rejects bad digests, unlisted names, paths and symlinks without enabling the legacy fallback (184.018161ms)
+✔ Verified tiny.en is selectable by ID only, restricted to English and invalidated on disk changes (3462.950782ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 61363.201711
+
+2. Interim speech integration snapshot. The 0.4.0-rc.2 UI base included the new local speech UI, reconciled server adapter and model manager. This is earlier focused evidence, not a complete RC3 run.
+npx playwright test tests/e2e/transcription.spec.mjs tests/e2e/intel-long.spec.mjs
+
+
+> ownvero@0.4.0-rc.2 build
+> tsc --noEmit && node scripts/build.mjs
+
+[WebServer] (node:162791) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 8 tests using 1 worker
+
+(node:162950) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+  ✓  1 tests/e2e/intel-long.spec.mjs:19:3 › Local Whisper preserves the project clock after ten minutes of silence (57.5s)
+  ✓  2 tests/e2e/transcription.spec.mjs:29:3 › Local Whisper recognises generated speech from an edited mix, ready for correction and export (18.7s)
+  ✓  3 tests/e2e/transcription.spec.mjs:109:1 › No audio is posted without setup or authentication (4.0s)
+  ✓  4 tests/e2e/transcription.spec.mjs:134:1 › Cancel, discard, replace and undo a draft without applying stale timings (7.3s)
+  ✓  5 tests/e2e/transcription.spec.mjs:186:1 › A muted timeline is rejected before transferring any audio (4.2s)
+  ✓  6 tests/e2e/transcription.spec.mjs:203:1 › Selecting a verified model restricts the language without uploading audio (3.5s)
+  ✓  7 tests/e2e/transcription.spec.mjs:234:1 › Low-confidence cues are marked for correction before captions are applied (5.8s)
+  ✓  8 tests/e2e/transcription.spec.mjs:310:1 › A verified model download is explicit, shows progress and can be cancelled (7.9s)
+
+  8 passed (1.9m)
+
+3. Application source ef837cb (0.4.0-rc.3), same focused browser command
+This run missed the 60-second preview deadline on the long silence fixture. The page snapshot still showed “Preparing audio…”. The shared four-vCPU environment was heavily loaded. A single observation does not isolate the cause. The original deadline was preserved. Refer to the final candidate suite for any subsequent retest.
+
+[WebServer] (node:176645) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 8 tests using 1 worker
+
+(node:176719) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+  ✘  1 tests/e2e/intel-long.spec.mjs:19:3 › Local Whisper preserves the project clock after ten minutes of silence (1.2m)
+(node:182331) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  2 tests/e2e/transcription.spec.mjs:29:3 › Local Whisper recognises generated speech from an edited mix, ready for correction and export (24.5s)
+  ✓  3 tests/e2e/transcription.spec.mjs:109:1 › No audio is posted without setup or authentication (6.2s)
+  ✓  4 tests/e2e/transcription.spec.mjs:134:1 › Cancel, discard, replace and undo a draft without applying stale timings (10.5s)
+  ✓  5 tests/e2e/transcription.spec.mjs:186:1 › A muted timeline is rejected before transferring any audio (8.3s)
+  ✓  6 tests/e2e/transcription.spec.mjs:203:1 › Selecting a verified model restricts the language without uploading audio (5.4s)
+  ✓  7 tests/e2e/transcription.spec.mjs:234:1 › Low-confidence cues are marked for correction before captions are applied (10.6s)
+  ✓  8 tests/e2e/transcription.spec.mjs:310:1 › A verified model download is explicit, shows progress and can be cancelled (13.1s)
+
+
+  1) tests/e2e/intel-long.spec.mjs:19:3 › Local Whisper preserves the project clock after ten minutes of silence
+
+    Error: expect(locator).toContainText(expected) failed
+
+    Locator: getByLabel('Caption preview')
+    Expected pattern: /welcome/i
+    Timeout: 60000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toContainText" getByLabel('Caption preview') with timeout 60000ms
+      - waiting for getByLabel('Caption preview')
+
+
+      44 |     await click("Captions");
+      45 |     await click("Generate captions");
+    > 46 |     await expect(page.getByLabel("Caption preview")).toContainText(/welcome/i, {
+         |                                                      ^
+      47 |       timeout: 60000,
+      48 |     });
+      49 |     expect(requests).toHaveLength(1);
+        at /tmp/speech-rc/tests/e2e/intel-long.spec.mjs:46:54
+
+    Error Context: test-results/e2e-intel-long-Local-Whisp-cc61e-fter-ten-minutes-of-silence/error-context.md
+
+  1 failed
+    tests/e2e/intel-long.spec.mjs:19:3 › Local Whisper preserves the project clock after ten minutes of silence
+  7 passed (2.7m)
