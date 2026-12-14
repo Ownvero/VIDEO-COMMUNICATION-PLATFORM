@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Profile.cs" />
+    <Compile Include="../AudioMonitor.cs" />
+    <Compile Include="../FragmentedMovie.cs" />
+  </ItemGroup>
+</Project>
