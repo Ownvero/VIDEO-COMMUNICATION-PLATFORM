@@ -1,3 +1,4 @@
+import { safeFileName } from "./filename.ts";
 import { nativeStudio } from "./runtime.ts";
 import { webkitSeek } from "./webkit.ts";
 import { withDuration } from "./webm.ts";
@@ -187,7 +188,7 @@ export async function importSource(file: File) {
 export function download(file: Blob, name: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(file);
-  a.download = name.replace(/[\\/:*?"<>|]/g, "-");
+  a.download = safeFileName(name);
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }

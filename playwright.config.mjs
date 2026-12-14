@@ -16,6 +16,11 @@ export default defineConfig({
     viewport: { width: 1380, height: 880 },
     acceptDownloads: true,
     launchOptions: {
+      // Optional local browser override for machines with a preinstalled build.
+      executablePath: process.env.OWNVERO_CHROMIUM || undefined,
+      // Chromium on Linux encodes download names with the locale charset;
+      // without one, every non-ASCII title is saved as "download".
+      env: { ...process.env, LANG: process.env.LANG || "C.UTF-8" },
       args: [
         "--use-fake-device-for-media-stream",
         "--use-fake-ui-for-media-stream",

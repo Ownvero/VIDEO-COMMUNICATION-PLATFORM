@@ -9,8 +9,11 @@ test("MV3 opens isolated offline recorder, captures synthetic camera and exports
     "Run npm run package to test the extracted extension",
   );
   const context = await chromium.launchPersistentContext("", {
-    channel: "chromium",
+    ...(process.env.OWNVERO_CHROMIUM
+      ? { executablePath: process.env.OWNVERO_CHROMIUM }
+      : { channel: "chromium" }),
     headless: true,
+    env: { ...process.env, LANG: process.env.LANG || "C.UTF-8" },
     args: [
       "--disable-extensions-except=" + dir,
       "--load-extension=" + dir,

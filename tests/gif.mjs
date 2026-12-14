@@ -38,7 +38,7 @@ if (process.env.TEST_GIF_BROWSER)
     );
     t.after(() => server.close());
     await once(server, "listening");
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({ executablePath: process.env.OWNVERO_CHROMIUM || undefined });
     t.after(() => browser.close());
     const page = await browser.newPage();
     await page.goto("http://127.0.0.1:" + server.address().port);

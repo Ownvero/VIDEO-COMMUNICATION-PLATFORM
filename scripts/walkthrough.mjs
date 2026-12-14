@@ -9,7 +9,7 @@ import { start } from "../server/index.mjs";
 import { withDuration } from "../src/webm.ts";
 const dir = await mkdtemp(join(tmpdir(), "ownvero-tour-"));
 const server = await start(config({ PORT: "0", DATA_DIR: dir }));
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.OWNVERO_CHROMIUM || undefined });
 try {
   const page = await browser.newPage({
     viewport: { width: 1360, height: 820 },

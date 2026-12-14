@@ -3,7 +3,7 @@
 import { chromium } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { withDuration } from "../src/webm.ts";
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.OWNVERO_CHROMIUM || undefined });
 const page = await browser.newPage();
 await page.exposeFunction("asset", async (name, base64) => {
   let data = Buffer.from(base64.split(",").at(-1), "base64");
