@@ -1,0 +1,8 @@
+v24.22.3 linux x64 Ownvero-self-hosted.zip 876c1da7c69dd9d8000b1eccaa2466ed9d22e4daa7ba0dd60d005697dc4807eb
+Verified 0.4.0-rc.2 101 files
+Linux shell installer twice, --no-browser and local health passed
+Chromium 160.0.8195.19
+Server stopped and browser offline. Cached reload, Smart edit and save passed {"before":15.9564,"after":12.116399999999999,"clips":3,"chapters":4}
+Offline precise export and complete FFmpeg decode passed {"programs":[],"stream_groups":[],"streams":[{"codec_name":"h264","codec_type":"video","width":1360,"height":820,"duration":"12.116396","nb_read_frames":"364"},{"codec_name":"opus","codec_type":"audio","duration":"12.116396","nb_read_frames":"607"}],"format":{"duration":"12.116396","size":"2708024"}}
+Full browser and service restart from installed copy, reopened cut and undo/redo passed
+No external HTTP(S) requests observed by Playwright, no page errors.
