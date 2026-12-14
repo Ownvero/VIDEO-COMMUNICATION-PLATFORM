@@ -106,9 +106,16 @@ func verifySegment(path string, seg *Segment) (int64, error) {
 	return st.Size(), nil
 }
 
+func shortTailFrames(fps int, sealed, priorAudio, final bool) int64 {
+	if !sealed || !priorAudio || !final || fps < 1 || fps > 240 {
+		return 0
+	}
+	return int64(fps)*4608/audioRate + 1
+}
+
 // checkSegment decides whether a segment can be joined. Segments not journaled as closed are
 // additionally demuxed by GStreamer, because a crash may have cut them at any byte.
-func (g *Gst) checkSegment(dir, file string, closed bool, audioTracks int) (*MediaInfo, error) {
+func (g *Gst) checkSegment(dir, file string, closed bool, audioTracks int, tailLimit int64) (*MediaInfo, error) {
 	info, err := Inspect(filepath.Join(dir, file))
 	if err != nil {
 		return nil, err
@@ -122,7 +129,7 @@ func (g *Gst) checkSegment(dir, file string, closed bool, audioTracks int) (*Med
 		return nil, fmt.Errorf("has %d audio tracks, journal expects %d", len(a), audioTracks)
 	}
 	for _, t := range a {
-		if t.Codec != "flac" || t.Samples == 0 {
+		if t.Codec != "flac" || (t.Samples == 0 && v[0].Samples > tailLimit) {
 			return nil, fmt.Errorf("expected non-empty FLAC audio, found %s with %d blocks", t.Codec, t.Samples)
 		}
 	}
@@ -186,7 +193,7 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 	exp := expectation{fps: j.Request.FPS}
 	byPart := map[int]*partPlan{}
 	var bytes int64
-	for _, f := range files {
+	for i, f := range files {
 		seg := j.segment(f)
 		size, err := verifySegment(filepath.Join(dir, f), seg)
 		if err != nil {
@@ -194,12 +201,24 @@ func (g *Gst) Join(dir string, j *Journal, opt JoinOptions) (*JoinReport, error)
 			continue
 		}
 		closed := seg != nil && seg.Closed
-		info, err := g.checkSegment(dir, f, closed, len(j.Audio))
+		// Splitmuxsink can close just after a keyframe boundary. A 48 kHz
+		// FLAC packet spans 96 ms and may all belong to the preceding fragment.
+		// Allow at most one packet plus a video frame of trailing pictures, only
+		// for a sealed final fragment of a part that already contains audio.
+		part := segmentPart(f)
+		tailLimit := shortTailFrames(exp.fps, closed, byPart[part] != nil, i+1 == len(files) || segmentPart(files[i+1]) != part)
+		info, err := g.checkSegment(dir, f, closed, len(j.Audio), tailLimit)
 		if err != nil {
 			report.Skipped[f] = err.Error()
 			continue
 		}
 		v := info.Kind("video")[0]
+		for idx, a := range info.Kind("audio") {
+			if a.Samples == 0 {
+				j.issue("%s has no new %s FLAC block in its final %d frames, preserving originals and padding any residual gap", f, j.Audio[idx], v.Samples)
+				opt.KeepSegments = true
+			}
+		}
 		if exp.width == 0 {
 			exp.width, exp.height = v.Width, v.Height
 		} else if v.Width != exp.width || v.Height != exp.height {

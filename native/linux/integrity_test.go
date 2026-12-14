@@ -286,3 +286,14 @@ func TestVideoTimescaleVersionWidths(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAShortSealedTailMayHaveNoNewAudioBlock(t *testing.T) {
+	if shortTailFrames(30, true, true, true) != 3 || shortTailFrames(60, true, true, true) != 6 {
+		t.Fatal("unexpected FLAC tail allowance")
+	}
+	for _, v := range [][3]bool{{false, true, true}, {true, false, true}, {true, true, false}} {
+		if shortTailFrames(30, v[0], v[1], v[2]) != 0 {
+			t.Fatalf("empty audio accepted in an unsafe position: %v", v)
+		}
+	}
+}

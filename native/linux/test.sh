@@ -8,6 +8,7 @@
 #   XDPW=/path/to/xdg-desktop-portal-wlr   backend for the rig (see rig/build-xdpw.sh); without it
 #                                          the stock backend is used and, on a GPU-less machine,
 #                                          the portal refuses Start, which this script reports.
+#   RECORDER_UNDER_TEST=/path/to/ownvero-record  test the installed binary after building source
 #   WORK=/dir                              keep artifacts there (default: a new temp directory)
 #
 # The rig needs: sway, pipewire, wireplumber, pipewire-pulse, pulseaudio-utils,
@@ -42,6 +43,10 @@ echo "== unit and media tests"
 (cd "$here" && go vet ./... && go test -count=1 ./...) && pass unit "go vet and go test" || fail unit "go test failed"
 (cd "$here" && go build -trimpath -o "$bin" .) && pass build "$bin" || { fail build "go build failed"; summary; }
 [ "${UNIT_ONLY:-0}" = 1 ] && summary
+if [ -n "${RECORDER_UNDER_TEST:-}" ]; then
+	bin=$(realpath -- "$RECORDER_UNDER_TEST") || { fail package "binary missing"; summary; }
+	"$bin" --version && pass package "$(sha256sum "$bin" | cut -d' ' -f1)" || { fail package "cannot execute package"; summary; }
+fi
 
 for tool in sway pipewire wireplumber pipewire-pulse pactl dbus-daemon gdbus ffprobe ffmpeg python3 \
 	"${XDP_LIBEXEC:-/usr/libexec}/xdg-desktop-portal"; do
@@ -51,7 +56,7 @@ done
 # ---- helpers ----
 vframes() { ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 "$1"; }
 probe() { ffprobe -v error -show_entries stream=index,codec_name,width,height,duration -of compact=p=0 "$1" | tr '\n' ' '; }
-decodes() { [ -z "$(ffmpeg -v error -i "$1" -f null - 2>&1)" ]; }
+decodes() { ffmpeg -nostdin -xerror -v error -i "$1" -map 0 -f null - >/dev/null 2>&1; }
 loudness() { ffmpeg -i "$1" -map 0:a:${2:-0} -af volumedetect -f null - 2>&1 | sed -n 's/.*mean_volume: \(.*\) dB/\1/p'; }
 journal() { python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {}, {"j": j}))' "$1/take.json" "$2"; }
 only_take() { ls -d "$1"/take-* 2>/dev/null | head -1; }
@@ -157,13 +162,26 @@ state=$(journal "$t" 'j["state"]')
 closed=$(journal "$t" 'sum(1 for s in j["segments"] if s["closed"])')
 onDisk=$(ls "$t"/seg-*.mkv | wc -l)
 segsum=0
-for s in "$t"/seg-*.mkv; do decodes "$s" && segsum=$((segsum + $(vframes "$s"))); done
+for s in "$t"/seg-*.mkv; do
+	# An open fragment may have a truncated tail but still contain decodable frames.
+	count=$(vframes "$s" 2>/dev/null)
+	[[ $count =~ ^[0-9]+$ ]] && segsum=$((segsum + count))
+done
 echo "   after SIGKILL: state=$state, $closed journaled closed, $onDisk on disk, $segsum frames decodable by ffmpeg"
+# Exercise refusal and retry on the same media without filling a shared volume.
+"$bin" recover --out "$WORK/kill" --reserve 999999G > "$WORK/kill-space.jsonl" 2> "$WORK/kill-space.err"
+rc=$?
+if [ "$rc" = 5 ] && [ "$onDisk" -gt 0 ] && [ "$onDisk" = "$(ls "$t"/seg-*.mkv | wc -l)" ] \
+	&& [ ! -e "$t/take.mp4" ] && grep -q 'joining needs' "$WORK/kill-space.err"; then
+	pass recovery-reserve "exit 5 before promotion, all $onDisk original fragments retained"
+else
+	fail recovery-reserve "rc=$rc, original fragments $onDisk"
+fi
 "$bin" recover --out "$WORK/kill" --full-decode --keep-segments > "$WORK/kill-recover.jsonl" 2> "$WORK/kill-recover.err"
 rc=$?
 if [ $rc = 0 ] && [ -f "$t/take.mp4" ]; then
 	frames=$(vframes "$t/take.mp4")
-	[ "$state" = recording ] && [ "$frames" -ge $((closed * 115)) ] && [ "$frames" -le "$segsum" ] && decodes "$t/take.mp4" \
+	[ "$state" = recording ] && [ "$closed" -gt 0 ] && [ "$frames" -ge $((closed * 115)) ] && [ "$frames" -le "$segsum" ] && decodes "$t/take.mp4" \
 		&& pass sigkill-recovery "state was '$state'; recover joined $frames frames ($(journal "$t" 'j["result"]["segments_joined"]') segments, $(journal "$t" 'len(j["result"].get("segments_skipped") or [])') skipped); $(probe "$t/take.mp4")" \
 		|| fail sigkill-recovery "state=$state frames=$frames closed=$closed segsum=$segsum"
 else
