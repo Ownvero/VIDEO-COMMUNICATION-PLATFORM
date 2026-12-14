@@ -114,6 +114,7 @@ else writeFileSync(prefix+".srt",mode==="large"?"X".repeat(1024**2+1):"1\\n00:00
     OWNVERO_WHISPER_CLI: cli,
     OWNVERO_WHISPER_MODEL: model,
     OWNVERO_WHISPER_LANGUAGE: "auto",
+    OWNVERO_WHISPER_DIR: "",
   };
   const saved = Object.entries(vars).map(([k]) => [k, process.env[k]]);
   let server;
@@ -192,6 +193,10 @@ test(
       403,
     );
     assert.equal((await call(tone(), { "X-Ownvero": "" })).status, 403);
+    assert.equal(
+      (await call(tone(), { "X-Ownvero-Model": "../tiny" })).status,
+      400,
+    );
     assert.equal(
       (await call(tone(), { "X-Ownvero-Language": "en --translate" })).status,
       400,

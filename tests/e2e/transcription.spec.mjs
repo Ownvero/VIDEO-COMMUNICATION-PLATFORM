@@ -11,9 +11,18 @@ async function open(page, fixture) {
   await expect(button(page, "Play")).toBeEnabled();
 }
 const speech = "/api/transcription";
-const { TEST_SPEECH, OWNVERO_WHISPER_CLI, OWNVERO_WHISPER_MODEL } = process.env;
+const {
+  TEST_SPEECH,
+  OWNVERO_WHISPER_CLI,
+  OWNVERO_WHISPER_MODEL,
+  OWNVERO_WHISPER_DIR,
+} = process.env;
 
-if (TEST_SPEECH && OWNVERO_WHISPER_CLI && OWNVERO_WHISPER_MODEL) {
+if (
+  TEST_SPEECH &&
+  OWNVERO_WHISPER_CLI &&
+  (OWNVERO_WHISPER_MODEL || OWNVERO_WHISPER_DIR)
+) {
   test("Local Whisper recognises generated speech from an edited mix, ready for correction and export", async ({
     page,
   }) => {
@@ -28,6 +37,9 @@ if (TEST_SPEECH && OWNVERO_WHISPER_CLI && OWNVERO_WHISPER_MODEL) {
     await click(page, "Captions");
     await expect(button(page, "Generate captions")).toBeVisible();
     expect(posts).toHaveLength(0);
+    const selected = OWNVERO_WHISPER_DIR
+      ? await page.getByLabel("Speech model").inputValue()
+      : undefined;
     await shot(page, "speech-ready");
     await click(page, "Generate captions");
     await expect(button(page, "Use captions")).toBeVisible({ timeout: 20000 });
@@ -35,6 +47,7 @@ if (TEST_SPEECH && OWNVERO_WHISPER_CLI && OWNVERO_WHISPER_MODEL) {
     const request = posts[0];
     expect(request.url()).toBe(new URL(speech, page.url()).href);
     expect(request.headers()["content-type"]).toBe("audio/wav");
+    expect(request.headers()["x-ownvero-model"]).toBe(selected);
     const size = Number(await request.headerValue("content-length"));
     expect(Math.abs((size - 44) / 32000 - 4.5)).toBeLessThan(0.05);
     const preview = page.getByLabel("Caption preview");
@@ -148,4 +161,35 @@ test("A muted timeline is rejected before transferring any audio", async ({
   await expect(page.getByRole("alert")).toContainText("silent or too quiet");
   expect(sent).toBe(0);
   await expect(button(page, "Import SRT or VTT")).toBeEnabled();
+});
+
+test("Selecting a verified model restricts the language without uploading audio", async ({
+  page,
+}) => {
+  let sent = 0;
+  await page.route("**" + speech, async (route) => {
+    if (route.request().method() === "POST") sent++;
+    await route.fulfill({
+      json: {
+        available: true,
+        language: "en",
+        models: [
+          { id: "tiny.en", language: "en" },
+          { id: "tiny", language: "auto" },
+        ],
+      },
+    });
+  });
+  await open(page, "tests/native-fixture.mp4");
+  await click(page, "Captions");
+  const model = page.getByLabel("Speech model");
+  const language = page.getByLabel("Spoken language");
+  await expect(model).toHaveValue("tiny.en");
+  await expect(language).toHaveCount(0);
+  await model.selectOption("tiny");
+  await expect(language).toHaveValue("auto");
+  await language.selectOption("fr");
+  await model.selectOption("tiny.en");
+  await expect(language).toHaveCount(0);
+  expect(sent).toBe(0);
 });

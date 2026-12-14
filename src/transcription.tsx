@@ -2,10 +2,12 @@ import { AudioLines, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Cue, Project } from "./contracts.ts";
 import { duration, fmt, parseCues } from "./model.ts";
-import { render } from "./render.ts";
+import { mixer } from "./mixer.ts";
+import { media } from "./store.ts";
 import "./transcription.css";
 
 type Props = { p: Project; setCues: (cues: Cue[]) => void };
+type SpeechModel = { id: string; language: string };
 const endpoint = "/api/transcription";
 const local =
   location.protocol === "http:" &&
@@ -45,26 +47,21 @@ const languageName = (value: string) =>
     ? "Detect automatically"
     : (new Intl.DisplayNames(["en"], { type: "language" }).of(value) ?? value);
 
-// The renderer already applies cuts, linked tracks and gain. Decode just that
-// mix at Whisper's sample rate and send a fixed mono PCM layout to loopback.
+// Use the export mixer directly at the model rate. Keep only the bounded
+// mono request and a one-second stereo window, without a full WAV round trip.
 async function prepare(
   p: Project,
   signal: AbortSignal,
   progress: (n: number) => void,
 ) {
-  const mixed = await render(p, "WAV", signal, progress);
-  signal.throwIfAborted();
   const rate = 16000;
-  const ctx = new OfflineAudioContext(1, 1, rate);
-  const data = await ctx.decodeAudioData(await mixed.arrayBuffer());
   signal.throwIfAborted();
-  if (data.sampleRate !== rate || !data.length || data.length > rate * 600)
+  const mix = mixer(p, rate, media);
+  if (!mix.length || mix.length > rate * 600)
     throw Error(
       "Cannot prepare this mix. Choose a cut of ten minutes or less.",
     );
-  const left = data.getChannelData(0),
-    right = data.numberOfChannels > 1 ? data.getChannelData(1) : left;
-  const buffer = new ArrayBuffer(44 + data.length * 2);
+  const buffer = new ArrayBuffer(44 + mix.length * 2);
   const b = new DataView(buffer);
   const text = (i: number, s: string) => {
     for (const c of s) b.setUint8(i++, c.charCodeAt(0));
@@ -82,10 +79,21 @@ async function prepare(
   text(36, "data");
   b.setUint32(40, buffer.byteLength - 44, true);
   let peak = 0;
-  for (let i = 0; i < data.length; i++) {
-    const v = Math.max(-1, Math.min(1, (left[i] + right[i]) / 2));
-    peak = Math.max(peak, Math.abs(v));
-    b.setInt16(44 + 2 * i, Math.round(v * 32767), true);
+  try {
+    while (mix.position < mix.length) {
+      signal.throwIfAborted();
+      const at = mix.position;
+      const [left, right] = await mix.next(Math.min(rate, mix.length - at));
+      signal.throwIfAborted();
+      for (let i = 0; i < left.length; i++) {
+        const v = Math.max(-1, Math.min(1, (left[i] + right[i]) / 2));
+        peak = Math.max(peak, Math.abs(v));
+        b.setInt16(44 + 2 * (at + i), Math.round(v * 32767), true);
+      }
+      progress(mix.position / mix.length);
+    }
+  } finally {
+    mix.close();
   }
   if (peak <= 32 / 32767)
     throw Error(
@@ -116,8 +124,9 @@ export function Transcription({ p, setCues }: Props) {
     clips.map((c) => [c.source, c.start, c.end]),
     layout.gain,
     layout.fade,
-    layout.mix?.mic,
-    layout.mix?.system,
+    layout.mix,
+    layout.effects,
+    p.sources.map(({ id, tracks }) => [id, tracks]),
   ]);
   return <LocalSpeech p={p} setCues={setCues} key={key} />;
 }
@@ -154,6 +163,8 @@ function LocalSpeech({ p, setCues }: Props) {
   const [service, connect] = useState<
     "checking" | "off" | "ready" | "locked" | "unreachable"
   >("checking");
+  const [models, setModels] = useState<SpeechModel[]>([]);
+  const [model, choose] = useState("");
   const [language, select] = useState("auto"),
     [multi, allow] = useState(false);
   const [draft, preview] = useState<Cue[]>([]);
@@ -171,7 +182,7 @@ function LocalSpeech({ p, setCues }: Props) {
           ...request,
           signal: AbortSignal.any([
             controller.signal,
-            AbortSignal.timeout(5000),
+            AbortSignal.timeout(15000),
           ]),
         });
         if (controller.signal.aborted) return;
@@ -181,6 +192,8 @@ function LocalSpeech({ p, setCues }: Props) {
         if (controller.signal.aborted) return;
         if (!state?.available || !/^(auto|[a-z]{2,3})$/.test(state.language))
           return connect("off");
+        setModels(state.models ?? []);
+        choose(state.models?.[0]?.id ?? "");
         select(state.language);
         allow(state.language === "auto");
         connect("ready");
@@ -215,7 +228,11 @@ function LocalSpeech({ p, setCues }: Props) {
         method: "POST",
         body: audio,
         signal,
-        headers: { "X-Ownvero": "1", "X-Ownvero-Language": language },
+        headers: {
+          "X-Ownvero": "1",
+          "X-Ownvero-Language": language,
+          ...(model ? { "X-Ownvero-Model": model } : {}),
+        },
       });
       if (response.status === 401) {
         connect("locked");
@@ -364,6 +381,28 @@ function LocalSpeech({ p, setCues }: Props) {
             {message ||
               "Process only the edited audio mix with Whisper on this computer."}
           </p>
+          {models.length > 0 && (
+            <label>
+              Speech model
+              <select
+                value={model}
+                onChange={(e) => {
+                  const selected = models.find((m) => m.id === e.target.value)!;
+                  choose(selected.id);
+                  allow(selected.language === "auto");
+                  select(selected.language);
+                  warn("");
+                }}
+              >
+                {models.map(({ id }) => (
+                  <option key={id} value={id}>
+                    {id} ·{" "}
+                    {id.endsWith(".en") ? "English only" : "Multilingual"}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {multi ? (
             <label>
               Spoken language

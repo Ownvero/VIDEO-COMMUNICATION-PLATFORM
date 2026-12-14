@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { modelLibrary } from "./whisperModels.mjs";
 import { check, RequestError } from "./auth.mjs";
 
 const maxAudio = 44 + 600 * 32000;
@@ -92,6 +93,8 @@ async function recognise({ cli, model, language }, audio, signal) {
           windowsHide: true,
           // Do not forward server credentials or environment-based CLI options.
           env: {
+            // Let OpenMP workers sleep while other encoders need the CPU.
+            OMP_WAIT_POLICY: "PASSIVE",
             TMPDIR: dir,
             TEMP: dir,
             TMP: dir,
@@ -136,8 +139,10 @@ async function recognise({ cli, model, language }, audio, signal) {
 
 export function localTranscription(options, env = process.env) {
   const cli = env.OWNVERO_WHISPER_CLI,
-    model = env.OWNVERO_WHISPER_MODEL;
+    configuredModel = env.OWNVERO_WHISPER_MODEL,
+    directory = env.OWNVERO_WHISPER_DIR;
   const language = env.OWNVERO_WHISPER_LANGUAGE || "auto";
+  const inspect = modelLibrary(directory, language);
   let busy = false;
   return async (req, res, bytes, user) => {
     check(
@@ -148,22 +153,46 @@ export function localTranscription(options, env = process.env) {
       403,
       "Local captions require a direct loopback connection.",
     );
-    const enabled =
+    const configured =
       /^(auto|[a-z]{2,3})$/.test(language) &&
-      (await ready(cli, constants.X_OK)) &&
-      (await ready(model, constants.R_OK));
-    if (req.method === "GET")
-      return enabled ? { available: true, language } : { available: false };
-    check(enabled, 503, "Local transcription is not configured.");
+      (await ready(cli, constants.X_OK));
+    // A directory takes precedence so a failed digest cannot fall back to
+    // unverified weights. The original single-path deployment still works.
+    const models = !configured
+      ? []
+      : directory
+        ? await inspect()
+        : (await ready(configuredModel, constants.R_OK))
+          ? [{ id: undefined, path: configuredModel, language }]
+          : [];
+    if (req.method === "GET") {
+      if (!models.length) return { available: false };
+      return {
+        available: true,
+        language: models[0].language,
+        ...(directory
+          ? { models: models.map(({ id, language }) => ({ id, language })) }
+          : {}),
+      };
+    }
+    check(models.length, 503, "Local transcription is not configured.");
+    const selected = models.find(
+      ({ id }) => id === req.headers["x-ownvero-model"],
+    );
+    check(
+      selected,
+      400,
+      "Choose an installed model. Reopen Captions to refresh.",
+    );
     check(
       req.headers.origin === "http://" + req.headers.host,
       403,
       "Use the local Studio origin.",
     );
-    const spoken = req.headers["x-ownvero-language"] ?? language;
+    const spoken = req.headers["x-ownvero-language"] ?? selected.language;
     check(
       /^(auto|[a-z]{2,3})$/.test(spoken) &&
-        (language === "auto" || spoken === language),
+        (selected.language === "auto" || spoken === selected.language),
       400,
       "Check the spoken language.",
     );
@@ -187,7 +216,7 @@ export function localTranscription(options, env = process.env) {
       const signal = AbortSignal.any([timeout, disconnected.signal]);
       try {
         const result = await recognise(
-          { cli, model, language: spoken },
+          { cli, model: selected.path, language: spoken },
           audio,
           signal,
         );

@@ -21,19 +21,37 @@ On macOS you can also run `zsh "Start Ownvero.command"` in the extracted package
 
 Use `en` for an English-only model. With a multilingual model, leave `OWNVERO_WHISPER_LANGUAGE` unset or set it to `auto` for language detection and an optional language menu. To fix a language for everyone on the instance, supply its two- or three-letter Whisper code. Automatic detection can be unreliable for brief recordings. The adapter does not identify speakers or translate.
 
+### Install verified models offline
+
+For a choice of models, set `OWNVERO_WHISPER_DIR` instead of the single model path. Use a private directory outside the served files and keep it writable only by the operator. Copy the original, unquantised GGML files to this machine, then run the installer from the checkout or self-hosted package. It stages a local copy, checks the SHA-256 from the pinned [model catalogue](../server/whisperModels.mjs) and adds the checked file without replacing anything. A local file system with hard links is required for installation.
+
+```sh
+export OWNVERO_WHISPER_CLI="/absolute/path/to/whisper-cli"
+export OWNVERO_WHISPER_DIR="$HOME/.ownvero/models"
+export OWNVERO_WHISPER_LANGUAGE=auto
+node server/whisperModels.mjs install tiny.en /absolute/path/to/ggml-tiny.en.bin
+node server/whisperModels.mjs install tiny /absolute/path/to/ggml-tiny.bin
+node server/whisperModels.mjs list
+node server/index.mjs
+```
+
+Open **Captions → Speech model**. Choose `tiny.en`, `base.en` or `small.en` for English only. Choose `tiny`, `base` or `small` for multilingual input. The language menu appears when the selection supports detection and the operator allows it. A fixed non-English server language excludes English-only models. To remove a model, stop the server and move its file out of the directory.
+
+Directory mode takes precedence over `OWNVERO_WHISPER_MODEL`. The server checks digests when first listing the files and rechecks changed files. Reopen Captions to refresh the selection. Missing, invalid and symlinked files stay hidden. `list` reports absent, rejected or unreadable weights. The original single-path setting still supports custom weights and requires independent operator verification.
+
 ## Privacy, limits and troubleshooting
 
 - Generation requires a direct HTTP connection to Studio on localhost, 127.0.0.1 or IPv6 loopback. Public hosting, reverse proxies, the browser extension and the embedded Mac editor cannot run this local service. They can import SRT or VTT. Use the web Studio on this computer for automatic captions.
 - The [server](operations.md) uses the existing publisher session. If a key is required, sign in through **Share**, close it without publishing, then select **Check again** in Captions. Without keys, local processes can use the server. Set credentials on a shared computer.
 - Opening the panel checks availability. Only **Generate captions** sends the edited audio mix to the local service. The mix reflects the cut order, included linked audio, volume and fades. Visual masks do not remove speech. The request excludes video, filenames, notes, existing captions and source files.
-- The browser uses its WAV renderer and resamples to 16 kHz mono. The cut must be 0.25 seconds to 10 minutes. Each decoded source must be at most 150 MiB and 10 minutes. If decoding fails, check that the recording contains an audible track. For longer recordings, use the standalone tool below.
+- The browser mixes one-second windows directly at 16 kHz, including enabled audio processing and linked track offsets. The cut must be 0.25 seconds to 10 minutes. Sources exceeding 150 MiB or 10 minutes require WebM or MP4 with a supported streaming decoder. If decoding fails, check that the recording contains an audible track. For longer recordings, use the standalone tool below.
 - **Cancel transcription** stops the current job. Changing the cut or mix, leaving Captions or closing Studio discards an unapplied draft. Browser decoding already underway can finish before cancellation takes effect. Applied captions become part of the locally saved project and editable archive.
 - The server accepts one job at a time and limits each client address to 12 submissions per minute. Recognition stops after five minutes. Try a shorter section or a smaller model if it times out. During inference, the server uses a private temporary directory. It removes the WAV and subtitle file after success, failure or handled cancellation. After a machine crash, check the system temporary directory for leftover `ownvero-speech-` directories.
 - Only process recordings you are authorised to use. The configured executable runs with the server account's operating system access, outside a sandbox. The service does not forward server credentials in the child environment or log audio, text or CLI output. An untrusted executable or model can still compromise privacy.
 
 ### Loopback API
 
-`GET /api/transcription` returns `{"available":false}` or `{"available":true,"language":"en"}` with the configured language. `POST /api/transcription` requires a matching Origin, the usual `X-Ownvero: 1` header and a Content-Length. The body is `audio/wav` with a 44-byte PCM16 little-endian header, one 16 kHz channel and no extra chunks. Maximum request size is 19,200,044 bytes. The optional `X-Ownvero-Language` header can override automatic detection. A successful response contains a `captions` string with at most 1 MiB of SRT. Studio clips cues to the timeline. The API accepts no model path, executable path or remote URL.
+`GET /api/transcription` returns `{"available":false}` or `{"available":true,"language":"en"}` with the configured language. `POST /api/transcription` requires a matching Origin, the usual `X-Ownvero: 1` header and a Content-Length. The body is `audio/wav` with a 44-byte PCM16 little-endian header, one 16 kHz channel and no extra chunks. Maximum request size is 19,200,044 bytes. The optional `X-Ownvero-Language` header can override automatic detection. In directory mode the GET response also includes a `models` array with `id` and `language` per verified, compatible entry. Set `X-Ownvero-Model` on POST to one of those IDs. Never send it for single-path setups. A successful response contains a `captions` string with at most 1 MiB of SRT. Studio clips cues to the timeline. The API accepts no model path, executable path or remote URL.
 
 ## Standalone conversion
 

@@ -117,6 +117,7 @@ function run({ name, path, args }, cwd, signal) {
     // Keep transcripts and raw diagnostics off stdout and out of logs.
     const child = spawn(path, args, {
       cwd,
+      env: { OMP_WAIT_POLICY: "PASSIVE", ...process.env },
       windowsHide: true,
       stdio: "ignore",
     });
