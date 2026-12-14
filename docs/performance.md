@@ -89,7 +89,14 @@ The one-hour synchronization trial, two-hour endurance run and physical capture 
 | 5a91ca0 with preview blur removed, VP8, 15 s | 15.128 s | 7.14 | 72.93% | 1.76% | −1,528 ms | Failed |
 | Same change, VP8 with Chromium GPU disabled, 15 s | 15.218 s | 4.93 | 77.13% | 3.69% | −2,341 ms | Failed |
 | Same change, explicit VP9, 15 s | 15.618 s | 23.69 | 0.54% | 4.59% | +42 ms | Passed |
+| 9590766 recording logic, explicit VP9, 600 s | 600.672 s | 26.13 | 0.19% | 2.25% | +93 ms | Passed |
 
 The original ten-minute VP8 take saved 534 fragments and reopened near both ends. Its video stopped at 598.879 s, below the 599 s minimum. Chromium used 134.17% of one CPU core and peaked at 1,161 MiB sampled RSS. The generator missed 3,528 deadlines in addition to the shortfall between requested and encoded frames. High loss continued on the short VP8 runs. The 15-second VP9 trial saved 370 of 372 requested frames, while the source missed 99 deadlines. Even that trial fell short of 30 fps. These results support offering a codec choice. They cannot establish one preferred encoder across systems.
 
 All five 15-second trials exported real single-source editable projects. FFprobe 7.1.5 matched the encoded packet counts and dimensions. FFmpeg 7.1.5 decoded both tracks even on the trials that failed the tail check. A decodable file can still be missing footage. The application now omits redundant backdrop blur on the opaque recording dialog and exposes a VP9 choice on supported browsers. Automatic keeps the existing preference for VP8. The [recording regression log](evidence/recording-tests.txt) covers four unit tests and eight Chromium journeys on 9590766, including a separate microphone with VP9 and a recovered four-track recording.
+
+### Ten-minute VP9 repeat
+
+`OWNVERO_CHROMIUM=/usr/bin/chromium node scripts/soak.mjs --seconds 600 --height 720 --fps 30 --codec vp9 --probe` passed the duration, replay, packet-count and decode checks. The isolated 077b1f0 build had the recording logic and harness committed in 9590766. Two selectors styling the settings panel changed before commit. Studio reopened the 567-fragment take, including playback near the end. FFprobe counted 15,696 VP9 and 8,742 Opus packets in the 45,570,239-byte WebM source exported in the editable archive. FFmpeg decoded both streams in full. The final video timestamp was 600.652 s. Chromium averaged 76.36% of one CPU core, with a sampled peak of 856 MiB RSS.
+
+The source missed 2,296 deadlines, then 30 of 15,726 requested frames did not reach the file. The measured 26.13 fps therefore falls below the requested 30 fps even with less than 1% request shortfall. The 93 ms difference in timestamp spans is not a calibrated synchronisation measurement. The automatic VP8 path still needs qualification under load. Test on the intended hardware before relying on either codec for long recordings.

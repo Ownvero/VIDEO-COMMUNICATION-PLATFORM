@@ -619,6 +619,107 @@
           "requestShortfallPercent": 0.54
         }
       }
+    },
+    {
+      "base": "077b1f0",
+      "trial": "600s explicit VP9, UI selection and archive verification",
+      "date": "2026-12-14",
+      "revision": "Isolated 077b1f0 plus recording changes in 9590766. The final commit has two additional CSS selector changes for the settings panel. The recorder logic, capture logic, and soak script match 9590766.",
+      "host": "Linux x86_64, cgroup 4 CPUs / 16 GiB, generated inputs, no GPU. Compilation, browser, and export workloads ran concurrently for parts of the test.",
+      "command": "OWNVERO_CHROMIUM=/usr/bin/chromium node scripts/soak.mjs --seconds 600 --height 720 --fps 30 --codec vp9 --probe",
+      "probe": "FFmpeg and FFprobe 7.1.5",
+      "harness": "passed",
+      "failure": null,
+      "report": {
+        "device": {
+          "platform": "linux 6.18.64",
+          "cpu": "AMD EPYC 9V74 80-Core Processor",
+          "memoryMiB": 18008,
+          "node": "v24.22.3",
+          "chromium": "156.0.8078.79"
+        },
+        "requested": {
+          "seconds": 600,
+          "height": 720,
+          "fps": 30,
+          "recover": false,
+          "codec": "vp9",
+          "software": false,
+          "probe": true
+        },
+        "timing": {
+          "loadMs": 667.88,
+          "recordingUiMs": 383.16,
+          "previewMs": 462.81,
+          "finalizeMs": 856.79,
+          "studioReplayDurationSeconds": 600.67
+        },
+        "recording": {
+          "requests": 15726,
+          "missed": 2296,
+          "elapsedMs": 600724.4999999999,
+          "totalVideoFrames": 15724,
+          "droppedVideoFrames": 354
+        },
+        "saved": {
+          "trailingBytes": 0,
+          "mime": "video/webm;codecs=vp9,opus",
+          "width": 1280,
+          "height": 720,
+          "seconds": 600.6724,
+          "chunks": 567,
+          "bytes": 45570239,
+          "video": {
+            "type": 1,
+            "count": 15696,
+            "first": 0,
+            "last": 600652
+          },
+          "audio": {
+            "type": 2,
+            "count": 8742,
+            "first": 49,
+            "last": 600608
+          },
+          "endpointDeltaMs": 93
+        },
+        "archive": {
+          "streams": [
+            {
+              "codec_name": "vp9",
+              "codec_type": "video",
+              "width": 1280,
+              "height": 720,
+              "nb_read_packets": "15696"
+            },
+            {
+              "codec_name": "opus",
+              "codec_type": "audio",
+              "nb_read_packets": "8742"
+            }
+          ],
+          "decoded": true
+        },
+        "resources": {
+          "samples": 117,
+          "chromiumCpuPercentOneCore": 76.36,
+          "peakSampledRssMiB": 856,
+          "before": {
+            "freeMiB": 14817.99,
+            "quotaLeftMiB": 10240
+          },
+          "after": {
+            "freeMiB": 13817.53,
+            "quotaLeftMiB": 10240
+          }
+        },
+        "metrics": {
+          "encodedFps": 26.13,
+          "encodedKbps": 606.92,
+          "previewDroppedPercent": 2.25,
+          "requestShortfallPercent": 0.19
+        }
+      }
     }
   ]
 }
