@@ -1,9 +1,42 @@
+import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { check } from "./auth.mjs";
 import { dirname } from "node:path";
 
 export const CHUNK = 4 * 1024 * 1024;
 export const MIME = /^(video|audio)\/(webm|mp4)$/;
+
+export const checksum = (bytes) =>
+  "sha256 " + createHash("sha256").update(bytes).digest("base64");
+
+// Digest the SHA-256 digests of consecutive 4 MiB blocks. This matches the
+// browser's incremental Blob reader independently of the PATCH boundaries.
+export class BlockDigest {
+  #block = createHash("sha256");
+  #filled = 0;
+  #blocks = createHash("sha256");
+  #empty = true;
+  update(bytes) {
+    for (let at = 0; at < bytes.length;) {
+      const take = Math.min(CHUNK - this.#filled, bytes.length - at);
+      this.#block.update(bytes.subarray(at, at + take));
+      this.#filled += take;
+      at += take;
+      if (this.#filled === CHUNK) this.#next();
+    }
+    return this;
+  }
+  #next() {
+    this.#blocks.update(this.#block.digest());
+    this.#block = createHash("sha256");
+    this.#empty = false;
+    this.#filled = 0;
+  }
+  digest() {
+    if (this.#filled || this.#empty) this.#next();
+    return this.#blocks.digest("hex");
+  }
+}
 
 export function clean(value, max) {
   check(

@@ -15,19 +15,23 @@ import {
 } from "./review.mjs";
 import { MediaStorage } from "./storage.mjs";
 import { FileSource } from "./files.mjs";
-import { createHash } from "node:crypto";
+import { ensureStaging, Staging } from "./staging.mjs";
 import { ensureJobs, PublicationJobs } from "./jobs.mjs";
 import { connect } from "./database.mjs";
 import { mkdirSync } from "node:fs";
 import { statfs, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { check, randomId, digest, protect, verify } from "./auth.mjs";
-import { append, clean, publication, validateFile } from "./media.mjs";
+import {
+  append,
+  checksum,
+  clean,
+  publication,
+  validateFile,
+} from "./media.mjs";
 
 const absent = [404, "Not found."];
 const day = 86400000;
-const checksum = (bytes) =>
-  "sha256 " + createHash("sha256").update(bytes).digest("base64");
 const present = ({
   token,
   title,
@@ -82,6 +86,8 @@ export class Store {
     this.atomic = this.db.atomic;
     await this.atomic(ensureReviews);
     await this.atomic(ensureJobs);
+    await this.atomic(ensureStaging);
+    this.staging = new Staging(this);
     await this.query(
       `CREATE TABLE IF NOT EXISTS upload_parts (
       upload TEXT REFERENCES uploads(id) ON DELETE CASCADE,
@@ -118,17 +124,41 @@ export class Store {
       "Not enough server storage.",
     );
   }
-  async begin(user, body, key) {
+  async workspaceUsage(query, workspace) {
+    const { used } = await query(
+      `SELECT (SELECT coalesce(sum(size),0) FROM uploads WHERE workspace=?) +
+              (SELECT coalesce(sum(received),0) FROM staging WHERE workspace=?) AS used`,
+    ).get(workspace, workspace);
+    return used;
+  }
+  async available(query, bytes) {
+    const { total } = await query(
+      'SELECT coalesce(sum(size - "offset"),0) AS total FROM uploads WHERE token IS NULL',
+    ).get();
+    await this.space(total + bytes + this.staging.reserved);
+  }
+  async begin(user, body, key, adoption) {
     const info = publication(body, this.options.retention);
     validateAudience(body, this.options);
     const seed = seedReview(body, info.duration);
-    if (key == null) return this.create(user, info, null, body.password, seed);
-    check(/^[A-Za-z0-9_-]{12,128}$/.test(key));
+    if (adoption) {
+      // Internal only. Never allow a caller-supplied idempotency key to
+      // impersonate adoption, including after a lost response.
+      key = "stage:" + adoption.id + ":" + adoption.digest;
+    } else if (key == null)
+      return this.create(user, info, null, body.password, seed);
+    else check(/^[A-Za-z0-9_-]{12,128}$/.test(key));
     return this.exclusive(user.workspace + ":" + key, async () => {
       const old = await this.query(
         "SELECT uploads.*,r.fingerprint FROM uploads LEFT JOIN review_seed r ON uploads.id=r.upload WHERE workspace=? AND idempotency=?",
       ).get(user.workspace, key);
-      if (!old) return this.create(user, info, key, body.password, seed);
+      if (!old) {
+        if (adoption) {
+          check(adoption.prepare, ...absent);
+          adoption.parts = await adoption.prepare(info);
+        }
+        return this.create(user, info, key, body.password, seed, adoption);
+      }
       const conflict = [409, "Idempotency key already used."];
       check(
         Object.entries(info).every(([k, v]) => old[k] === v) &&
@@ -148,7 +178,7 @@ export class Store {
       return this.status(user, old.id);
     });
   }
-  async create(user, info, key, passphrase, seed) {
+  async create(user, info, key, passphrase, seed, adoption) {
     const password =
       seed?.audience === "team"
         ? teamMarker
@@ -159,19 +189,14 @@ export class Store {
       // Include outstanding staged bytes across all workspaces. Serializing
       // the check with insertion keeps concurrent declarations from consuming
       // the same free space.
-      const { total } = await query(
-        'SELECT coalesce(sum(size - "offset"),0) AS total FROM uploads WHERE token IS NULL',
-      ).get();
-      await this.space(total + info.size);
-      const { used } = await query(
-        "SELECT coalesce(sum(size),0) AS used FROM uploads WHERE workspace=?",
-      ).get(user.workspace);
+      await this.available(query, adoption ? 0 : info.size);
+      const used = await this.workspaceUsage(query, user.workspace);
       check(
-        used + info.size <= this.options.quota,
+        used + info.size - (adoption?.credit ?? 0) <= this.options.quota,
         507,
         "Workspace storage quota reached.",
       );
-      const id = randomId();
+      const id = adoption?.id ?? randomId();
       await query(
         `INSERT INTO uploads (id, workspace, actor, size, mime, title, duration, ttl,
                   password, download, cues, touched, idempotency) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -192,6 +217,10 @@ export class Store {
       );
       await initializeReview(query, id, seed);
       await this.audit(user, "upload.created", id, query);
+      if (adoption) {
+        await this.staging.commit(query, user, adoption, info.size);
+        return { id, offset: info.size };
+      }
       return { id, offset: 0 };
     });
   }
@@ -224,12 +253,19 @@ export class Store {
       this.busy.delete(id);
     }
   }
+  async withReceiver(action) {
+    check(this.receiving < 8, 503, "Busy receiving uploads. Please retry.");
+    this.receiving++;
+    try {
+      return await action();
+    } finally {
+      this.receiving--;
+    }
+  }
   async write(user, id, offset, expected, receive) {
     await this.owned(user, id);
-    return this.exclusive(id, async () => {
-      check(this.receiving < 8, 503, "Busy receiving uploads. Please retry.");
-      this.receiving++;
-      try {
+    return this.exclusive(id, () =>
+      this.withReceiver(async () => {
         const upload = await this.owned(user, id);
         check(
           !upload.token && upload.offset === offset,
@@ -269,10 +305,8 @@ export class Store {
           ).run(offset + bytes.length, Date.now(), id);
         });
         return { offset: offset + bytes.length };
-      } finally {
-        this.receiving--;
-      }
-    });
+      }),
+    );
   }
   async verifyParts(id) {
     const parts = await this.query(
@@ -517,6 +551,7 @@ export class Store {
           "retention.deleted",
         );
     }
+    await this.staging.sweep(now);
     await this.query("DELETE FROM audit WHERE created<?").run(now - 90 * day);
   }
 }

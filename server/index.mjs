@@ -192,6 +192,18 @@ async function request(req, res, auth, store, releases, speech) {
     );
   };
   if (
+    path === "/api/transcription/models" &&
+    ["GET", "POST", "DELETE"].includes(method)
+  ) {
+    requirePublisher();
+    if (method === "POST") auth.rateLimit(req, "model-download", 12);
+    return json(
+      res,
+      await speech.models(req, input, () => auth.user(req)),
+      method === "POST" ? 202 : 200,
+    );
+  }
+  if (
     path === "/api/transcription" &&
     (method === "GET" || method === "POST")
   ) {
@@ -223,6 +235,73 @@ async function request(req, res, auth, store, releases, speech) {
     requirePublisher();
     return json(res, await store.history(user));
   }
+  async function patchUpload(target, id) {
+    const offset = req.headers["upload-offset"];
+    check(
+      typeof offset === "string" && /^\d{1,12}$/.test(offset),
+      400,
+      "Expected Upload-Offset.",
+    );
+    const result = await target.write(
+      user,
+      id,
+      Number(offset),
+      req.headers["upload-checksum"],
+      async () => {
+        const chunk = await bytes(req, "application/octet-stream", CHUNK);
+        requirePublisher();
+        return chunk;
+      },
+    );
+    return json(res, result);
+  }
+  const stage = /^\/api\/staging(?:\/([\w-]{32})(?:\/(seal|publish))?)?$/.exec(
+    path,
+  );
+  if (stage) {
+    requirePublisher();
+    check(
+      req.headers["staging-owner"] === user.workspace + "/" + user.actor,
+      403,
+      "Recording account changed. Sign in to the original account.",
+    );
+    const [, id, action] = stage;
+    if (method === "POST") {
+      if (!id || action === "publish") auth.rateLimit(req, "create", 60);
+      const body = await input(
+        req,
+        action === "publish" ? 2 * 1024 * 1024 : undefined,
+      );
+      requirePublisher();
+      if (!id)
+        return json(
+          res,
+          await store.staging.create(
+            user,
+            body,
+            req.headers["idempotency-key"],
+          ),
+        );
+      if (action === "seal")
+        return json(
+          res,
+          await store.staging.seal(user, id, body, requirePublisher),
+        );
+      if (action === "publish")
+        return json(
+          res,
+          await store.staging.publish(user, id, body, requirePublisher),
+        );
+    }
+    if (id && !action) {
+      if (method === "GET")
+        return json(res, await store.staging.status(user, id));
+      if (method === "PATCH") return patchUpload(store.staging, id);
+      if (method === "DELETE")
+        return json(res, await store.staging.remove(user, id));
+    }
+    throw new RequestError(...absent);
+  }
   if (method === "POST" && path === "/api/uploads") {
     requirePublisher();
     auth.rateLimit(req, "create", 60);
@@ -251,26 +330,7 @@ async function request(req, res, auth, store, releases, speech) {
     }
     check(!finish, ...absent);
     if (method === "GET") return json(res, await store.status(user, id));
-    if (method === "PATCH") {
-      const offset = req.headers["upload-offset"];
-      check(
-        typeof offset === "string" && /^\d{1,12}$/.test(offset),
-        400,
-        "Expected Upload-Offset.",
-      );
-      const result = await store.write(
-        user,
-        id,
-        Number(offset),
-        req.headers["upload-checksum"],
-        async () => {
-          const chunk = await bytes(req, "application/octet-stream", CHUNK);
-          requirePublisher();
-          return chunk;
-        },
-      );
-      return json(res, result);
-    }
+    if (method === "PATCH") return patchUpload(store, id);
     if (method === "DELETE") {
       const row = await store.owned(user, id);
       check(!row.token, 409, "Revoke the published link instead.");
@@ -469,6 +529,7 @@ export async function start(options = config()) {
     // commit. Retain the catalogue and volume lock until all writers finish.
     server.closedDatabase = Promise.allSettled([
       store.jobs.stop(),
+      speech.close?.(),
       maintaining,
       ...inflight,
     ]).then(() => store.db.close());
@@ -483,6 +544,7 @@ export async function start(options = config()) {
     });
   } catch (error) {
     clearInterval(cleanup);
+    await speech.close?.();
     await store.db.close();
     throw error;
   }

@@ -27,7 +27,7 @@ import { parseArgs } from "node:util";
 import { S3Storage, objectKey } from "./s3.mjs";
 
 const block = 16 * 1024 * 1024;
-const mediaName = /^[A-Za-z0-9_-]{32}\.bin$/;
+const mediaName = /^[A-Za-z0-9_-]{32}\.(?:bin|staging)$/;
 const snapshotName = /^[a-f0-9]{32}$/;
 
 export class DirectoryStorage {

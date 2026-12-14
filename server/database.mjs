@@ -138,6 +138,7 @@ function pgQuery(connection) {
           "ttl",
           "touched",
           "available",
+          "received",
           "position",
           "expiresAt",
           "created",
