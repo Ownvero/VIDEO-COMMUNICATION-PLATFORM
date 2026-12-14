@@ -19,14 +19,19 @@ Linux 6.18 x86_64, 4 vCPU, 15 GiB RAM, no GPU, no display. Node 22.23.5, npm 10.
 
 ### Workstreams
 
-| Workstream | Scope | State |
-| --- | --- | --- |
-| W1 Export engine | Streaming muxers, chunked audio mixing, disk-backed output, resolution/frame-rate presets, background jobs, output verification | In progress |
-| W2 Audio | Loudness measurement and normalisation, compressor, noise reduction | Planned |
-| W3 Transcription | Local whisper.cpp build, model manager, confidence, multilingual | Planned |
-| W4 Sharing | Compose execution, S3-compatible live media, upload during recording | Planned |
-| W5 Linux capture | XDG portal and PipeWire recorder | Planned |
-| W6 Studio | Named versions, relinking, track offsets | Planned |
+Current state per workstream: [WORKSTREAM_STATUS.md](WORKSTREAM_STATUS.md).
+
+### What this session delivered (continued after the usage-limit pause)
+
+- **W1 export engine.** Adopted the owner's sync fixes (05d134a, D-007 to D-011). Fixed three benchmark faults (D-013) and one regression caught by the benchmark before it was pushed (D-012). The quick tier and the 10, 30 and 60-minute tier pass with sound within ±5 ms of where the source has it and every flash on the frame a player presents. The previous ±5 ms check against nominal times was wrong for stream-copied fixtures whose frames are off the output grid; see [docs/benchmark.md](docs/benchmark.md#how-sync-is-judged).
+- **W2 audio** (`src/dsp.ts`, `src/sound.ts`). Loudness measurement within 0.1 LU of FFmpeg ebur128, normalisation with a -1 dBFS sample-peak ceiling, compressor, speech noise reduction, Sound profiles for precise movies and WAV.
+- **W3 transcription** and **W4 sharing** merged after review of their diffs (no network calls beyond the pinned model host and the local server; staging is owner-scoped and never served; the Docker CA secret is build-only).
+- **W6 Studio**: named versions, media relinking and linked-track offsets, carried through archives.
+- Docs: [Studio export and versions](docs/studio.md), [architecture](docs/architecture.md#frame-by-frame-browser-export), [feature register](BUILD_STATUS.md), README.
+
+### Verification at the end of this session
+
+See the table in [docs/benchmark.md](docs/benchmark.md) for export timings. Test totals are recorded in [RESUME.md](RESUME.md) with the commit they ran on.
 
 ## Continuation
 

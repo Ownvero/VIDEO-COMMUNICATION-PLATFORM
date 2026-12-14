@@ -36,9 +36,38 @@ Choose **Draw privacy mask** and drag over the video. A mask follows the unzoome
 
 ### Choose an export
 
-**Precise MP4** is a local, frame-by-frame H.264 export for short edits. Choose it for timed cuts, demonstrations or a video to accompany a guide. It draws the timeline at 30 frames per second and fits the last frame to the duration. It can take longer than playback. The option requires WebCodecs AVC and AAC support, a timeline of up to 60 seconds, an output up to 1920 × 1080 or 1080 × 1920 and used picture and audio inputs up to ten minutes and 150 MiB each. If any sound input cannot be decoded, Studio asks before omitting **all** audio. Cancel to check the source or try a standard export. Always check the result.
+**Precise MP4** and **Precise WebM** (under *Frame-accurate movie* in **Export**) draw every frame of the timeline with the preview's drawing code and encode it locally with WebCodecs. There is no length limit. The export runs in the background: the dialog closes, a tray in the corner shows progress and an estimate of the time left, and you can keep editing. The export uses the timeline as it was when you started it.
 
-**WebM** and standard **MP4** render edits in real time. Playback and encoder delays can alter timing across cuts. In Chrome or Edge export the final movie with Studio in the foreground. Format availability depends on the browser. In native Mac Studio, **Export → MP4** uses the local encoder for edits up to five minutes, 1080p and 24 fps, 24 inputs, 500 clips and 1 GiB of used source files. Unchanged MP4s can be saved directly. To continue elsewhere, export **Editable project** and import that private file in browser Studio. Check the rendered file before publishing.
+- **Settings.** Choose the format, size (source size, 720p, 1080p, 1440p or 4K), frame rate (24, 30 or 60 fps), quality and **Sound**. Your choice is remembered in this browser profile. The line under the settings says which encoder will be used (hardware or software), which sound codec, and roughly how large the file will be. If this browser cannot produce the combination, it says why and the button stays disabled. Ownvero never quietly lowers the size or frame rate.
+- **Sound in MP4.** MP4 uses AAC where the browser can encode it. Browsers without an AAC encoder (Chromium on Linux, for example) put Opus in the MP4 instead, and the dialog says so. Some older players, including QuickTime on older macOS, cannot play Opus in MP4. Choose WebM, or export from a browser with AAC.
+- **Storage.** The movie is written to this site's private browser storage while it is made, so long exports do not need to fit in memory. Ownvero checks the available space first and refuses with the amount needed. Exports over 4 GiB are supported.
+- **Checks.** Before the file is saved, Ownvero reads it back: it counts the pictures in the file, checks the sound track's length, plays it in the browser, decodes pictures at the start, middle and end, and decodes sound at both ends. **Checks passed** lists what was verified. If a check fails, nothing is saved and the tray shows why.
+- **Interruptions.** **Cancel export** stops the job and discards the partial file. If the tab closes or crashes mid-export, the tray shows the job as interrupted when you return. Choose **Export again** to start it from the beginning. Partial files are removed automatically.
+- **Missing sound.** If any sound input cannot be decoded, Studio asks before omitting **all** audio. Cancel to check the source instead.
+
+**Sound** applies the same processing to precise movies and to **WAV**:
+
+| Choice | What it does |
+| --- | --- |
+| Original sound | The mix as you hear it in the preview. |
+| Clear voice (-16 LUFS) | Gentle compression, then loudness normalised to -16 LUFS, a common level for online video and podcasts. |
+| Clear voice, less noise (-16 LUFS) | As above, with light reduction of steady background noise such as fan hum or hiss. |
+| Podcast, strong clean-up (-16 LUFS) | Stronger compression and noise reduction for rough recordings. Listen for artefacts. |
+| Broadcast loudness (EBU R128, -23 LUFS) | Loudness normalisation only, to the EBU R128 broadcast target. |
+
+Loudness is measured with the ITU-R BS.1770-4 method (EBU R128 gating). Peaks are kept below -1 dBFS, so a very quiet recording with loud peaks may stay below the target; the finished export reports the measured and reached loudness. Loudness choices read the whole mix once before rendering, which adds an audio-only pass. Noise reduction is designed for speech: a sound that stays completely steady for more than about a second and a half, such as a held musical note, is treated as noise. Use **Original sound** or **Broadcast loudness** for music.
+
+**WebM** and standard **MP4** buttons render edits in real time with the browser's recorder. Playback and encoder delays can alter timing across cuts, so use them for quick drafts and keep Studio in the foreground. **WAV** mixes the sound sample-accurately, with the chosen Sound processing, up to about 6 hours 45 minutes (the WAV format's 4 GiB limit). GIF is offered for timelines up to 30 seconds.
+
+In native Mac Studio, **Export → MP4** uses the local encoder for edits up to five minutes, 1080p and 24 fps, 24 inputs, 500 clips and 1 GiB of used source files. Unchanged MP4s can be saved directly. To continue elsewhere, export **Editable project** and import that private file in browser Studio. Check the rendered file before publishing.
+
+## Keep versions and fix timing
+
+**Versions** in the inspector saves the current timeline, canvas, captions, chapters and track timing under a name. Versions refer to this project's media and take almost no space. **Restore** replaces the open edit with the saved one; Undo returns to the edit you had. The newest 50 versions are kept. Versions travel inside **Editable project** archives.
+
+When a recording has separate camera, microphone or shared-audio tracks, **Canvas → Linked tracks** shows a timing slider for each track of the selected clip's recording. Positive values play that track later, negative values earlier, in 10 ms steps up to two seconds either way (archives accept up to ten). The setting changes only the edit: preview, WAV, standard exports and precise movies all use it, and the original files are untouched. Where the shift moves a track past the start or end of its file, the track is silent there and the camera picture is hidden.
+
+**Replace media file** on a source in the asset list swaps the file behind that source while keeping every clip, link, offset and version that uses it. Use it to bring back a better copy of a recording or to repair a source. Studio refuses a file that is shorter than any clip or version needs, or that has no picture when the source had one (and the reverse). Check the timeline after replacing: a different file at the same times may contain different content.
 
 ## Organize and review
 

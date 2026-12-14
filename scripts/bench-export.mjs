@@ -554,12 +554,22 @@ try {
     const startSnap = await sampleTree(cdp);
     let peakRss = startSnap.rssMiB;
     const rssSamples = [startSnap.rssMiB];
+    // The page's JavaScript heap, to tell script retention from native
+    // (decoder, encoder, storage) memory in the process tree.
+    const heap = () =>
+      page
+        .evaluate(() => performance.memory?.usedJSHeapSize ?? 0)
+        .then((b) => b / MiB)
+        .catch(() => 0);
+    let peakHeap = await heap();
+    const startHeap = peakHeap;
     const timer = setInterval(async () => {
       const s = await sampleTree(cdp).catch(() => null);
       if (s && s.rssMiB > 0) {
         rssSamples.push(s.rssMiB);
         if (s.rssMiB > peakRss) peakRss = s.rssMiB;
       }
+      peakHeap = Math.max(peakHeap, await heap());
     }, 1000);
 
     const t0 = performance.now();
@@ -664,7 +674,33 @@ try {
     const sync = [];
     if (!wav && !allowSilent && syncPoints.length) {
       for (const pt of syncPoints) {
-        sync.push(probeSyncAt(lastSavedPath, pt));
+        // Measure the source at the same point. Stream-copied fixtures
+        // (concat joins) carry pulses a few milliseconds off their nominal
+        // times and off the output frame grid, so the reference is the
+        // source's own flash and burst, not the nominal time.
+        const out = probeSyncAt(lastSavedPath, pt);
+        const src = probeSyncAt(fixturePath, pt);
+        const refAudio = src.burstPts ?? src.flashPts;
+        // A constant-rate export presents, at each frame time T, the latest
+        // source frame with pts <= T (1.5 ms tick tolerance, src/frames.ts).
+        const presented =
+          src.flashPts === null
+            ? null
+            : Math.ceil(round((src.flashPts - 0.0015) * fps, 6)) / fps;
+        sync.push({
+          ...out,
+          sourceFlashPts: src.flashPts,
+          sourceBurstPts: src.burstPts,
+          audioErrMs:
+            out.burstPts !== null && refAudio !== null
+              ? round((out.burstPts - refAudio) * 1000, 2)
+              : null,
+          expectedFlashPts: presented === null ? null : round(presented, 4),
+          videoErrMs:
+            out.flashPts !== null && presented !== null
+              ? round((out.flashPts - presented) * 1000, 2)
+              : null,
+        });
       }
     }
     // Verify FFmpeg decodes start & end cleanly
@@ -695,6 +731,8 @@ try {
       sizeMiB: round(report.bytes / MiB, 2),
       peakRssMiB: round(peakRss, 1),
       endRssMiB: round(endSnap.rssMiB, 1),
+      startHeapMiB: round(startHeap, 1),
+      peakHeapMiB: round(peakHeap, 1),
       cpuPct,
       video: report.video,
       audio: report.audio,
@@ -878,12 +916,21 @@ try {
     }
   }
 
-  // Assert every sync point across all scenarios is within ±5 ms!
+  // Every sync point: sound within ±5 ms of where the source has it (no
+  // drift), and the flash on the frame a player presents for the source
+  // flash (±2 ms; probe resolution is 1 ms). avDiffMs is reported as is: it
+  // includes up to one output frame of grid quantisation when source frames
+  // are not on the output grid.
   for (const r of results) {
     for (const s of r.sync ?? []) {
+      const where = `${r.id} at ${s.targetSec}s (out flash=${s.flashPts} burst=${s.burstPts}; source flash=${s.sourceFlashPts} burst=${s.sourceBurstPts})`;
       assert.ok(
-        s.avDiffMs !== null && Math.abs(s.avDiffMs) <= 5,
-        `${r.id} at ${s.targetSec}s: A/V diff ${s.avDiffMs} ms (flash=${s.flashPts}, burst=${s.burstPts})`,
+        s.audioErrMs !== null && Math.abs(s.audioErrMs) <= 5,
+        `${where}: audio placed ${s.audioErrMs} ms from the source`,
+      );
+      assert.ok(
+        s.videoErrMs !== null && Math.abs(s.videoErrMs) <= 2,
+        `${where}: flash ${s.videoErrMs} ms from the presented frame ${s.expectedFlashPts}`,
       );
     }
   }
