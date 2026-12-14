@@ -170,3 +170,33 @@ test("Studio measures the mix, persists effects, previews and normalises exports
   expect(errors).toEqual([]);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+test("the joined Mac AAC timeline exports both tones in order after negative preroll", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles("tests/native-fixture.mp4");
+  await expect(
+    page.getByRole("button", { name: "Play", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "WAV", exact: true }).click();
+  const download = await pending;
+  const wav = await readFile(await download.path());
+  const rate = 44100;
+  expect(wav.readUInt32LE(24)).toBe(rate);
+  expect(wav.length).toBe(44 + 2 * rate * 4);
+  for (const [second, frequency] of [220, 440].entries()) {
+    let crossings = 0;
+    for (let i = (second + 0.25) * rate; i < (second + 0.75) * rate; i++) {
+      const pos = 44 + i * 4;
+      if (wav.readInt16LE(pos) < 0 && wav.readInt16LE(pos + 4) >= 0)
+        crossings++;
+    }
+    expect(Math.abs(crossings * 2 - frequency)).toBeLessThanOrEqual(2);
+  }
+});

@@ -91,11 +91,16 @@ export class StreamReader implements PcmReader {
   private start = 0;
   private length = 0;
   private data = [new Float32Array(0), new Float32Array(0)];
+  // WebKit's GStreamer decoder buffers a stream with a negative initial PTS,
+  // then emits it in reverse order at flush. Shift only the decoder clock.
+  // The pending queue still positions output on the signed source timeline.
+  private readonly epochUs: number;
   private readonly packets: BlobReader;
   private readonly index: AudioIndex;
   constructor(blob: Blob, index: AudioIndex, rate: number) {
     this.packets = new BlobReader(blob, 256 * 1024);
     this.index = index;
+    this.epochUs = Math.min(0, Math.round((index.times[0] ?? 0) * 1e6));
     this.rate = rate;
     this.r = ratio(index.sampleRate, rate);
   }
@@ -119,8 +124,9 @@ export class StreamReader implements PcmReader {
     try {
       const expected = this.pending.shift();
       const fallback =
-        Math.round((frame.timestamp * this.index.sampleRate) / 1e6) -
-        this.index.skip;
+        Math.round(
+          ((frame.timestamp + this.epochUs) * this.index.sampleRate) / 1e6,
+        ) - this.index.skip;
       // Preserve contiguous PCM across sub-2 ms container timestamp rounding
       // (e.g. 1 ms Matroska ticks), while snapping to exact container positions
       // across pauses, dropped packets, or cumulative clock drift.
@@ -256,7 +262,8 @@ export class StreamReader implements PcmReader {
         decoder.decode(
           new EncodedAudioChunk({
             type: "key",
-            timestamp: Math.round(this.index.times[this.next] * 1e6),
+            timestamp:
+              Math.round(this.index.times[this.next] * 1e6) - this.epochUs,
             data,
           }),
         );
