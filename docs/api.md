@@ -2,7 +2,7 @@
 
 [TypeScript payloads](../src/contracts.ts) and the [wire contract](protocol.md) define the current format. Serve the browser and API from the same origin. Local HTTP is limited to the loopback interface. Network installations use an HTTPS reverse proxy. Browser mutations require `X-Ownvero: 1`. JSON requests use `Content-Type: application/json`. Send cookies with requests. Keep keys, tokens and cookies out of logs. No CORS endpoints exist.
 
-Successful JSON operations return HTTP 200. Errors return `{"error":"…"}`. Handle 400 for invalid data, 401 for missing access, 403 for denied actions or origin failures, 404 for missing, expired or inaccessible records, 409 for conflicts, 413 for size limits, 415 for unsupported media or content types, 416 for ranges, 429 for rate limits, 503 for saturated password workers and 507 for storage limits. Retry only transient failures. The per-minute limits per socket peer are 12 logins, 15 password attempts, 60 upload starts and 60 discussion writes. Behind a reverse proxy these limits are shared by its users.
+Successful JSON operations normally return HTTP 200. Pending asynchronous finalization returns HTTP 202. Errors return `{"error":"…"}`. Handle 400 for invalid data, 401 for missing access, 403 for denied actions or origin failures, 404 for missing, expired or inaccessible records, 409 for conflicts, 413 for size limits, 415 for unsupported media or content types, 416 for ranges, 429 for rate limits, 503 for saturated password workers and 507 for storage limits. Retry only transient failures. The per-minute limits per socket peer are 12 logins, 15 password attempts, 60 upload starts and 60 discussion writes. Behind a reverse proxy these limits are shared by its users.
 
 ## Publisher sessions
 
@@ -23,7 +23,23 @@ Roles are configured by the operator. Owners manage their entire workspace. Publ
 4. When offset equals size, POST `{}` to `/api/uploads/{id}/complete`. Repeating finalization returns the same Share and token. Only a complete, validated upload gets a viewer URL at `/s/{token}`. Use `?t=12.5` for a start time in seconds.
 5. GET `/api/shares` to list managed, active Share records. DELETE `/api/shares/{token}` to revoke access, remove comments and queue file deletion. This does not remove the local project or any copies already obtained by viewers.
 
-An example Publication for the WebM fixture in tests follows.
+### Integrity and background finalization
+
+Include `Upload-Checksum: sha256 <base64>` with every PATCH. Encode the 32 raw SHA-256 bytes of this part as standard Base64. The header is optional for older clients. The service checks it before advancing the cursor, rejects a mismatch with 400, and reads the staged bytes back to verify recorded part digests before publication. There is a limit of 65,536 checksummed parts per upload. Send 4 MiB chunks except for the last part.
+
+To publish after closing the tab, add `Prefer: respond-async` to the completion request after all bytes have uploaded. The response includes `Preference-Applied` and a same-origin `Location` for the job. Poll GET `/api/uploads/{id}/publication` with the same workspace credentials. Only `published` includes a viewer token. A 202 response acknowledges durable acceptance. It never authorizes playback on its own.
+
+| State | Client action |
+| --- | --- |
+| `staged` | Resume at `offset` or request completion if all bytes are present. |
+| `queued`, `publishing` | Wait and poll again with backoff. Keep the upload ID until the link is confirmed. |
+| `retrying` | Observe `attempts` and `retryAt` in Unix milliseconds. The service handles retries across restarts. |
+| `failed` | Inspect `reason`. Resolve storage or permission problems and submit a new completion request as an authorized publisher. |
+| `published` | Use `token` and respect `expiresAt`. Repeating an authorized completion returns the same link. |
+
+A queued approval is bound to the publisher configuration. Review [operational limits and revocation](operations.md#durable-publication) before rotating credentials or restoring an older database. Video rendering and the transfer of remaining bytes still require a running browser.
+
+### Example publication
 
 ```json
 {
