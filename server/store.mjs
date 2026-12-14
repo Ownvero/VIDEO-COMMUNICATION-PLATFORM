@@ -13,6 +13,7 @@ import {
   choice,
   editReview,
 } from "./review.mjs";
+import { MediaStorage } from "./storage.mjs";
 import { connect } from "./database.mjs";
 import { mkdirSync } from "node:fs";
 import { statfs, rm } from "node:fs/promises";
@@ -63,6 +64,7 @@ const cursor = ({ id, offset }) => ({ id, offset });
 export class Store {
   constructor(options) {
     this.options = options;
+    this.storage = new MediaStorage(options.mediaS3);
     this.media = resolve(options.data, "media");
     mkdirSync(this.media, { recursive: true, mode: 0o700 });
     this.busy = new Set();
@@ -73,6 +75,7 @@ export class Store {
     this.query = this.db.query;
     this.atomic = this.db.atomic;
     await this.atomic(ensureReviews);
+    await this.storage.open(this.query);
   }
   async audit(user, event, id, query = this.query) {
     await query("INSERT INTO audit VALUES(?,?,?,?,?)").run(
@@ -220,7 +223,8 @@ export class Store {
       if (row.token) return present(await this.find(row.token));
       check(row.size === row.offset, 409, "Missing upload parts.");
       await validateFile(this.path(id), row);
-      return await this.atomic(async (query) => {
+      await this.storage.publish(row, this.path(id));
+      const result = await this.atomic(async (query) => {
         const now = Date.now();
         row.expiresAt = row.ttl ? now + row.ttl * 1000 : null;
         row.token = randomId();
@@ -242,6 +246,8 @@ export class Store {
         }
         return present(row);
       });
+      await this.storage.release(id, this.path(id));
+      return result;
     });
   }
   async list(user) {
@@ -269,7 +275,8 @@ export class Store {
   }
   async find(token) {
     const row = await this.query(
-      `SELECT ${reviewFields} FROM ${reviewFrom} WHERE token=? AND ("expiresAt" IS NULL OR "expiresAt">?)`,
+      `SELECT ${reviewFields}, m.target AS remote FROM ${reviewFrom}
+       LEFT JOIN remote_media m ON m.upload=uploads.id WHERE token=? AND ("expiresAt" IS NULL OR "expiresAt">?)`,
     ).get(token, Date.now());
     check(row, ...absent);
     return applyReview(row);
@@ -401,14 +408,16 @@ export class Store {
   async purge(id) {
     try {
       await rm(this.path(id), { force: true });
+      await this.storage.purge(id);
       await this.query("DELETE FROM purge WHERE id=?").run(id);
     } catch {
-      console.warn("Media deletion deferred. Check data permissions.");
+      console.warn("Media deletion deferred. Check local and object storage access.");
     }
   }
   async sweep() {
+    await this.storage.cleanup((id) => this.path(id));
     for (const { id } of await this.query("SELECT id FROM purge").all())
-      await this.purge(id);
+      if (!this.busy.has(id)) await this.exclusive(id, () => this.purge(id));
     const now = Date.now();
     const rows = await this.query(
       `SELECT id,workspace,touched FROM uploads WHERE "expiresAt"<=?

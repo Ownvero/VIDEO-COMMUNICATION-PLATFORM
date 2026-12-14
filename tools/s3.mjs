@@ -1,4 +1,4 @@
-// Path-style S3 transport for bounded, immutable snapshot objects.
+// Path-style S3 transport for immutable snapshot and published media objects.
 // Only the operator may configure an origin. Do not expose it as user input.
 import { createHash, createHmac } from "node:crypto";
 
@@ -67,8 +67,7 @@ export class S3Storage {
     this.#session = sessionToken;
   }
 
-  async #request(key, body) {
-    const method = body ? "PUT" : "GET";
+  async #request(key, method, { body, range, signal } = {}) {
     const path = "/" + this.#bucket + "/" + objectKey(key);
     const date = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
     const ymd = date.slice(0, 8);
@@ -79,6 +78,7 @@ export class S3Storage {
       "x-amz-date": date,
     };
     if (this.#session) headers["x-amz-security-token"] = this.#session;
+    if (range) headers.range = range;
     if (body) {
       headers["content-type"] = "application/octet-stream";
       headers["if-none-match"] = "*";
@@ -120,17 +120,24 @@ export class S3Storage {
       headers,
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(120000),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(120000)])
+        : AbortSignal.timeout(120000),
     });
-    if (response.status !== 200) {
+    if (
+      response.status !== (range ? 206 : 200) &&
+      !(method === "DELETE" && response.status === 204)
+    ) {
       await response.body?.cancel();
-      throw Error(
+      const error = Error(
         "S3 " +
           method +
           " failed (HTTP " +
           response.status +
           "). Check credentials, endpoint, clock and object access.",
       );
+      error.s3Status = response.status;
+      throw error;
     }
     return response;
   }
@@ -138,12 +145,50 @@ export class S3Storage {
   async put(key, bytes) {
     if (!Buffer.isBuffer(bytes) || bytes.length > maxBytes)
       throw Error("Invalid S3 object.");
-    const response = await this.#request(key, bytes);
+    const response = await this.#request(key, "PUT", { body: bytes });
     await response.body?.cancel();
   }
 
+  async remove(key) {
+    const response = await this.#request(key, "DELETE");
+    await response.body?.cancel();
+  }
+
+  // A server ignoring Range must not shift bytes or turn a small seek into a
+  // full-object download. Sign the range and verify the exact returned interval.
+  async *read(key, start, end, size, signal) {
+    if (
+      ![start, end, size].every(Number.isSafeInteger) ||
+      start < 0 ||
+      start > end ||
+      end >= size ||
+      size > maxBytes
+    )
+      throw Error("Invalid S3 byte range.");
+    const response = await this.#request(key, "GET", {
+      range: "bytes=" + start + "-" + end,
+      signal,
+    });
+    let remaining = end - start + 1;
+    if (
+      response.headers.get("content-range") !==
+        "bytes " + start + "-" + end + "/" + size ||
+      Number(response.headers.get("content-length")) !== remaining ||
+      response.headers.has("content-encoding")
+    ) {
+      await response.body?.cancel();
+      throw Error("Incorrect S3 byte range.");
+    }
+    for await (const part of response.body) {
+      remaining -= part.length;
+      if (remaining < 0) throw Error("Oversized S3 range.");
+      yield part;
+    }
+    if (remaining !== 0) throw Error("Truncated S3 range.");
+  }
+
   async get(key) {
-    const response = await this.#request(key);
+    const response = await this.#request(key, "GET");
     const chunks = [];
     let total = 0;
     for await (const part of response.body) {

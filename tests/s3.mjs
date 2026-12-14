@@ -30,12 +30,11 @@ async function directory(t) {
   t.after(() => rm(path, { recursive: true, force: true }));
   return path;
 }
-async function serve(root, action) {
-  const server = await start(config({ DATA_DIR: root, PORT: "0" }));
+async function serve(root, action, env = {}) {
+  const server = await start(config({ DATA_DIR: root, PORT: "0", ...env }));
   try {
-    return await action(
-      new Ownvero("http://127.0.0.1:" + server.address().port),
-    );
+    const origin = "http://127.0.0.1:" + server.address().port;
+    return await action(new Ownvero(origin), origin);
   } finally {
     const end = once(server, "close");
     server.close();
@@ -139,48 +138,52 @@ test("S3 origin and key boundaries, missing upload consent", async () => {
 
 // Optional protocol integration with an actual local S3-compatible service.
 // No cloud endpoint or user configuration is read by this test.
-if (process.env.TEST_RCLONE)
-  test("Signed S3 backup restores exact media through the real server", async (t) => {
-    const base = await directory(t);
-    const objects = join(base, "objects");
-    const bucket = "ownvero-test",
-      accessKey = "operator",
-      secretKey = key();
-    await mkdir(join(objects, bucket), { recursive: true });
-    const socket = createServer().listen(0, "127.0.0.1");
-    await once(socket, "listening");
-    const address = "127.0.0.1:" + socket.address().port;
-    socket.close();
-    await once(socket, "close");
-    const endpoint = "http://" + address;
-    const instance = spawn(
-      process.env.TEST_RCLONE,
-      [
-        "serve",
-        "s3",
-        "--config=/dev/null",
-        "--addr",
-        address,
-        "--auth-key",
-        accessKey + "," + secretKey,
-        objects,
-      ],
-      { env: { HOME: base }, stdio: "ignore" },
-    );
-    const closed = once(instance, "close");
-    t.after(async () => {
-      instance.kill();
-      await closed;
-    });
-    for (let i = 0; i < 80; i++) {
-      try {
-        const response = await fetch(endpoint, { method: "HEAD" });
-        if (response.status) break;
-      } catch {
-        await delay(50);
-      }
+async function rclone(t) {
+  const base = await directory(t);
+  const objects = join(base, "objects");
+  const bucket = "ownvero-test",
+    accessKey = "operator",
+    secretKey = key();
+  await mkdir(join(objects, bucket), { recursive: true });
+  const socket = createServer().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const address = "127.0.0.1:" + socket.address().port;
+  socket.close();
+  await once(socket, "close");
+  const endpoint = "http://" + address;
+  const instance = spawn(
+    process.env.TEST_RCLONE,
+    [
+      "serve",
+      "s3",
+      "--config=/dev/null",
+      "--addr",
+      address,
+      "--auth-key",
+      accessKey + "," + secretKey,
+      objects,
+    ],
+    { env: { HOME: base }, stdio: "ignore" },
+  );
+  const closed = once(instance, "close");
+  t.after(async () => {
+    instance.kill();
+    await closed;
+  });
+  for (let i = 0; i < 80; i++) {
+    try {
+      const response = await fetch(endpoint, { method: "HEAD" });
+      if (response.status) break;
+    } catch {
+      await delay(50);
     }
-    const options = { endpoint, bucket, accessKey, secretKey };
+  }
+  return { base, options: { endpoint, bucket, accessKey, secretKey } };
+}
+
+if (process.env.TEST_RCLONE) {
+  test("Signed S3 backup restores exact media through the real server", async (t) => {
+    const { base, options } = await rclone(t);
     const { id } = await roundTrip(new S3Storage(options), base);
     await assert.rejects(
       new S3Storage({ ...options, secretKey: key() }).get(
@@ -189,3 +192,128 @@ if (process.env.TEST_RCLONE)
       /403/,
     );
   });
+
+  test("S3 publication retries storage failure, reads signed ranges after restart, and persists revocation", async (t) => {
+    const { base, options } = await rclone(t);
+    const root = join(base, "data");
+    const env = { MEDIA_S3_FILE: join(base, "media.json") };
+    const credentials = (opts) =>
+      writeFile(env.MEDIA_S3_FILE, JSON.stringify(opts), { mode: 0o600 });
+    const local = await source(root);
+    const movie = await readFile(
+      new URL("./server-colours.mp4", import.meta.url),
+    );
+    const boundary = 4 * 1024 * 1024;
+    const padding = randomBytes(boundary);
+    padding.writeUInt32BE(boundary);
+    padding.write("free", 4);
+    const bytes = Buffer.concat([movie, padding]);
+    await credentials({ ...options, secretKey: key() });
+    const id = await serve(
+      root,
+      async (api) => {
+        const job = await api.stage(new Blob([bytes], { type: "video/mp4" }), {
+          title: "S3 seek",
+          duration: 0.3,
+          download: true,
+        });
+        await assert.rejects(api.complete(job.id), { status: 503 });
+        assert.deepEqual(
+          (await api.list()).map((row) => row.token),
+          [local],
+        );
+        return job.id;
+      },
+      env,
+    );
+    await credentials(options);
+    const token = await serve(
+      root,
+      async (api) => {
+        const result = await api.complete(id);
+        assert.equal((await api.complete(id)).token, result.token);
+        return result.token;
+      },
+      env,
+    );
+    const object = "ownvero/live/v1/" + id + "/";
+    const bucket = new S3Storage(options);
+    assert.deepEqual(await bucket.get(object + "1"), bytes.subarray(boundary));
+    await assert.rejects(readFile(join(root, "media", id + ".bin")), {
+      code: "ENOENT",
+    });
+    await assert.rejects(
+      serve(root, () => {}),
+      /MEDIA_S3_FILE/,
+    );
+    await credentials({ ...options, bucket: "wrong-bucket" });
+    await assert.rejects(
+      serve(root, () => {}, env),
+      /MEDIA_S3_FILE/,
+    );
+    await credentials(options);
+    await serve(
+      root,
+      async (api, origin) => {
+        assert.deepEqual(
+          Buffer.from(await (await api.download(local)).arrayBuffer()),
+          fixture,
+        );
+        assert.deepEqual(
+          Buffer.from(await (await api.download(token)).arrayBuffer()),
+          bytes,
+        );
+        const url = origin + "/api/shares/" + token + "/media";
+        const from = boundary - 21,
+          to = boundary + 35;
+        const response = await fetch(url, {
+          headers: { range: "bytes=" + from + "-" + to },
+        });
+        assert.equal(response.status, 206);
+        assert.equal(
+          response.headers.get("content-range"),
+          "bytes " + from + "-" + to + "/" + bytes.length,
+        );
+        assert.deepEqual(
+          Buffer.from(await response.arrayBuffer()),
+          bytes.subarray(from, to + 1),
+        );
+        const tail = await fetch(url, { headers: { range: "bytes=-37" } });
+        assert.deepEqual(
+          Buffer.from(await tail.arrayBuffer()),
+          bytes.subarray(-37),
+        );
+        assert.equal(
+          (
+            await fetch(url, {
+              headers: { range: "bytes=" + bytes.length + "-" },
+            })
+          ).status,
+          416,
+        );
+      },
+      env,
+    );
+    // Storage outage: the token must be revoked even when S3 denies DELETE.
+    await credentials({ ...options, secretKey: key() });
+    await serve(
+      root,
+      async (api) => {
+        await api.revoke(token);
+        await assert.rejects(api.download(token), { status: 404 });
+      },
+      env,
+    );
+    assert.deepEqual(await bucket.get(object + "1"), bytes.subarray(boundary));
+    await credentials(options);
+    await serve(
+      root,
+      async (api) => {
+        await assert.rejects(api.get(token), { status: 404 });
+        for (const part of [0, 1])
+          await assert.rejects(bucket.get(object + part), /404/);
+      },
+      env,
+    );
+  });
+}

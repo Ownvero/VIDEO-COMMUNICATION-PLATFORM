@@ -136,7 +136,7 @@ async function media(req, res, store, row, download) {
     "Content-Length": end - start + 1,
   });
   if (req.method === "HEAD") return res.end();
-  const file = createReadStream(store.path(row.id), { start, end });
+  const file = store.storage.stream(row, store.path(row.id), range);
   if (!store.streams.has(row.id)) store.streams.set(row.id, new Set());
   const streams = store.streams.get(row.id);
   streams.add(file);
@@ -379,11 +379,11 @@ async function request(req, res, auth, store, releases, speech) {
 export async function start(options = config()) {
   const releases = await downloads(options.downloadDirectory);
   const store = new Store(options);
-  await store.open();
   try {
+    await store.open();
     await store.sweep();
   } catch (error) {
-    await store.db.close();
+    await store.db?.close();
     throw error;
   }
   const auth = accessControl(options);
