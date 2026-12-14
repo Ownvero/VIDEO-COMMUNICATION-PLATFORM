@@ -3,6 +3,7 @@
 // WAV semantics: linked microphone and system tracks with their mix gains,
 // otherwise the clip's own audio, then master gain and edge fades.
 import type { Project, Source } from "./contracts.ts";
+import { dynamics } from "./audio.ts";
 import { defaultMix, duration, fadeGain } from "./model.ts";
 import { openReader, type PcmReader } from "./pcm.ts";
 
@@ -67,6 +68,8 @@ export function mixer(
   const total = duration(p.edit.clips);
   const length = Math.ceil(total * rate);
   const plan = spans(p, rate);
+  const effects = p.edit.layout.effects;
+  const processMix = effects && dynamics(rate, effects);
   if (plan.some((s) => !s.inputs.length))
     throw Error("No audio track on this source.");
   const readers = new Map<string, Promise<PcmReader>>();
@@ -158,6 +161,7 @@ export function mixer(
             out[1][i] *= f;
           }
         }
+      processMix?.(out);
       for (const process of options.processors ?? []) process(out, at);
       state.position += count;
       return out;

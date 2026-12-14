@@ -19,6 +19,7 @@ export type Mix = {
   square: boolean;
 };
 export type Layout = {
+  effects?: import("./audio.ts").Effects;
   mix?: Mix;
   background: string;
   gradient?: string;

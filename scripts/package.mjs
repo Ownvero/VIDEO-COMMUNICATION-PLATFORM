@@ -153,6 +153,7 @@ try {
 
   for (const item of [
     "src/contracts.ts",
+    "src/audio.ts",
     "src/model.ts",
     "scripts/transcribe.mjs",
     "node_modules/postgres/package.json",

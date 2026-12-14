@@ -1,3 +1,4 @@
+import { validEffects } from "./audio.ts";
 import { validateVersions, manifest } from "./versions.ts";
 import { safeFileName } from "./filename.ts";
 import { nativeStudio } from "./runtime.ts";
@@ -214,6 +215,7 @@ function validateEdit(edit: Edit) {
       (x) => Number.isFinite(x) && x >= 0,
     ) ||
     l.gain > 1 ||
+    (l.effects !== undefined && !validEffects(l.effects)) ||
     (l.fade !== undefined &&
       (!Number.isFinite(l.fade) || l.fade < 0 || l.fade > 2)) ||
     (edit.chapters !== undefined &&
