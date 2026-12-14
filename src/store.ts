@@ -1,3 +1,4 @@
+import { importOverrides, relink } from "./relink.ts";
 import { validOffsets } from "./trackTime.ts";
 import { validEffects } from "./audio.ts";
 import { validateVersions, manifest } from "./versions.ts";
@@ -192,7 +193,7 @@ async function seekToPosition(v: HTMLVideoElement, t: number) {
   v.currentTime = t;
   await wait;
 }
-export async function inspect(blob: Blob, s: Source) {
+export async function inspect(blob: Blob, s: Source, storePoster = true) {
   const v = document.createElement("video");
   const url = URL.createObjectURL(blob);
   v.muted = true;
@@ -217,21 +218,16 @@ export async function inspect(blob: Blob, s: Source) {
     c.width = 480;
     c.height = Math.round((480 * s.height) / s.width);
     c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
-    await put("posters", s.id, c.toDataURL("image/jpeg", 0.8));
+    const poster = c.toDataURL("image/jpeg", 0.8);
+    if (storePoster) await put("posters", s.id, poster);
+    return poster;
   } finally {
     v.removeAttribute("src");
     v.load();
     URL.revokeObjectURL(url);
   }
 }
-export async function finish(s: Source) {
-  const blob = await media(s);
-  await inspect(blob, s);
-  const p = project(s);
-  await save(p);
-  return p;
-}
-export async function importSource(file: File) {
+function fileSource(file: File) {
   const mime =
     file.type || (/\.webm$/i.test(file.name) ? "video/webm" : "video/mp4");
   const s: Source = {
@@ -244,10 +240,82 @@ export async function importSource(file: File) {
     bytes: 0,
     chunks: 0,
   };
+  return s;
+}
+export async function importSource(file: File) {
+  const s = fileSource(file);
   await inspect(file, s);
   await append(s, file);
   return s;
 }
+export function sourceMissing(s: Source) {
+  return transaction<number>(["chunks"], false, (t) =>
+    t("chunks").count(range(s.id)),
+  ).then((count) => !count || count !== s.chunks);
+}
+export async function relinkFile(
+  p: Project,
+  history: Edit[],
+  source: Source,
+  file: File,
+  repair: boolean,
+) {
+  const s = { ...fileSource(file), chunks: 1, bytes: file.size };
+  const poster = await inspect(file, s, false);
+  const result = relink(p, history, source.id, s, repair);
+  let stale = false;
+  try {
+    await transaction(
+      ["projects", "chunks", "posters", "history", "pending"],
+      true,
+      (t) => {
+        const current = t("projects").get(p.id);
+        current.onsuccess = () => {
+          if (current.result?.updated !== p.updated) {
+            stale = true;
+            t("projects").transaction.abort();
+          }
+        };
+        t("chunks").add(file, [s.id, 0]);
+        if (poster) t("posters").put(poster, s.id);
+        if (repair) {
+          // Preserve any remaining fragments for manual recovery.
+          const chunks = t("chunks").getAll(range(source.id));
+          chunks.onsuccess = () => {
+            const rest: Blob[] = chunks.result;
+            if (rest.length === source.chunks) {
+              stale = true;
+              t("chunks").transaction.abort();
+            } else if (rest.length) {
+              const partial = {
+                ...source,
+                chunks: rest.length,
+                tracks: undefined,
+                bytes: rest.reduce((sum, b) => sum + b.size, 0),
+              };
+              t("pending").add(
+                { source: partial, updated: Date.now() },
+                source.id,
+              );
+            } else {
+              t("posters").delete(source.id);
+            }
+          };
+        }
+        t("history").put(result.history, p.id);
+        return t("projects").put(result.project, p.id);
+      },
+    );
+  } catch (e) {
+    if (stale)
+      throw Error(
+        "The project changed in another tab. Reopen it before relinking.",
+      );
+    throw e;
+  }
+  return result;
+}
+
 export function download(file: Blob, name: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(file);
@@ -417,6 +485,11 @@ export async function unpack(file: File) {
       });
       return {
         clips,
+        trackOverrides: importOverrides(
+          edit.trackOverrides,
+          p.sources,
+          sources,
+        ),
         chapters: edit.chapters,
         cues: edit.cues,
         layout: { ...defaults, ...edit.layout },
@@ -472,11 +545,7 @@ export const exportEntries = <T>() =>
   transaction<T[]>(["history"], false, (t) =>
     t("history").getAll(exportRange()),
   );
-export const saveExportEntry = (
-  project: string,
-  id: string,
-  entry: unknown,
-) =>
+export const saveExportEntry = (project: string, id: string, entry: unknown) =>
   transaction(["history"], true, (t) =>
     t("history").put(entry, ["export", project, id]),
   );

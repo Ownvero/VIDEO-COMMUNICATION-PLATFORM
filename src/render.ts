@@ -59,7 +59,14 @@ export async function load(sources: Source[], signal: AbortSignal) {
   signal.addEventListener("abort", dispose, { once: true });
   try {
     for (const s of sources) {
-      const b = await playable(s);
+      const b = await playable(s).catch((error) => {
+        throw Error(
+          s.name +
+            ": " +
+            error.message +
+            ". Choose Relink source in Media to reconnect the file.",
+        );
+      });
       signal.throwIfAborted();
       const v = document.createElement("video");
       deck.set(s.id, v);

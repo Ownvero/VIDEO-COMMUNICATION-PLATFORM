@@ -1,3 +1,5 @@
+import { RelinkPanel } from "./relinkPanel.tsx";
+import { resolveSources } from "./relink.ts";
 import { roles, maximumDelay, delay } from "./trackTime.ts";
 import { Versions } from "./versionsPanel.tsx";
 import { SmartEdit } from "./smartEdit.tsx";
@@ -10,7 +12,7 @@ import { Timeline } from "./timeline.tsx";
 import { AudioProcessing } from "./audioProcessing.tsx";
 import { Looks, Draw, type Tool } from "./canvasTools.tsx";
 import "./editor.css";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   ArrowLeft,
   Sparkles,
@@ -19,6 +21,7 @@ import {
   Magnet,
   History,
   Replace,
+  Link2,
   MousePointerClick,
   ArrowLeftToLine,
   Redo2,
@@ -74,6 +77,7 @@ import {
 import type { Deck, Format } from "./render.ts";
 import {
   saveEdit,
+  relinkFile,
   importSource,
   get,
   download,
@@ -92,7 +96,15 @@ import {
   extension,
   useEscapeError,
 } from "./ui.tsx";
-function Export({ p, close }: { p: Project; close: () => void }) {
+function Export({
+  p,
+  archive,
+  close,
+}: {
+  p: Project;
+  archive: Project;
+  close: () => void;
+}) {
   const [progress, update] = useState<number>(),
     [format, choose] = useState("");
   const scope = useRef(new AbortController());
@@ -113,7 +125,7 @@ function Export({ p, close }: { p: Project; close: () => void }) {
       choose(f);
       try {
         let blob: Blob;
-        if (f === "ownvero") blob = await pack(p);
+        if (f === "ownvero") blob = await pack(archive);
         else if (f === "SRT" || f === "VTT")
           blob = new Blob([subtitles(p.edit.cues, f === "SRT")], {
             type: "text/plain",
@@ -832,6 +844,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
               {[
                 "Summary",
                 "Meeting notes",
+                "Action items",
                 "Procedure",
                 "Bug report",
                 "Agent instructions",
@@ -890,7 +903,8 @@ export function Studio({
   smart?: boolean;
   back: () => void;
 }) {
-  const [p, set] = useState(initial),
+  const [stored, set] = useState(initial),
+    [relink, chooseSource] = useState<Source>(),
     [history, past] = useState<Edit[]>([]),
     [future, ahead] = useState<Edit[]>([]);
   const [time, clock] = useState(0),
@@ -902,6 +916,13 @@ export function Studio({
   const [panel, show] = useState(smart ? "Smart edit" : ""),
     [status, report] = useState("Saved locally"),
     [busy, loading] = useState(false);
+  // Keep original bindings on disk. Every playback, export, transcript and
+  // guide sees only this cut's effective links.
+  const sources = useMemo(
+    () => resolveSources(stored.sources, stored.edit.trackOverrides),
+    [stored.sources, stored.edit.trackOverrides],
+  );
+  const p = useMemo(() => ({ ...stored, sources }), [stored, sources]);
   const canvas = useRef<HTMLCanvasElement>(null),
     file = useRef<HTMLInputElement>(null),
     transport = useRef<AbortController | null>(null);
@@ -981,7 +1002,7 @@ export function Studio({
   }
   const revision = useRef(0);
   function update(changes: Partial<Project>, stack = history) {
-    const next = { ...p, ...changes, updated: Date.now() };
+    const next = { ...stored, ...changes, updated: Date.now() };
     const token = ++revision.current;
     set(next);
     report("Saving…");
@@ -998,7 +1019,7 @@ export function Studio({
   function change(
     next: Edit,
     at = time,
-    sources = p.sources,
+    sources = stored.sources,
     stack = [...history.slice(-39), edit],
     redo: Edit[] = [],
   ) {
@@ -1011,14 +1032,20 @@ export function Studio({
   }
   function undo() {
     if (history.length)
-      change(history.at(-1)!, time, p.sources, history.slice(0, -1), [
+      change(history.at(-1)!, time, stored.sources, history.slice(0, -1), [
         edit,
         ...future,
       ]);
   }
   function redo() {
     if (future.length)
-      change(future[0], time, p.sources, [...history, edit], future.slice(1));
+      change(
+        future[0],
+        time,
+        stored.sources,
+        [...history, edit],
+        future.slice(1),
+      );
   }
   function markChapter() {
     const list = edit.chapters ?? [];
@@ -1061,7 +1088,7 @@ export function Studio({
     change(
       arrange(edit, arr),
       duration(arr.slice(0, pos)) + 0.001,
-      p.sources.includes(s) ? p.sources : [...p.sources, s],
+      p.sources.includes(s) ? stored.sources : [...stored.sources, s],
     );
   }
   useEffect(() => {
@@ -1266,6 +1293,19 @@ export function Studio({
               >
                 <Replace />
                 Replace selected clip
+              </button>
+              <button
+                className="text"
+                disabled={busy || status !== "Saved locally"}
+                onClick={() => {
+                  pause();
+                  chooseSource(
+                    stored.sources.find((source) => source.id === s.id),
+                  );
+                }}
+              >
+                <Link2 />
+                Relink source
               </button>
             </div>
           ))}
@@ -1512,6 +1552,30 @@ export function Studio({
           playing={isPlaying}
         />
       </section>
+      {relink && (
+        <RelinkPanel
+          source={relink}
+          used={clips.some(
+            (c) =>
+              c.source === relink.id ||
+              Object.values(source(c.source).tracks ?? {}).includes(relink.id),
+          )}
+          close={() => chooseSource(undefined)}
+          apply={async (file, repair) => {
+            const result = await relinkFile(
+              stored,
+              history,
+              relink,
+              file,
+              repair,
+            );
+            set(result.project);
+            past(result.history);
+            ahead([]);
+            warn("");
+          }}
+        />
+      )}
       {panel === "History" && (
         <Modal title="Edit history" close={() => show("")}>
           <div className="stack tight">
@@ -1580,7 +1644,9 @@ export function Studio({
           }}
         />
       )}
-      {panel === "Export" && <Export p={p} close={() => show("")} />}
+      {panel === "Export" && (
+        <Export p={p} archive={stored} close={() => show("")} />
+      )}
       {panel === "Share" && <Publish p={p} close={() => show("")} />}
     </div>
   );

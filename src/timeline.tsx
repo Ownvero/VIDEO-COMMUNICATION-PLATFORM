@@ -181,6 +181,7 @@ export function Timeline({
         ? "system"
         : undefined;
     return {
+      path: paths[role ? s.tracks![role]! : s.id],
       trackDuration: role ? get(s.tracks![role]!).duration : s.duration,
       trackDelay: role ? delay(edit.layout.mix, role) : 0,
     };
@@ -200,12 +201,11 @@ export function Timeline({
           if (scope.signal.aborted) return;
           images((old) => ({ ...old, [id]: result }));
         }
-        if (paths[id] === undefined) {
-          const path = await envelope(
-            get(s.tracks?.mic ?? s.tracks?.system ?? id),
-          ).catch(() => "");
+        const audio = s.tracks?.mic ?? s.tracks?.system ?? id;
+        if (paths[audio] === undefined) {
+          const path = await envelope(get(audio)).catch(() => "");
           if (scope.signal.aborted) return;
-          wave((old) => ({ ...old, [id]: path }));
+          wave((old) => ({ ...old, [audio]: path }));
         }
       }
     })();
@@ -342,7 +342,6 @@ export function Timeline({
                   clip={c}
                   s={get(c.source)}
                   images={strips[c.source]}
-                  path={paths[c.source]}
                   {...waveform(get(c.source))}
                 />
               </button>

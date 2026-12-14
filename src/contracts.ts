@@ -44,6 +44,7 @@ export type Chapter = {
   pin?: { x: number; y: number };
 };
 export type Edit = {
+  trackOverrides?: { from: string; to: string }[];
   clips: Clip[];
   layout: Layout;
   cues: Cue[];

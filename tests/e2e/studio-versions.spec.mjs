@@ -116,3 +116,146 @@ test("a malicious clip reference in a saved version fails archive import atomica
   await expect(page.locator("article")).toHaveCount(1);
   await expect(button(page, "Recover")).toHaveCount(0);
 });
+
+function pulse(at) {
+  const rate = 44100;
+  const b = Buffer.alloc(44 + rate * 4);
+  b.write("RIFF");
+  b.writeUInt32LE(b.length - 8, 4);
+  b.write("WAVEfmt ", 8);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
+  b.write("data", 36);
+  b.writeUInt32LE(b.length - 44, 40);
+  b.writeInt16LE(20000, 44 + 2 * Math.round(at * rate));
+  return b;
+}
+
+async function linkedArchive() {
+  const video = await readFile("tests/native-fixture.mp4");
+  const mic = pulse(0.25),
+    system = pulse(1.5);
+  const sources = [video, video, mic, system].map((b, i) => ({
+    id: String(i + 1),
+    name: ["Screen", "Camera", "Microphone", "Shared"][i],
+    mime: i < 2 ? "video/mp4" : "audio/wav",
+    bytes: b.length,
+  }));
+  sources[0].tracks = { camera: "2", mic: "3", system: "4" };
+  const body = Buffer.from(
+    JSON.stringify({
+      version: 1,
+      title: "Offset reference",
+      tags: [],
+      notes: "",
+      sources,
+      edit: {
+        clips: [{ source: "1", start: 0, end: 2 }],
+        cues: [],
+        layout: {
+          padding: 0,
+          background: "#21212a",
+          radius: 0,
+          ratio: 0,
+          gain: 1,
+          masks: [],
+          title: "",
+          captions: false,
+        },
+      },
+    }),
+  );
+  const head = Buffer.alloc(8);
+  head.write("OVR1");
+  head.writeUInt32BE(body.length, 4);
+  return {
+    name: "linked.ownvero",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.concat([head, body, video, video, mic, system]),
+  };
+}
+
+test("independent microphone, system and camera shifts survive autosave and render on the source clock", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await upload(page, await linkedArchive());
+  await expect(button(page, "Play")).toBeEnabled();
+  await page.getByText("Track timing", { exact: true }).click();
+  const offset = (name) => page.getByLabel(name + " offset (ms)");
+  for (const [name, ms] of [
+    ["Camera", 500],
+    ["Microphone", 300],
+    ["Shared audio", -250],
+  ]) {
+    await offset(name).fill(String(ms));
+    await offset(name).press("Enter");
+  }
+  await saved(page);
+  await page.reload();
+  await page.locator("article .open").click();
+  await expect(button(page, "Play")).toBeEnabled();
+  await page.getByText("Track timing", { exact: true }).click();
+  await expect(offset("Shared audio")).toHaveValue("-250");
+  await page.getByLabel("Playhead", { exact: true }).fill("1.2");
+  const pixel = (x, y, c) =>
+    page
+      .getByLabel("Video preview")
+      .evaluate(
+        (canvas, [x, y, c]) =>
+          canvas.getContext("2d").getImageData(x, y, 1, 1).data[c],
+        [x, y, c],
+      );
+  // At 1.2 s the underlying blue screen has changed while the delayed camera is red.
+  await expect.poll(() => pixel(150, 75, 2)).toBeGreaterThan(140);
+  await expect.poll(() => pixel(286, 153, 0)).toBeGreaterThan(140);
+  const wav = await download(page, "WAV");
+  const peaks = [];
+  for (let i = 44; i < wav.length; i += 4) {
+    if (Math.abs(wav.readInt16LE(i)) > 10000) peaks.push((i - 44) / 4);
+  }
+  expect(peaks).toEqual([Math.round(0.55 * 44100), Math.round(1.25 * 44100)]);
+  await click(page, "Export");
+  await expect(page.locator(".precise .plan")).not.toContainText("Checking");
+  if (await button(page, "Precise MP4").isEnabled()) {
+    const file = page.waitForEvent("download");
+    await click(page, "Precise MP4");
+    const result = await readFile(await (await file).path());
+    const colours = await page.evaluate(async (data) => {
+      const v = document.createElement("video");
+      v.src = URL.createObjectURL(
+        new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], {
+          type: "video/mp4",
+        }),
+      );
+      v.currentTime = 1.2;
+      await new Promise((resolve, reject) => {
+        v.onseeked = resolve;
+        v.onerror = () => reject(Error("Cannot decode exported movie"));
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 180;
+      const g = canvas.getContext("2d");
+      g.drawImage(v, 0, 0);
+      URL.revokeObjectURL(v.src);
+      return [
+        g.getImageData(150, 75, 1, 1).data[2],
+        g.getImageData(286, 153, 1, 1).data[0],
+      ];
+    }, result.toString("base64"));
+    expect(Math.min(...colours)).toBeGreaterThan(140);
+  } else {
+    test
+      .info()
+      .annotations.push({
+        type: "capability",
+        description: await page.locator(".precise .plan").innerText(),
+      });
+  }
+});
