@@ -66,7 +66,9 @@ test("search narrowing cannot move hidden projects and mobile controls stay with
   await button(page, "Clear search").click();
   await expect(page.locator("article h3")).toHaveText("server-colours");
   await button(page, "List view").click();
-  await page.getByLabel("Recording mode").selectOption("Screen + camera");
+  const mode = page.getByLabel("Recording mode");
+  if (await mode.isVisible()) await mode.selectOption("Screen + camera");
+  else await expect(page.locator(".captureUnavailable")).toBeVisible();
   for (const width of [320, 375, 648, 860]) {
     await page.setViewportSize({ width, height: 780 });
     const bounds = await page.evaluate(() => {

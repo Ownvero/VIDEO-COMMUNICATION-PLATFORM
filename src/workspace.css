@@ -588,7 +588,7 @@
   }
   .workspace .filters {
     flex: 1;
-    min-width: min(100%, 450px);
+    min-width: min(100%, 510px);
   }
   .workspace .filter {
     flex: 1;
@@ -676,5 +676,46 @@
   .shell .lesson span,
   .shell .openArrow {
     transition: none;
+  }
+}
+
+.storagePanel h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.storagePanel h3 svg {
+  color: var(--accent);
+}
+.storagePanel p {
+  font-size: 13px;
+}
+.storagePanel progress {
+  height: 8px;
+}
+.mediaSizes {
+  background: var(--rail);
+  border-radius: 12px;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+}
+.mediaSizes small {
+  display: block;
+}
+@media (max-width: 640px) {
+  .workspace > header .private {
+    display: flex;
+    gap: 0;
+    width: 34px;
+    height: 34px;
+    font-size: 0;
+  }
+  .workspace > header .private svg {
+    height: 17px;
+    width: 17px;
   }
 }

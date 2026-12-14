@@ -61,6 +61,7 @@ import {
 } from "./store.ts";
 import type { Pending, Folder as Collection } from "./store.ts";
 import { bytes, duration, fmt, project, id } from "./model.ts";
+import { LibraryStorage, DownloadBackup } from "./libraryStorage.tsx";
 import { librarySearch, type Hit } from "./librarySearch.ts";
 import { lessons, practice, walkthrough } from "./lessons.ts";
 import "./workspace.css";
@@ -427,6 +428,7 @@ function App() {
           { name: "Try Smart edit", act: () => lesson(3) },
           { name: "Import files", act: () => file.current?.click() },
           { name: "New folder", act: createFolder },
+          { name: "Local storage", act: () => show("Local storage") },
           ...folders.map((f) => ({ name: f.name, act: () => navigate(f.id) })),
         ].filter((a) =>
           a.name.toLowerCase().includes(term.trim().toLowerCase()),
@@ -605,7 +607,11 @@ function App() {
             </kbd>
           </button>
           <div className="row">
-            <button className="private" onClick={() => show("Help")}>
+            <button
+              className="private"
+              title="Local storage"
+              onClick={() => show("Local storage")}
+            >
               <LockKeyhole />
               Local storage
             </button>
@@ -652,19 +658,36 @@ function App() {
               )}
             </div>
           </div>
-          {!!folders.length && !shares && !examples && (
+          {(!!folders.length || !!tags.length) && !shares && !examples && (
             <select
               className="mobileFolder"
-              aria-label="Browse folders"
-              value={folder?.id ?? ""}
+              aria-label="Browse folders and tags"
+              value={page.startsWith("#") ? page : (folder?.id ?? "")}
               onChange={(e) => navigate(e.target.value || "Library")}
             >
-              <option value="">All folders</option>
-              {folders.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
+              <option value="">
+                {folder || page.startsWith("#")
+                  ? "All recordings"
+                  : "Folders and tags"}
+              </option>
+              {!!folders.length && (
+                <optgroup label="Folders">
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {!!tags.length && (
+                <optgroup label="Tags">
+                  {tags.map((tag) => (
+                    <option key={tag} value={"#" + tag}>
+                      #{tag}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           )}
           {!panel && <Notice error={error || refreshError} />}
@@ -1007,6 +1030,9 @@ function App() {
           )}
         </main>
       </div>
+      {panel === "Local storage" && (
+        <LibraryStorage projects={projects} close={clear} />
+      )}
       {panel === "Recording options" && selected[0] && (
         <Modal title={panel} close={clear}>
           <div className="stack">
@@ -1025,6 +1051,7 @@ function App() {
               />
               <button disabled={!value.trim()}>Rename</button>
             </form>
+            <DownloadBackup key={selected[0].id} project={selected[0]} />
             <button onClick={() => show("Move recordings")}>
               <FolderInput />
               Move to folder
@@ -1169,7 +1196,7 @@ function App() {
               erase them. Use Export → Editable project for a private backup.{" "}
               {extension
                 ? "Import an exported video into the self-hosted app to publish."
-                : "Only Share → Publish link sends video to this server."}
+                : "Publishing sends the video to your server. Generating captions sends the edited audio to its local speech engine."}
             </p>
             {[
               ["Quick actions", "⌘ / Ctrl K"],
