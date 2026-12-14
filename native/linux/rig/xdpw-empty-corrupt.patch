@@ -1,0 +1,6 @@
+--- a/src/screencast/pipewire_screencast.c
++++ b/src/screencast/pipewire_screencast.c
+@@ -498,0 +499 @@
++			if (cast->buffer_type == WL_SHM) d[plane].chunk->size = 0;
+@@ -502,0 +504 @@
++			if (cast->buffer_type == WL_SHM) d[plane].chunk->size = cast->current_frame.xdpw_buffer->size[plane];

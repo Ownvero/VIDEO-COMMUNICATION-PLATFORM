@@ -1,0 +1,5 @@
+--- a/src/screencast/screencast.c
++++ b/src/screencast/screencast.c
+@@ -200 +200 @@
+-			(cast->ctx->state->screencast_version >= 3 &&
++			(cast->ctx->state->screencast_version >= 3 && cast->ctx->gbm &&
