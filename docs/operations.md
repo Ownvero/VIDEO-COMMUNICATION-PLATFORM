@@ -110,6 +110,7 @@ On 14 December 2026 the supplied `compose.yaml` ran on Linux x86_64 with Docker 
 3. The full download matched the fixture's SHA-256. Ranges `0-99`, `1000-1099` (answered as `1000-1073` for the 1,074-byte file) and suffix `-100` returned 206 with exact bytes.
 4. `docker compose stop`, `docker compose down` without `-v`, then `up -d` reused the `recordings` volume. The catalogue held no SQLite sidecars after the clean stop. The same link returned identical bytes and metadata, and range `500-599` matched. The container ran as `node` with a read-only root filesystem and all capabilities dropped.
 5. `docker compose cp ownvero:/data/. "$BACKUP_DIR"` from the stopped service copied `catalog.sqlite` and the media file.
+6. After the object storage changes, `docker compose up -d --build` rebuilt the image on the same volume with the filesystem default. The earlier link returned the same SHA-256 and a WebM publication through the CLI succeeded.
 
 The image was not scanned for vulnerabilities and no remote TLS deployment was tested.
 

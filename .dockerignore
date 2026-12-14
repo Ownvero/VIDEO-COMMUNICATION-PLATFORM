@@ -11,3 +11,6 @@ scripts/*
 !src/**
 !server/
 !server/**
+!tools/
+tools/*
+!tools/s3.mjs
