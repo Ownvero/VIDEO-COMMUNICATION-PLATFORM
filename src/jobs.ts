@@ -88,9 +88,26 @@ export async function recover() {
   if (recovered) return;
   recovered = true;
   try {
+    const candidates = new Set<string>();
     for (const e of await entries()) {
       if (jobs.has(e.id)) continue;
-      const interrupted = () =>
+      if (navigator.locks) {
+        const available = await navigator.locks.request(
+          lockName(e.id),
+          { ifAvailable: true },
+          (lock) => Boolean(lock),
+        );
+        if (!available) continue;
+      }
+      candidates.add(e.id);
+    }
+
+    // Another tab can complete and release its lock between the initial
+    // read and the lock probe. Only a still-journalled job was interrupted.
+    if (candidates.size) {
+      const remaining = await exportEntries<Entry & { original?: Project }>();
+      for (const e of remaining) {
+        if (!candidates.has(e.id) || jobs.has(e.id)) continue;
         jobs.set(e.id, {
           ...e,
           state: "interrupted",
@@ -99,15 +116,7 @@ export async function recover() {
             ? "Studio closed during export. Retry from the original timeline."
             : "Studio closed during export. Retry from the latest saved timeline.",
         });
-      if (navigator.locks)
-        await navigator.locks.request(
-          lockName(e.id),
-          { ifAvailable: true },
-          (lock) => {
-            if (lock) interrupted();
-          },
-        );
-      else interrupted();
+      }
     }
     changed();
     await clearExports(
@@ -235,7 +244,8 @@ export function dismiss(id: string) {
   const job = jobs.get(id);
   if (job) void deleteExportEntry(job.projectId, id).catch(() => undefined);
   jobs.delete(id);
-  void removeExport(id);
+  // Recovery owns no file. Only remove an output this tab completed.
+  if (job?.state === "done") void removeExport(id);
   changed();
 }
 export function get(id: string) {

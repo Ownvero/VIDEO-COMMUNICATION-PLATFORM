@@ -81,13 +81,10 @@ test("still images match the precise movie, and the bundle carries the exact mov
     await expect(button("Play")).toBeEnabled();
     await click("Export");
     await expect(page.locator(".precise .plan")).not.toContainText("Checking");
-    if (await button("Precise MP4").isDisabled()) {
-      test.info().annotations.push({
-        type: "capability",
-        description: await page.locator(".precise .plan").innerText(),
-      });
-      return;
-    }
+    test.skip(
+      await button("Precise MP4").isDisabled(),
+      await page.locator(".precise .plan").innerText(),
+    );
     await page.keyboard.press("Escape");
     await click("Add privacy mask");
     await click("Captions");
@@ -109,6 +106,8 @@ test("still images match the precise movie, and the bundle carries the exact mov
     const movie = await readFile(moviePath);
     const card = page.getByRole("group", { name: /^Export / });
     await expect(card).toContainText("Verified");
+    // Later edits must not leak into sidecars for the finished file.
+    await page.getByLabel("Caption text").fill("Different draft");
     const bundleDownload = page.waitForEvent("download");
     await card
       .getByRole("button", { name: "Save with captions (ZIP)" })
@@ -129,6 +128,8 @@ test("still images match the precise movie, and the bundle carries the exact mov
     const vtt = await readFile(join(dir, "bundle", stem + ".vtt"), "utf8");
     expect(vtt).toContain("WEBVTT");
     expect(vtt).toContain("Café · first line");
+    expect(vtt).not.toContain("Different draft");
+    await page.getByLabel("Caption text").fill("Café · first line");
     expect(
       await readFile(join(dir, "bundle", stem + ".srt"), "utf8"),
     ).toContain("00:00:00,200 --> 00:00:01,500");
@@ -163,6 +164,7 @@ test("still images match the precise movie, and the bundle carries the exact mov
     );
     // Only H.264 compression separates the still from the movie frame.
     expect(same).toBeLessThan(4);
+    expect(other).toBeGreaterThan(50);
     expect(errors).toEqual([]);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -175,7 +177,32 @@ test("a second tab leaves a running export alone and keeps its file", async ({
 }) => {
   test.setTimeout(120000);
   const button = (name) => page.getByRole("button", { name, exact: true });
+  // Hold the actual file lock until the other tab has completed its first
+  // recovery. A fast hardware encoder must not end the overlap early.
+  await page.addInitScript(() => {
+    const locks = navigator.locks;
+    if (!locks) return;
+    const request = locks.request.bind(locks);
+    locks.request = (name, ...args) => {
+      if (name.startsWith("ownvero.file.") && !window.resumeWriter) {
+        const activate = args.pop();
+        args.push(async (lock) => {
+          await new Promise((resolve) => (window.resumeWriter = resolve));
+          return activate(lock);
+        });
+      }
+      return request(name, ...args);
+    };
+  });
   await page.goto("/");
+  test.skip(
+    !(await page.evaluate(
+      async () =>
+        !!navigator.locks &&
+        !!(await navigator.storage?.getDirectory?.().catch(() => undefined)),
+    )),
+    "Shared file protection needs Web Locks and origin-private storage.",
+  );
   await page
     .locator("input[type=file]")
     .first()
@@ -186,38 +213,180 @@ test("a second tab leaves a running export alone and keeps its file", async ({
   await page.getByLabel("Frame rate").selectOption("60");
   await page.getByLabel("Quality").selectOption("high");
   await expect(page.locator(".precise .plan")).not.toContainText("Checking");
-  if (await button("Precise MP4").isDisabled()) {
-    test.info().annotations.push({
-      type: "capability",
-      description: await page.locator(".precise .plan").innerText(),
-    });
-    return;
-  }
+  test.skip(
+    await button("Precise MP4").isDisabled(),
+    await page.locator(".precise .plan").innerText(),
+  );
   const download = page.waitForEvent("download", { timeout: 100000 });
   await button("Precise MP4").click();
   await expect(page.getByLabel("Export progress")).toBeVisible();
+  await page.waitForFunction(() => !!window.resumeWriter);
 
   // Another tab of the same origin starts and runs its recovery.
   const other = await context.newPage();
   await other.goto("/");
-  await other.waitForTimeout(1500);
-  const overlapped = await page.getByLabel("Export progress").isVisible();
-  test.info().annotations.push({
-    type: "overlap",
-    description: overlapped
-      ? "The second tab loaded while the export was running."
-      : "The export finished before the second tab loaded; the check is weak.",
+  await expect(other.locator("article .open")).toHaveCount(1);
+  const heldNames = () =>
+    other.evaluate(async () =>
+      (await navigator.locks.query()).held.map((lock) => lock.name),
+    );
+  const active = await heldNames();
+  const job = active.find((name) => name.startsWith("ownvero.job."));
+  expect(job).toBeTruthy();
+  const fileLock = job.replace("ownvero.job.", "ownvero.file.");
+  await expect.poll(heldNames).toContain(fileLock);
+  await expect(page.getByLabel("Export progress")).toBeVisible();
+  await expect(other.getByText("Studio closed during export")).toHaveCount(0);
+
+  // Delay the next recovery probe between its journal read and its real
+  // Web Locks request. The first tab finishes while this tab is suspended.
+  await other.addInitScript(() => {
+    const locks = navigator.locks;
+    const request = locks.request.bind(locks);
+    locks.request = async (name, ...args) => {
+      if (name.startsWith("ownvero.job.")) {
+        await new Promise((resolve) => (window.resumeRecovery = resolve));
+      }
+      const value = await request(name, ...args);
+      if (name.startsWith("ownvero.file.")) window.cleanupRan = true;
+      return value;
+    };
   });
-  expect(overlapped).toBe(true);
-  await expect(
-    other.getByText("Studio closed during export"),
-  ).toHaveCount(0);
+  await other.reload();
+  await other.waitForFunction(() => !!window.resumeRecovery);
+  await page.evaluate(() => window.resumeWriter());
 
   const file = await (await download).path();
-  const size = (await readFile(file)).length;
-  expect(size).toBeGreaterThan(1000);
+  const movie = await readFile(file);
+  expect(movie.length).toBeGreaterThan(1000);
   await expect(page.getByRole("group", { name: /^Export / })).toContainText(
     "Verified",
   );
+  // A released job lock alone cannot prove an interruption. Its journal row
+  // was deleted by the successful export. The file is still downloadable.
+  await other.evaluate(() => window.resumeRecovery());
+  await other.waitForFunction(() => window.cleanupRan);
+  await expect(other.locator("article .open")).toHaveCount(1);
+  await expect(other.getByRole("button", { name: "Export again" })).toHaveCount(
+    0,
+  );
+  await expect.poll(heldNames).toContain(fileLock);
+  const second = page.waitForEvent("download");
+  await button("Save again").click();
+  expect(sha(await readFile(await (await second).path()))).toEqual(sha(movie));
+  await button("Dismiss").click();
+  await expect.poll(heldNames).not.toContain(fileLock);
   await other.close();
+});
+
+test("chapter JPEGs skip hidden pictures and bundles omit private guide text", async ({
+  page,
+}) => {
+  test.skip(!tools, "FFmpeg and Python are needed to check the archives");
+  test.setTimeout(90000);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const click = (name) => button(name).click();
+  const dir = await mkdtemp(join(tmpdir(), "ownvero-chapters-"));
+  try {
+    await page.goto("/");
+    await page
+      .locator("input[type=file]")
+      .first()
+      .setInputFiles("tests/native-fixture.mp4");
+    await expect(button("Play")).toBeEnabled();
+    await click("Guide");
+    await page.getByLabel("Step title").fill("Do not include this picture");
+    await page.getByLabel("Instructions").fill("Private notes for the author");
+    await click("Add step");
+    await page.getByLabel("Step title").fill("Account / setup");
+    await page.getByLabel("Picture position").fill("1.6");
+    await click("Export guide");
+    await page.getByLabel("Include picture 1").uncheck();
+    await expect(page.getByLabel("Include picture 2")).toBeChecked();
+    await click("Back to guide");
+    await click("Save guide");
+    await click("Export");
+    await page.getByLabel("Image interval").selectOption("0");
+    await page.getByLabel("Image format").selectOption("jpeg");
+    const stills = page.waitForEvent("download");
+    await click("1 image (ZIP)");
+    const archive = extract(await (await stills).path(), dir);
+    expect(archive).toEqual({ bad: null, names: ["001 Account - setup.jpg"] });
+    const frame = rgb(join(dir, archive.names[0]));
+    expect(frame.length).toBe(320 * 180 * 3);
+    const centre = (90 * 320 + 160) * 3;
+    // The fixture switches from red to blue at 1 second.
+    expect(frame[centre + 2]).toBeGreaterThan(frame[centre] + 100);
+    await expect(page.locator(".stills [role=status]")).toContainText(
+      "All image checksums match",
+    );
+    await expect(page.locator(".precise .plan")).not.toContainText("Checking");
+    if (await button("Precise MP4").isDisabled()) {
+      test.info().annotations.push({
+        type: "capability",
+        description:
+          "Only chapter JPEGs ran. " +
+          (await page.locator(".precise .plan").innerText()),
+      });
+      return;
+    }
+    const movie = page.waitForEvent("download");
+    await click("Precise MP4");
+    await movie;
+    const bundle = page.waitForEvent("download");
+    await click("Save with chapters (ZIP)");
+    const zip = extract(await (await bundle).path(), dir);
+    expect(zip.bad).toBeNull();
+    expect(zip.names).toHaveLength(2);
+    expect(zip.names[0]).toMatch(/\.mp4$/);
+    expect(zip.names[1]).toMatch(/ chapters\.txt$/);
+    const text = await readFile(join(dir, zip.names[1]), "utf8");
+    expect(text).toBe(
+      "00:00:00.000 Do not include this picture\n00:00:01.000 Account / setup\n",
+    );
+    expect(text).not.toContain("Private notes");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("cancelling an image sequence discards the staged archive before a retry", async ({
+  page,
+}) => {
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const downloads = [];
+  page.on("download", (d) => downloads.push(d));
+  await page.goto("/");
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles("tests/native-fixture.mp4");
+  await expect(button("Play")).toBeEnabled();
+  await button("Export").click();
+  await page.getByLabel("Image interval").selectOption("1");
+  await page.getByLabel("Image size").selectOption("2160");
+  await button("2 images (ZIP)").click();
+  await button("Cancel images").click();
+  await expect(page.locator(".stills [role=status]")).toContainText(
+    "Cancelled. Nothing was saved.",
+  );
+  const staged = await page.evaluate(async () => {
+    const root = await navigator.storage?.getDirectory?.();
+    const folder = await root
+      ?.getDirectoryHandle("exports")
+      .catch(() => undefined);
+    const names = [];
+    if (folder) for await (const name of folder.keys()) names.push(name);
+    return names.filter((name) => name.startsWith("stills-"));
+  });
+  expect(staged).toEqual([]);
+  expect(downloads).toHaveLength(0);
+  await page.getByLabel("Image size").selectOption("0");
+  const download = page.waitForEvent("download");
+  await button("2 images (ZIP)").click();
+  expect((await download).suggestedFilename()).toMatch(/ images\.zip$/);
+  await expect(page.locator(".stills [role=status]")).toContainText(
+    "All image checksums match",
+  );
+  expect(downloads).toHaveLength(1);
 });
