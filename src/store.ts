@@ -341,6 +341,17 @@ export async function erase(p: Project) {
 export const save = (p: Project) =>
   transaction(["projects", "pending", "history"], true, (t) => {
     for (const s of p.sources) consume(t, s);
+    if (p.folder) {
+      // A long import can finish after its destination was removed in
+      // another tab. Keep the completed media in the root of the library.
+      const read = t("history").get(foldersKey);
+      read.onsuccess = () => {
+        const folders: Folder[] = read.result ?? [];
+        if (!folders.some((f) => f.id === p.folder)) delete p.folder;
+        t("projects").add(p, p.id);
+      };
+      return read;
+    }
     return t("projects").add(p, p.id);
   });
 export function event(target: HTMLMediaElement, name: string, timeout = 12000) {
@@ -727,18 +738,73 @@ export async function unpack(file: File) {
 // without blocking other tabs on a schema change. Project IDs are UUIDs.
 export type Folder = { id: string; name: string };
 export const foldersKey = "@ownvero/folders";
-export function organize(rows: Project[], folders?: Folder[]) {
-  return transaction(
-    ["projects", "history"],
-    true,
-    (t) => {
-      if (folders) t("history").put(folders, foldersKey);
-      for (const row of rows)
-        t("projects").put({ ...row, revision: id() }, row.id);
-      return t("projects").count();
-    },
-    rows,
-  );
+// Match both the visible folder list and the affected project revisions
+// inside one transaction. Otherwise a stale rename or delete can lose a
+// newer folder, or leave a recording linked to a folder that no longer exists.
+export async function organize(
+  rows: Project[],
+  expected: Folder[],
+  next?: Folder[],
+) {
+  let conflict = false;
+  try {
+    await transaction(
+      ["projects", "history"],
+      true,
+      (t) => {
+        const history = t("history"),
+          projects = t("projects");
+        const current = history.get(foldersKey);
+        const reject = () => {
+          conflict = true;
+          history.transaction.abort();
+        };
+        current.onsuccess = () => {
+          const folders: Folder[] = current.result ?? [];
+          if (
+            folders.length !== expected.length ||
+            folders.some(
+              (f, i) => f.id !== expected[i].id || f.name !== expected[i].name,
+            )
+          )
+            reject();
+        };
+        if (next) {
+          const removed = new Set(
+            expected
+              .filter((f) => !next.some((n) => n.id === f.id))
+              .map((f) => f.id),
+          );
+          if (removed.size) {
+            // A project newly moved here may be absent from the caller's
+            // snapshot. Refuse the stale delete, including an empty-folder delete.
+            const moving = new Set(rows.map((row) => row.id));
+            const all = projects.getAll();
+            all.onsuccess = () => {
+              if (
+                all.result.some(
+                  (p: Project) =>
+                    p.folder && removed.has(p.folder) && !moving.has(p.id),
+                )
+              )
+                reject();
+            };
+          }
+          history.put(next, foldersKey);
+        }
+        for (const row of rows)
+          projects.put({ ...row, revision: id() }, row.id);
+        return projects.count();
+      },
+      rows,
+    );
+  } catch (error) {
+    if (conflict)
+      throw Error(
+        "Folders changed in another tab. Review the refreshed library and try again.",
+      );
+    throw error;
+  }
 }
 export function saveEdit(
   p: Project,

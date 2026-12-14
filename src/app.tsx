@@ -184,6 +184,14 @@ function App() {
       ]);
       set(items);
       setFolders(dirs ?? []);
+      go((current) =>
+        pages.includes(current) ||
+        current === "Practice projects" ||
+        current.startsWith("#") ||
+        dirs?.some((f) => f.id === current)
+          ? current
+          : "Library",
+      );
       const locks = await navigator.locks?.query().catch(() => null);
       interrupted(
         rows.filter((v) =>
@@ -289,9 +297,18 @@ function App() {
       }
     });
   }
+  async function updateLibrary(rows: Project[], next?: Collection[]) {
+    try {
+      await organize(rows, folders, next);
+    } catch (error) {
+      clear();
+      refresh();
+      throw error;
+    }
+  }
   function change(rows: Project[], v: Partial<Project>) {
     run(async () => {
-      await organize(rows.map((p) => ({ ...p, ...v })));
+      await updateLibrary(rows.map((p) => ({ ...p, ...v })));
       clear();
       refresh();
     });
@@ -333,7 +350,7 @@ function App() {
         panel === "Rename folder"
           ? folders.map((f) => (f.id === page ? row : f))
           : [...folders, row];
-      await organize(
+      await updateLibrary(
         (panel === "Move to new folder" ? selected : []).map((p) => ({
           ...p,
           folder: row.id,
@@ -350,7 +367,7 @@ function App() {
     if (!confirm("Remove this folder? Recordings will stay in your library."))
       return;
     run(async () => {
-      await organize(
+      await updateLibrary(
         projects
           .filter((p) => p.folder === page)
           .map((p) => ({ ...p, folder: undefined })),
