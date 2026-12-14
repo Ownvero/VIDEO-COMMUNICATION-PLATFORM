@@ -7,3 +7,12 @@ Import --apply {"recordings":1,"bytes":12583986,"imported":1}
 Import --apply {"recordings":0,"bytes":0,"imported":0}
 Same token, title and bytes after import. SHA-256 160b19f1cee7c8369d87969931b512599e2c63ed1378a0d4eaea36d19c3c9c71
 Original preview storage and catalogue still serve the source recording.
+
+node scripts/verify-media-upgrade.mjs --postgres exited 0 using postgres:17-bookworm and the same fixture. Loopback PostgreSQL used a disposable non-superuser. TLS is exercised separately in storage-integration.txt.
+Restored a PostgreSQL 17 dump to a separate database on loopback.
+Published and downloaded 12583986 bytes with 942b3bac99511b70fc026d549474510885845394 and 2 multipart S3 parts.
+Import preflight {"recordings":1,"bytes":12583986,"imported":0}
+Import --apply {"recordings":1,"bytes":12583986,"imported":1}
+Import --apply {"recordings":0,"bytes":0,"imported":0}
+Same token, title and bytes after import. SHA-256 160b19f1cee7c8369d87969931b512599e2c63ed1378a0d4eaea36d19c3c9c71
+Original preview storage and catalogue still serve the source recording.
