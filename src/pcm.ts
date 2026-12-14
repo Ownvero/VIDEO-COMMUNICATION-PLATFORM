@@ -1,0 +1,270 @@
+// Random-access stereo PCM at a fixed rate for one source, without decoding
+// the whole recording into memory.
+//
+// Small sources keep the established `decodeAudioData` path. Larger ones are
+// indexed (demux.ts), decoded on demand by WebCodecs and resampled with a
+// stateless filter, so sequential windows reproduce a one-pass result.
+import { audioIndex, type AudioIndex } from "./demux.ts";
+import { inputSpan, ratio, resample, type Ratio } from "./resample.ts";
+
+export type PcmReader = {
+  rate: number;
+  // Holds the whole decoded source rather than a small window.
+  heavy: boolean;
+  read(start: number, count: number): Promise<Float32Array[]>;
+  close(): void;
+};
+
+// Yield without timer clamping so hidden tabs keep exporting.
+export const tick = () =>
+  new Promise<void>((done) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      done();
+    };
+    channel.port2.postMessage(0);
+  });
+
+export function bufferReader(buffer: AudioBuffer): PcmReader {
+  const channels = [0, 1].map((c) =>
+    buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)),
+  );
+  return {
+    rate: buffer.sampleRate,
+    heavy: true,
+    async read(start, count) {
+      return channels.map((data) => {
+        const out = new Float32Array(count);
+        const from = Math.max(0, start),
+          to = Math.min(data.length, start + count);
+        if (to > from) out.set(data.subarray(from, to), from - start);
+        return out;
+      });
+    },
+    close() {},
+  };
+}
+
+const preroll = 0.1; // seconds decoded before a seek target (Opus needs 80 ms)
+
+export class StreamReader implements PcmReader {
+  readonly rate: number;
+  readonly heavy = false;
+  private r: Ratio;
+  private decoder?: AudioDecoder;
+  private next = 0; // next packet to feed
+  private ended = false;
+  private failure: unknown;
+  private waiting?: () => void;
+  // Decoded audio at the source rate for samples [start, start + length).
+  private start = 0;
+  private length = 0;
+  private data = [new Float32Array(0), new Float32Array(0)];
+  private readonly blob: Blob;
+  private readonly index: AudioIndex;
+  constructor(blob: Blob, index: AudioIndex, rate: number) {
+    this.blob = blob;
+    this.index = index;
+    this.rate = rate;
+    this.r = ratio(index.sampleRate, rate);
+  }
+  private position(packet: number) {
+    return (
+      Math.round(this.index.times[packet] * this.index.sampleRate) -
+      this.index.skip
+    );
+  }
+  private reserve(end: number) {
+    const need = end - this.start;
+    if (need <= this.data[0].length) return;
+    const size = Math.max(need, this.data[0].length * 2, 65536);
+    this.data = this.data.map((old) => {
+      const grown = new Float32Array(size);
+      grown.set(old.subarray(0, this.length));
+      return grown;
+    });
+  }
+  private store(frame: AudioData) {
+    try {
+      const at =
+        Math.round((frame.timestamp * this.index.sampleRate) / 1e6) -
+        this.index.skip;
+      const n = frame.numberOfFrames;
+      if (at + n <= this.start) return;
+      this.reserve(at + n);
+      const channels = frame.numberOfChannels;
+      const tmp = new Float32Array(n);
+      for (let c = 0; c < 2; c++) {
+        frame.copyTo(tmp, {
+          planeIndex: Math.min(c, channels - 1),
+          format: "f32-planar",
+        });
+        const offset = at - this.start;
+        if (offset >= 0) this.data[c].set(tmp, offset);
+        else this.data[c].set(tmp.subarray(-offset), 0);
+      }
+      // Gaps between packets stay silent (zero-initialised storage).
+      this.length = Math.max(this.length, at + n - this.start);
+    } finally {
+      frame.close();
+      this.waiting?.();
+    }
+  }
+  private seek(target: number) {
+    this.decoder?.close();
+    const t =
+      (target - preroll * this.index.sampleRate + this.index.skip) /
+      this.index.sampleRate;
+    let lo = 0,
+      hi = this.index.count - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.index.times[mid] <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    this.next = Math.max(0, lo);
+    this.ended = this.index.count === 0;
+    this.start = this.index.count
+      ? Math.min(target, this.position(this.next))
+      : target;
+    this.length = 0;
+    for (const d of this.data) d.fill(0);
+    this.failure = undefined;
+    const decoder = new AudioDecoder({
+      output: (frame) => {
+        if (this.decoder === decoder) this.store(frame);
+        else frame.close();
+      },
+      error: (e) => {
+        this.failure = e;
+        this.waiting?.();
+      },
+    });
+    decoder.configure({
+      codec: this.index.codec,
+      sampleRate: this.index.sampleRate,
+      numberOfChannels: this.index.channels,
+      description: this.index.description,
+    });
+    this.decoder = decoder;
+  }
+  private async output() {
+    await new Promise<void>((done) => {
+      const timer = setTimeout(done, 2000);
+      this.waiting = () => {
+        clearTimeout(timer);
+        done();
+      };
+    });
+    this.waiting = undefined;
+  }
+  private async cover(first: number, last: number) {
+    if (
+      !this.decoder ||
+      first < this.start ||
+      first > this.start + this.length + this.index.sampleRate
+    )
+      this.seek(first);
+    // Drop decoded audio that later windows can no longer use.
+    const drop = Math.min(first, this.start + this.length) - this.start;
+    if (drop > 0) {
+      for (const d of this.data) d.copyWithin(0, drop, this.length);
+      this.length -= drop;
+      for (const d of this.data) d.fill(0, this.length);
+      this.start += drop;
+    }
+    const decoder = this.decoder!;
+    let stalled = 0;
+    while (this.start + this.length < last && !this.ended) {
+      if (this.failure) throw this.failure;
+      if (this.next >= this.index.count) {
+        await decoder.flush();
+        this.ended = true;
+        break;
+      }
+      // Feed a few packets ahead, then wait for decoded output.
+      const before = this.length;
+      for (let i = 0; i < 8 && this.next < this.index.count; i++, this.next++) {
+        const at = this.index.offsets[this.next],
+          size = this.index.sizes[this.next];
+        const data = new Uint8Array(
+          await this.blob.slice(at, at + size).arrayBuffer(),
+        );
+        decoder.decode(
+          new EncodedAudioChunk({
+            type: "key",
+            timestamp: Math.round(this.index.times[this.next] * 1e6),
+            data,
+          }),
+        );
+      }
+      while (decoder.decodeQueueSize > 0) await tick();
+      if (this.length === before) {
+        await this.output();
+        if (this.length === before && ++stalled > 50)
+          throw Error("The audio decoder stopped producing output.");
+      } else stalled = 0;
+    }
+    if (this.failure) throw this.failure;
+  }
+  async read(start: number, count: number) {
+    const { first, last } = inputSpan(this.r, start, count);
+    await this.cover(first, last);
+    return this.data.map((d) =>
+      resample(this.r, d.subarray(0, this.length), this.start, start, count),
+    );
+  }
+  // Releases the decoder and decoded audio; the index stays for later reads.
+  close() {
+    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
+    this.decoder = undefined;
+    this.data = [new Float32Array(0), new Float32Array(0)];
+    this.length = 0;
+  }
+}
+
+// Within these limits the established decoder path is used unchanged.
+export const smallSource = { bytes: 150 * 1024 ** 2, seconds: 600 };
+
+export async function openReader(
+  blob: Blob,
+  mime: string,
+  duration: number,
+  rate: number,
+  options: { stream?: boolean } = {},
+): Promise<PcmReader> {
+  const small =
+    blob.size <= smallSource.bytes && duration <= smallSource.seconds;
+  if (!options.stream && small) {
+    const context = new OfflineAudioContext(2, 1, rate);
+    return bufferReader(
+      await context.decodeAudioData(await blob.arrayBuffer()),
+    );
+  }
+  let index: AudioIndex;
+  try {
+    index = await audioIndex(blob, mime);
+  } catch (e) {
+    if (small) {
+      const context = new OfflineAudioContext(2, 1, rate);
+      return bufferReader(
+        await context.decodeAudioData(await blob.arrayBuffer()),
+      );
+    }
+    throw Error(
+      "Cannot stream audio from this file (" +
+        (e instanceof Error ? e.message : String(e)) +
+        "). Files over 150 MB or 10 minutes need WebM or MP4 audio.",
+    );
+  }
+  const supported = await AudioDecoder.isConfigSupported({
+    codec: index.codec,
+    sampleRate: index.sampleRate,
+    numberOfChannels: index.channels,
+    description: index.description,
+  });
+  if (!supported.supported)
+    throw Error("This browser cannot decode " + index.codec + " audio.");
+  return new StreamReader(blob, index, rate);
+}

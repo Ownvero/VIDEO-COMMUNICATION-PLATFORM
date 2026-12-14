@@ -1,0 +1,155 @@
+// Sequential picture access for export. Decoding forward with WebCodecs
+// avoids the media element's per-seek decode from the previous keyframe, and
+// presentation timestamps select exactly the picture shown at each time.
+import { packetCounts, type AudioIndex } from "./demux.ts";
+import { tick } from "./pcm.ts";
+
+export type Picture = VideoFrame & {
+  videoWidth: number;
+  videoHeight: number;
+  readyState: number;
+};
+
+export class FrameReader {
+  private decoder?: VideoDecoder;
+  private next = 0;
+  private ended = false;
+  private failure: unknown;
+  private frames: VideoFrame[] = []; // decoded, ascending timestamps
+  private current?: Picture;
+  private readonly blob: Blob;
+  private readonly index: AudioIndex;
+  private readonly config: VideoDecoderConfig;
+  constructor(blob: Blob, index: AudioIndex, config: VideoDecoderConfig) {
+    this.blob = blob;
+    this.index = index;
+    this.config = config;
+  }
+  static async open(blob: Blob) {
+    if (!globalThis.VideoDecoder) return;
+    const { video } = await packetCounts(blob).catch(() => ({
+      video: undefined,
+    }));
+    if (!video?.count || !video.keys[0]) return;
+    const config: VideoDecoderConfig = {
+      codec: video.codec,
+      description: /^(avc1|av01)/.test(video.codec)
+        ? video.description
+        : undefined,
+      optimizeForLatency: false,
+    };
+    const ok = await VideoDecoder.isConfigSupported(config).catch(() => ({
+      supported: false,
+    }));
+    return ok.supported ? new FrameReader(blob, video, config) : undefined;
+  }
+  private reset(time: number) {
+    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
+    for (const f of this.frames) f.close();
+    this.frames = [];
+    // Latest random access point at or before the target. Pictures may be
+    // reordered, so start a little earlier than the presentation time.
+    let k = 0;
+    for (let i = 0; i < this.index.count; i++) {
+      if (this.index.times[i] > time + 0.5) break;
+      if (this.index.keys[i] && this.index.times[i] <= time) k = i;
+    }
+    this.next = k;
+    this.ended = false;
+    this.failure = undefined;
+    const decoder = new VideoDecoder({
+      output: (f) => {
+        if (this.decoder !== decoder) return f.close();
+        // Keep ascending order; reordered output is rare after decoding.
+        let i = this.frames.length;
+        while (i > 0 && this.frames[i - 1].timestamp > f.timestamp) i--;
+        this.frames.splice(i, 0, f);
+      },
+      error: (e) => (this.failure = e),
+    });
+    decoder.configure(this.config);
+    this.decoder = decoder;
+  }
+  private async feed() {
+    const decoder = this.decoder!;
+    if (this.next >= this.index.count) {
+      if (!this.ended) {
+        await decoder.flush();
+        this.ended = true;
+      }
+      return;
+    }
+    const at = this.index.offsets[this.next],
+      size = this.index.sizes[this.next];
+    const data = new Uint8Array(
+      await this.blob.slice(at, at + size).arrayBuffer(),
+    );
+    decoder.decode(
+      new EncodedVideoChunk({
+        type: this.index.keys[this.next] ? "key" : "delta",
+        timestamp: Math.round(this.index.times[this.next] * 1e6),
+        data,
+      }),
+    );
+    this.next++;
+    while (decoder.decodeQueueSize > 2) await tick();
+  }
+  // The picture presented at `time` seconds, or undefined before the first.
+  async at(time: number): Promise<Picture | undefined> {
+    const us = time * 1e6 + 1; // tolerate rounding in stored timestamps
+    const fed =
+      this.next < this.index.count ? this.index.times[this.next] : Infinity;
+    // Restart for a backward move, or at a keyframe for a jump far ahead.
+    let jump = false;
+    if (this.decoder && time - fed > 3)
+      for (
+        let i = this.next;
+        i < this.index.count && this.index.times[i] <= time;
+        i++
+      )
+        if (this.index.keys[i]) jump = true;
+    if (!this.decoder || jump || (this.current && this.current.timestamp > us))
+      this.reset(time);
+    let idle = 0;
+    // Decode until a picture after the target exists, or the stream ends.
+    while (
+      !this.ended &&
+      !(
+        this.frames.length && this.frames[this.frames.length - 1].timestamp > us
+      )
+    ) {
+      if (this.failure) throw this.failure;
+      const before = this.frames.length;
+      await this.feed();
+      if (this.frames.length === before && this.ended) break;
+      if (this.frames.length === before && ++idle > 400) {
+        await tick();
+        if (idle > 4000)
+          throw Error("The video decoder stopped producing pictures.");
+      } else idle = 0;
+    }
+    if (this.failure) throw this.failure;
+    let pick: VideoFrame | undefined;
+    while (this.frames.length && this.frames[0].timestamp <= us) {
+      pick?.close();
+      pick = this.frames.shift();
+    }
+    if (pick) {
+      this.current?.close();
+      this.current = Object.assign(pick, {
+        videoWidth: pick.displayWidth,
+        videoHeight: pick.displayHeight,
+        readyState: 4,
+      });
+    }
+    return this.current;
+  }
+  close() {
+    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
+    this.decoder = undefined;
+    for (const f of this.frames) f.close();
+    this.frames = [];
+    this.current?.close();
+    this.current = undefined;
+  }
+}

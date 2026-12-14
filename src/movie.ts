@@ -1,8 +1,13 @@
-// Non-fragmented ISO BMFF for the WebCodecs AVC and AAC registrations.
+// Fast-start ISO BMFF for the WebCodecs AVC, AAC and Opus registrations.
 // https://www.w3.org/TR/webcodecs-avc-codec-registration/
 // https://www.w3.org/TR/webcodecs-aac-codec-registration/
+// https://opus-codec.org/docs/opus_in_isobmff.html
 // https://mp4ra.org/registered-types/boxes
 // https://developer.apple.com/documentation/quicktime-file-format/edit_list_atom
+//
+// MovieWriter streams samples to a caller-supplied writer and keeps only the
+// sample tables, so the payload can live on disk. The index is placed ahead
+// of the payload once every sample size is known.
 type Bytes = Uint8Array<ArrayBuffer>;
 export type Movie = {
   width: number;
@@ -15,27 +20,40 @@ export type Movie = {
   priming: number; // AAC samples before the first audible sample.
   ticks: number; // Timeline length in 1/44100 s.
 };
+export type SoundTrack = {
+  codec: "aac" | "opus";
+  config: Bytes; // AudioSpecificConfig, or OpusHead for Opus
+  channels: number;
+  priming: number; // samples skipped by the edit list
+};
+export type MovieSpec = {
+  width: number;
+  height: number;
+  avc: Bytes;
+  fps: number;
+  rate: number; // movie and audio timescale
+  sound?: SoundTrack;
+};
 
-const rate = 44100,
-  frame = rate / 30,
-  packet = 1024,
-  max = 0xffffffff;
+const max = 0xffffffff;
 function requireMP4(ok: unknown, detail: string): asserts ok {
   if (!ok) throw Error("Cannot create MP4. " + detail);
 }
 const zero = (n: number) => new Uint8Array(n);
 const text = (value: string) => new TextEncoder().encode(value);
-function words(values: number[], size = 4) {
+function words(values: ArrayLike<number>, size = 4) {
   const bytes = zero(values.length * size),
     view = new DataView(bytes.buffer);
-  values.forEach((v, i) => {
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
     requireMP4(
       Number.isInteger(v) && v >= 0 && v < 2 ** (8 * size),
       "Integer out of range.",
     );
-    if (size === 4) view.setUint32(i * size, v);
+    if (size === 8) view.setBigUint64(i * size, BigInt(v));
+    else if (size === 4) view.setUint32(i * size, v);
     else view.setUint16(i * size, v);
-  });
+  }
   return bytes;
 }
 const u32 = (...n: number[]) => words(n);
@@ -59,21 +77,21 @@ const full = (type: string, flags: number, ...body: Bytes[]) =>
 const identity = u32(65536, 0, 0, 0, 65536, 0, 0, 0, 0x40000000);
 const reference = join(zero(6), u16(1));
 
-function picture(m: Movie) {
+function picture(s: MovieSpec) {
   return box(
     "avc1",
     reference,
     zero(16),
-    u16(m.width, m.height),
+    u16(s.width, s.height),
     u32(72 * 65536, 72 * 65536, 0),
     u16(1),
     zero(32),
     u16(24, 0xffff),
-    box("avcC", m.avc),
+    box("avcC", s.avc),
   );
 }
 
-function sound(asc: Bytes) {
+function aacEntry(asc: Bytes, rate: number, channels: number) {
   // Compact ES descriptors. The ASC bound keeps every length below 128.
   function descriptor(tag: number, ...parts: Bytes[]) {
     const data = join(...parts);
@@ -97,102 +115,302 @@ function sound(asc: Bytes) {
     "mp4a",
     reference,
     zero(8),
-    u16(2, 16, 0, 0),
+    u16(channels, 16, 0, 0),
     u32(rate * 65536),
     full("esds", 0, es),
   );
 }
 
-// A partial last picture occupies the exact remaining timeline interval.
-// AAC packets keep their coded duration. The edit list crops priming and padding.
-function timing(count: number, step: number, duration: number) {
-  const tail = duration - (count - 1) * step;
-  return full(
-    "stts",
-    0,
-    tail === step || count === 1
-      ? u32(1, count, tail)
-      : u32(2, count - 1, step, 1, tail),
-  );
-}
-
-function track(m: Movie, video: boolean, offsets: number[], base: number) {
-  const samples = video ? m.video : m.audio!;
-  const mediaLength = video ? m.ticks : samples.length * packet;
-  const presented = video
-    ? m.ticks
-    : Math.min(m.ticks, mediaLength - m.priming);
-  const header = full(
-    "tkhd",
-    7,
-    u32(0, 0, video ? 1 : 2, 0, presented),
-    zero(8),
-    u16(0, 0, video ? 0 : 256, 0),
-    identity,
-    video ? u32(m.width * 65536, m.height * 65536) : zero(8),
-  );
-  // A short audio tail ends naturally. The video track defines movie length.
-  const edits = video
-    ? zero(0)
-    : box("edts", full("elst", 0, u32(1, presented, m.priming, 65536)));
-  const mdhd = full("mdhd", 0, u32(0, 0, rate, mediaLength), u16(0x55c4, 0));
-  const hdlr = full(
-    "hdlr",
-    0,
-    zero(4),
-    text(video ? "vide" : "soun"),
-    zero(12),
-    text(video ? "Video\0" : "Audio\0"),
-  );
-  const media = video ? full("vmhd", 1, zero(8)) : full("smhd", 0, zero(4));
-  const data = box("dinf", full("dref", 0, u32(1), full("url ", 1)));
-  // A chunk holds exactly one sample, even across interleaved track changes.
-  const table = box(
-    "stbl",
-    full("stsd", 0, u32(1), video ? picture(m) : sound(m.aac!)),
-    timing(samples.length, video ? frame : packet, mediaLength),
-    // Explicit AAC roll recovery. Apple decoders otherwise assume an
-    // additional 2112-sample delay on top of the presentation edit.
-    // https://developer.apple.com/documentation/quicktime-file-format/example_representing_encoder_delay_explicitly
-    video
-      ? zero(0)
-      : box("sgpd", u32(1 << 24), text("roll"), u32(2, 1), u16(0xffff)),
-    video ? zero(0) : full("sbgp", 0, text("roll"), u32(1, samples.length, 1)),
-    video ? full("stss", 0, u32(m.keys.length), words(m.keys)) : zero(0),
-    full("stsc", 0, u32(1, 1, 1, 1)),
-    full(
-      "stsz",
-      0,
-      u32(0, samples.length),
-      words(samples.map((s) => s.byteLength)),
-    ),
-    full("stco", 0, u32(samples.length), words(offsets.map((n) => base + n))),
+function opusEntry(head: Bytes, channels: number, priming: number) {
+  const h = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  const dOps = join(
+    Uint8Array.of(0, channels),
+    u16(priming),
+    u32(h.getUint32(12, true)),
+    u16(h.getUint16(16, true)),
+    Uint8Array.of(0),
   );
   return box(
-    "trak",
-    header,
-    edits,
-    box("mdia", mdhd, hdlr, box("minf", media, data, table)),
+    "Opus",
+    reference,
+    zero(8),
+    u16(channels, 16, 0, 0),
+    u32(48000 * 65536),
+    box("dOps", dOps),
   );
 }
 
+// Run-length sample durations.
+function durations(values: ArrayLike<number>) {
+  const runs: number[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const n = runs.length;
+    if (n && runs[n - 1] === values[i]) runs[n - 2]++;
+    else runs.push(1, values[i]);
+  }
+  return full("stts", 0, u32(runs.length / 2), words(runs));
+}
+
+class Table {
+  sizes: number[] = [];
+  offsets: number[] = [];
+  lengths: number[] = [];
+}
+
+export class MovieWriter {
+  readonly spec: MovieSpec;
+  private readonly write: (b: Bytes) => void;
+  private v = new Table();
+  private a = new Table();
+  private keys: number[] = [];
+  private bytes = 0;
+  readonly videoScale: number;
+  readonly step: number;
+  constructor(spec: MovieSpec, write: (b: Bytes) => void) {
+    requireMP4(
+      [spec.width, spec.height].every(
+        (n) => Number.isInteger(n) && n > 0 && n <= 65535,
+      ),
+      "Invalid image size.",
+    );
+    requireMP4(
+      spec.avc.length >= 7 &&
+        spec.avc.length < 65536 &&
+        spec.avc[0] === 1 &&
+        spec.avc[1] === 66,
+      "Expected a Baseline AVC configuration.",
+    );
+    requireMP4(
+      Number.isInteger(spec.fps) && spec.fps > 0 && spec.fps <= 240,
+      "Invalid frame rate.",
+    );
+    requireMP4(
+      Number.isInteger(spec.rate) && spec.rate > 0,
+      "Invalid timescale.",
+    );
+    const s = spec.sound;
+    if (s) {
+      requireMP4(
+        Number.isInteger(s.priming) && s.priming >= 0 && s.priming <= 0xffff,
+        "Invalid audio delay.",
+      );
+      if (s.codec === "aac")
+        requireMP4(
+          s.config.length >= 2 && s.config.length <= 64,
+          "Invalid AAC configuration.",
+        );
+      else
+        requireMP4(
+          spec.rate === 48000 &&
+            s.config.length >= 19 &&
+            new TextDecoder().decode(s.config.subarray(0, 8)) === "OpusHead",
+          "Opus needs an OpusHead and a 48 kHz timescale.",
+        );
+    }
+    this.spec = spec;
+    this.write = write;
+    this.videoScale = spec.rate % spec.fps === 0 ? spec.rate : spec.fps * 1000;
+    this.step = this.videoScale / spec.fps;
+  }
+  get size() {
+    return this.bytes;
+  }
+  get frames() {
+    return this.v.sizes.length;
+  }
+  get packets() {
+    return this.a.sizes.length;
+  }
+  private add(t: Table, b: Bytes, length: number) {
+    requireMP4(
+      b instanceof Uint8Array && b.byteLength > 0,
+      "Empty media sample.",
+    );
+    t.sizes.push(b.byteLength);
+    t.offsets.push(this.bytes);
+    t.lengths.push(length);
+    this.bytes += b.byteLength;
+    this.write(b);
+  }
+  video(b: Bytes, key: boolean) {
+    if (key) this.keys.push(this.v.sizes.length + 1);
+    requireMP4(this.keys[0] === 1, "Missing initial keyframe.");
+    this.add(this.v, b, this.step);
+  }
+  audio(b: Bytes, samples: number) {
+    requireMP4(this.spec.sound, "No audio track.");
+    requireMP4(Number.isInteger(samples) && samples > 0, "Invalid packet.");
+    this.add(this.a, b, samples);
+  }
+  // ftyp, moov and the mdat header, to precede the payload written so far.
+  header(ticks: number): Bytes {
+    const { spec, v, a } = this;
+    const rate = spec.rate;
+    requireMP4(
+      Number.isInteger(ticks) && ticks > 0 && ticks <= max,
+      "Invalid duration.",
+    );
+    const count = v.sizes.length;
+    requireMP4(
+      count === Math.ceil((ticks * spec.fps) / rate),
+      "Video duration and frame count disagree.",
+    );
+    const sound = a.sizes.length ? spec.sound : undefined;
+    requireMP4(!spec.sound || sound, "Missing audio samples.");
+    const audioLength = a.lengths.reduce((s, n) => s + n, 0);
+    if (sound)
+      requireMP4(
+        audioLength > sound.priming && audioLength <= max,
+        "Invalid audio duration.",
+      );
+    const vLength = Math.round((ticks * this.videoScale) / rate);
+    const tail = vLength - (count - 1) * this.step;
+    requireMP4(tail > 0 && tail <= this.step, "Invalid final frame.");
+    v.lengths[count - 1] = tail;
+    const ftyp = box("ftyp", text("isom"), u32(512), text("isomiso2avc1mp41"));
+    const mvhd = full(
+      "mvhd",
+      0,
+      u32(0, 0, rate, ticks, 65536),
+      u16(256),
+      zero(10),
+      identity,
+      zero(24),
+      u32(sound ? 3 : 2),
+    );
+    const track = (video: boolean, base: number, wide: boolean) => {
+      const t = video ? v : a;
+      const mediaLength = video ? vLength : audioLength;
+      const presented = video
+        ? ticks
+        : Math.min(ticks, audioLength - sound!.priming);
+      const tkhd = full(
+        "tkhd",
+        7,
+        u32(0, 0, video ? 1 : 2, 0, presented),
+        zero(8),
+        u16(0, 0, video ? 0 : 256, 0),
+        identity,
+        video ? u32(spec.width * 65536, spec.height * 65536) : zero(8),
+      );
+      // A short audio tail ends naturally. The video track defines length.
+      const edts = video
+        ? zero(0)
+        : box(
+            "edts",
+            full("elst", 0, u32(1, presented, sound!.priming, 65536)),
+          );
+      const mdhd = full(
+        "mdhd",
+        0,
+        u32(0, 0, video ? this.videoScale : rate, mediaLength),
+        u16(0x55c4, 0),
+      );
+      const hdlr = full(
+        "hdlr",
+        0,
+        zero(4),
+        text(video ? "vide" : "soun"),
+        zero(12),
+        text(video ? "Video\0" : "Audio\0"),
+      );
+      const media = video ? full("vmhd", 1, zero(8)) : full("smhd", 0, zero(4));
+      const dinf = box("dinf", full("dref", 0, u32(1), full("url ", 1)));
+      // Explicit pre-roll. Apple decoders otherwise assume an additional
+      // 2112-sample AAC delay on top of the presentation edit. Opus needs
+      // 80 ms of decoded audio before a random access point.
+      // https://developer.apple.com/documentation/quicktime-file-format/example_representing_encoder_delay_explicitly
+      const roll = video
+        ? 0
+        : sound!.codec === "aac"
+          ? 1
+          : Math.ceil(3840 / Math.max(1, t.lengths[0]));
+      const entry = video
+        ? picture(spec)
+        : sound!.codec === "aac"
+          ? aacEntry(sound!.config, rate, sound!.channels)
+          : opusEntry(sound!.config, sound!.channels, sound!.priming);
+      const stbl = box(
+        "stbl",
+        full("stsd", 0, u32(1), entry),
+        durations(t.lengths),
+        video
+          ? zero(0)
+          : box(
+              "sgpd",
+              u32(1 << 24),
+              text("roll"),
+              u32(2, 1),
+              u16(0x10000 - roll),
+            ),
+        video
+          ? zero(0)
+          : full("sbgp", 0, text("roll"), u32(1, t.sizes.length, 1)),
+        video
+          ? full("stss", 0, u32(this.keys.length), words(this.keys))
+          : zero(0),
+        full("stsc", 0, u32(1, 1, 1, 1)),
+        full("stsz", 0, u32(0, t.sizes.length), words(t.sizes)),
+        wide
+          ? full(
+              "co64",
+              0,
+              u32(t.sizes.length),
+              words(
+                t.offsets.map((n) => base + n),
+                8,
+              ),
+            )
+          : full(
+              "stco",
+              0,
+              u32(t.sizes.length),
+              words(t.offsets.map((n) => base + n)),
+            ),
+      );
+      return box(
+        "trak",
+        tkhd,
+        edts,
+        box("mdia", mdhd, hdlr, box("minf", media, dinf, stbl)),
+      );
+    };
+    // Offsets have fixed width, so measure the complete index first, then
+    // relocate it ahead of the payload.
+    const index = (base: number, wide: boolean) =>
+      box(
+        "moov",
+        mvhd,
+        track(true, base, wide),
+        sound ? track(false, base, wide) : zero(0),
+      );
+    const large = this.bytes + 8 > max;
+    const mdat = large
+      ? join(u32(1), text("mdat"), words([this.bytes + 16], 8))
+      : join(u32(this.bytes + 8), text("mdat"));
+    let wide = false;
+    let base = ftyp.length + index(0, wide).length + mdat.length;
+    if (base + this.bytes > max) {
+      wide = true;
+      base = ftyp.length + index(0, wide).length + mdat.length;
+    }
+    return join(ftyp, index(base, wide), mdat);
+  }
+}
+
+// Interleaved in-memory movie with 44.1 kHz AAC at 30 fps (0.3 contract).
 export function movie(m: Movie): Blob {
-  const { width, height, avc, video, keys, aac, priming, ticks } = m;
+  const { video, keys, aac, priming, ticks } = m;
   const audio = m.audio ?? [];
-  requireMP4(
-    [width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 65535),
-    "Invalid image size.",
-  );
+  const rate = 44100,
+    frame = rate / 30,
+    packet = 1024;
   requireMP4(
     Number.isInteger(ticks) &&
       ticks > 0 &&
       ticks <= max &&
       video.length === Math.ceil(ticks / frame),
     "Video duration and frame count disagree.",
-  );
-  requireMP4(
-    avc.length >= 7 && avc.length < 65536 && avc[0] === 1 && avc[1] === 66,
-    "Expected a Baseline AVC configuration.",
   );
   requireMP4(
     keys.length <= video.length && keys[0] === 1,
@@ -223,56 +441,29 @@ export function movie(m: Movie): Blob {
       "Invalid AAC duration.",
     );
   } else requireMP4(!aac && priming === 0, "Missing AAC samples.");
-
-  const ftyp = box("ftyp", text("isom"), u32(512), text("isomiso2avc1mp41"));
-  const header = full(
-    "mvhd",
-    0,
-    u32(0, 0, rate, ticks, 65536),
-    u16(256),
-    zero(10),
-    identity,
-    zero(24),
-    u32(audio.length ? 3 : 2),
+  const parts: Bytes[] = [];
+  const out = new MovieWriter(
+    {
+      width: m.width,
+      height: m.height,
+      avc: m.avc,
+      fps: 30,
+      rate,
+      sound: audio.length
+        ? { codec: "aac", config: aac!, channels: 2, priming }
+        : undefined,
+    },
+    (b) => parts.push(b),
   );
-  const pictureOffsets: number[] = [],
-    soundOffsets: number[] = [],
-    payload: Bytes[] = [];
-  let size = 0;
-  while (
-    pictureOffsets.length < video.length ||
-    soundOffsets.length < audio.length
-  ) {
-    const i = pictureOffsets.length,
-      j = soundOffsets.length;
+  const key = new Set(keys);
+  let i = 0,
+    j = 0;
+  while (i < video.length || j < audio.length) {
     const picture =
       i < video.length &&
       (j === audio.length || i * frame <= j * packet - priming);
-    const sample = picture ? video[i] : audio[j];
-    requireMP4(
-      sample instanceof Uint8Array && sample.byteLength > 0,
-      "Empty media sample.",
-    );
-    (picture ? pictureOffsets : soundOffsets).push(size);
-    payload.push(sample);
-    size += sample.byteLength;
-    requireMP4(size <= max - 8, "Movie exceeds 32-bit offsets.");
+    if (picture) out.video(video[i], key.has(++i));
+    else out.audio(audio[j++], packet);
   }
-
-  // stco entries have fixed width. Measure the complete index first, then
-  // relocate it before mdat without concatenating the compressed payload.
-  function index(base: number) {
-    return box(
-      "moov",
-      header,
-      track(m, true, pictureOffsets, base),
-      audio.length ? track(m, false, soundOffsets, base) : zero(0),
-    );
-  }
-  const base = ftyp.length + index(0).length + 8;
-  requireMP4(base + size <= max, "Movie exceeds 32-bit offsets.");
-  return new Blob(
-    [ftyp, index(base), u32(size + 8), text("mdat"), ...payload],
-    { type: "video/mp4" },
-  );
+  return new Blob([out.header(ticks), ...parts], { type: "video/mp4" });
 }
