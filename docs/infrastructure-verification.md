@@ -1,10 +1,28 @@
 # Infrastructure verification and security assessment
 
-**14 December 2026 · Ownvero 0.4.0-rc.1 · Linux x86_64**
+**14 December 2026 · Ownvero 0.4.0-rc.2 · Linux x86_64**
+
+## Candidate service checks
+
+The [service log](evidence/rc2/service.txt) records tests against the service code at `51a4d80` and earlier integration milestones where indicated. These checks cover a single process and disposable local services. They do not qualify a public deployment.
+
+| Check | Observed outcome |
+| --- | --- |
+| SQLite, S3, cross-workspace permissions, HTTP, SDK and CLI | 38 passed with zero skips. The simultaneous upload check published six distinct 1 MiB files from six publisher accounts in two workspaces, then checked exact downloads, access boundaries and quotas. |
+| PostgreSQL TLS and recovery | The client rejected an untrusted PostgreSQL 17.12 certificate. After trusting that temporary certificate, it negotiated TLS 1.3 on loopback. All 14 HTTP checks passed. Four recovery tests also passed, including a PostgreSQL custom dump and encrypted restore to an empty database. Some checks overlap the SQLite suite. |
+| Cold upgrade and rollback | Both databases upgraded from `e660df4`. The old service ran again against freshly restored pre-upgrade snapshots. Team access, guest denial, MP4 bytes and the review survived. A revoked link became live again on rollback until the test reapplied revocation. |
+| Integrity and resilience | The service rejected wrong part checksums, a modified staged file, a late upload after sign-out and a second service on one volume. A hard kill released the writer lock and the service resumed at the committed offset. An earlier 4,294,969,408-byte encrypted snapshot restored fully with a marker beyond 4 GiB. |
+| Publication and encryption | The queue resumed after denied S3 credentials and restart. A rotated publisher key invalidated prior approval. Encrypted S3 reads passed record and object boundaries. Wrong keys failed closed, changed ciphertext failed authentication, and a portable SQLite backup restored without bucket credentials. |
+| Transport and dependencies | A local HTTPS reverse proxy and S3 service passed verified certificate checks, guest denial and revocation. The npm registry audit reported zero vulnerabilities across 60 dependencies at test time. |
+| Docker | The build used the [optional CA secret](operations.md#build-behind-a-private-certificate-authority). A rootless Docker port collision interrupted the first restart. A separate disposable stack passed the health, authorization, persistent media, exact range and revocation checks. |
+
+See [upgrade drills](operations.md#test-an-upgrade-and-rollback), [large backup checks](operations.md#files-above-4-gib), [publication retries](operations.md#durable-publication) and [S3 encryption](object-storage.md#encrypt-live-s3-media). Operators must still qualify the intended database, certificate chain, IAM, bucket, volumes, key recovery and sustained workload. Obtain independent review of security, cryptography and privacy.
+
+## Previous candidate evidence for 0.4.0-rc.1
 
 The service passed the checks below in an isolated environment. A controlled internal deployment is reasonable with private storage, individual workspace keys and TLS. Public production deployment still needs independent security review, operator recovery drills and capacity testing on the intended infrastructure.
 
-## What ran
+### What ran
 
 The [recorded test output](evidence/infrastructure.txt) covers source `a76e3965b18b3d2003ec00032bbfc61e94cf421c`. Host tools were Node 24.22.3 and npm 11.19.1. The Docker runtime used Node 22.23.4. The checks ran under shared load with reduced scheduling priority. Timings in the log are diagnostic only.
 
@@ -55,6 +73,6 @@ rmdir "$tls_dir"
 
 - **Identity and isolation.** External binding requires an exact HTTPS origin and credentials. Use a distinct, high-entropy key per actor and the least privileged role. The default unkeyed loopback service grants local owner rights. A stolen key grants its holder the assigned role until rotation and restart. There is no built-in second factor. Keep operator keys outside the image and data backup.
 - **Sharing.** Public links permit discovery and framing of a script-free embed. Unlisted links are bearer secrets. Password grants expire and use scrypt verification. Team playback requires a matching session. Download controls cannot prevent authorized viewers saving playable bytes. Keep link paths and credential headers out of logs.
-- **Storage and retention.** Use one server process. Local storage and live objects contain unencrypted application data. Enforce private buckets, encrypted disks, TLS and limited service identities. An S3 outage can delay cleanup after immediate access revocation. Monitor deletion warnings and old bucket versions. A restore can revive revoked links. Reconcile retention and access changes before reconnecting traffic. See [backup procedures](object-storage.md).
+- **Storage and retention.** Use one server process. Local storage contains unencrypted application data. Live S3 objects require explicit encryption configuration or a bucket encryption policy. Enforce private buckets, encrypted disks, TLS and limited service identities. An S3 outage can delay cleanup after immediate access revocation. Monitor deletion warnings and old bucket versions. A restore can revive revoked links. Reconcile retention and access changes before reconnecting traffic. See [backup procedures](object-storage.md).
 - **Service availability.** Per-process locks and rate limits do not coordinate across replicas. Limit connection concurrency at the proxy and budget for full upload staging. The health check verifies database access. Monitor actual object reads and writes separately. Cloud provider IAM, identity federation, remote PostgreSQL TLS, public certificates, storage exhaustion, sustained concurrent uploads and regional failure remain unverified.
 - **Content and supply chain.** Header and container checks reject malformed uploads but do not establish codec safety. Restrict publishing to trusted users. Protect optional model and executable paths. Independent review of media parsers, cryptography, container packages and privacy policy remains open.

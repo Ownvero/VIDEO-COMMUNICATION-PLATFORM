@@ -1,0 +1,157 @@
+Ownvero 0.4.0-rc.2 | Linux x86_64 | 14 December 2026
+Final service code 51a4d80019bc578a691759caea2837bf97350f29
+Host Node 24.22.3 | npm 11.19.1 | rclone 1.76.1 | PostgreSQL 17.12
+These runs use disposable local fixtures, accounts, databases and storage.
+Suites overlap. The durations were collected on a shared host under load.
+The deferred deletion warning below is expected during denied S3 access.
+
+SQLite, storage, SDK, CLI, access, concurrent usage and recovery
+TEST_RCLONE=/path/to/rclone node --test --test-concurrency=1 tests/s3.mjs tests/server.mjs tests/server-files.mjs tests/server-recovery.mjs tests/share-review.mjs tests/audience.mjs tests/downloads.mjs tests/tools.mjs
+✔ public, workspace and unlisted links separate discovery, media, embeds and engagement (2987.794799ms)
+✔ opt-in verified release files never expose other disk contents (350.482648ms)
+✔ Snapshot verifies and restores a real SQLite catalogue and media, rejects modified objects (183.538747ms)
+✔ Snapshot streams a file across multiple encrypted chunks and excludes unrelated files (1348.214256ms)
+✔ Live SQLite sidecars and linked media files block backup (182.224213ms)
+✔ S3 origin and key boundaries, missing upload consent (405.637192ms)
+✔ Signed S3 backup restores exact media through the real server (2879.583036ms)
+Media deletion deferred. Check local and object storage access.
+✔ S3 publication retries storage failure, reads signed ranges after restart, and persists revocation (3523.492309ms)
+✔ Queued S3 publication resumes automatically after denied storage access and restart (7538.421402ms)
+✔ Encrypted S3 authenticates aligned and partial ranges, rejects changed records and restores without bucket keys (6139.498399ms)
+✔ Publication, project and backup reader preserves 64-bit positions and checks changed inputs (319.191038ms)
+✔ The release manifest only admits a single versioned Windows x64 installer (507.188246ms)
+✔ recover after a killed uploader service and restore a stopped SQLite backup (9159.14541ms)
+ℹ {"startupToHealthMs":1005,"initial8MiBMs":270,"restartToOffsetMs":797,"resumed8MiBAndFinalizeMs":440}
+✔ A second service cannot take a live data directory and a hard kill releases its writer lock (738.510057ms)
+✔ loopback safeguards reject foreign hosts, origins, missing write headers and paths (135.557898ms)
+✔ restart, stale file tail, concurrent offsets, idempotent completion and ranges (272.18756ms)
+✔ MP4, disabled counting, expiry, retention and abandoned parts (1583.780176ms)
+✔ password gates metadata, media and threaded review across restarts (9620.682054ms)
+✔ private publishing keys, role scope, workspace isolation and revocation (1040.935569ms)
+✔ oversize, malformed container, storage reserve and quota (710.267953ms)
+✔ Postgres config does not silently choose SQLite or insecure remote connections (27.683998ms)
+✔ connection lost midway through a chunk never advances the cursor (708.612929ms)
+✔ Durable publication is explicit, isolated, cancellable and resumes only with the original publishing grant (796.145328ms)
+✔ Invalid media in the publication queue stays private and reports a terminal failure (163.514056ms)
+✔ Checksums fail closed at receipt and before publication after a restart (231.634884ms)
+✔ Logout while a PATCH body is in flight leaves the cursor unchanged (93.964899ms)
+✔ Six simultaneous team uploads enforce workspace quotas and return each actor's exact bytes (681.499324ms)
+ℹ {"publishers":6,"workspaces":2,"uploadBytes":6291456,"stageAndPublishMs":421}
+✔ Successful logins preserve the shared failed-attempt budget and rotate stale sessions (122.771599ms)
+✔ review extensions preserve published data, isolate workspaces and enforce private access (4929.219283ms)
+✔ SDK restricts credentials to the configured origin and rejects unscoped IDs (1.299796ms)
+✔ SDK sessions, password-protected review and revocation use the local server (2780.520618ms)
+✔ Interrupt after one chunk, retry from committed offset and separate different content (921.419559ms)
+✔ CLI requires upload and publication consent. MCP can finalise only one preselected upload (7205.416757ms)
+✔ MCP modern and handshake clients, catalogue privacy, scoped transcripts and malformed calls (396.354068ms)
+✔ MCP stdio exchange emits JSON-RPC alone and ignores notifications (462.21431ms)
+✔ Project editing preserves source bytes, shifts timed cues, rejects unsafe output paths and does not overwrite (618.469682ms)
+✔ Authorised CLI download streams original bytes and refuses overwrite or ignored options (2249.598253ms)
+✔ CLI keeps hyphen-prefixed link IDs positional while preserving confirmation flags (936.372058ms)
+ℹ tests 38
+ℹ suites 0
+ℹ pass 38
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 77944.044758
+
+PostgreSQL TLS, HTTP and cold recovery
+An isolated postgres:17-bookworm database on loopback served a temporary IP certificate.
+The negative probe had no additional trust. The positive probe and suites used
+NODE_EXTRA_CA_CERTS with the one-day test certificate and sslmode=verify-full.
+Rejected untrusted PostgreSQL self-signed certificate.
+Connected PostgreSQL using trusted loopback certificate { ssl: true, version: 'TLSv1.3', cipher: 'TLS_AES_256_GCM_SHA384' }
+
+node --test --test-concurrency=1 tests/server.mjs tests/server-recovery.mjs
+OWNVERO_TEST_POSTGRES and OWNVERO_TEST_POSTGRES_CONTAINER identified this disposable database.
+TEST_UPGRADE_FROM used trusted e660df4fb74ba6c4cc3101d2984a171da86553be service sources
+and the same locked dependencies as the candidate. The first four checks cover
+SQLite restart, writer protection, SQLite rollback and pg_dump rollback.
+✔ recover after a killed uploader service and restore a stopped SQLite backup (4971.153071ms)
+ℹ {"startupToHealthMs":767,"initial8MiBMs":284,"restartToOffsetMs":994,"resumed8MiBAndFinalizeMs":212}
+✔ A second service cannot take a live data directory and a hard kill releases its writer lock (1216.509821ms)
+✔ SQLite upgrade and encrypted rollback preserve access, media and comments (389.552087ms)
+ℹ {"catalogue":"catalog.sqlite","backupFiles":2,"mediaBytes":1074,"postBackupRevocationReapplied":true}
+✔ PostgreSQL upgrade and encrypted pg_dump rollback into a fresh database (4464.832344ms)
+ℹ {"catalogue":"catalog.dump","backupFiles":2,"mediaBytes":1074,"postBackupRevocationReapplied":true}
+✔ loopback safeguards reject foreign hosts, origins, missing write headers and paths (752.131412ms)
+✔ restart, stale file tail, concurrent offsets, idempotent completion and ranges (771.655783ms)
+✔ MP4, disabled counting, expiry, retention and abandoned parts (1661.530356ms)
+✔ password gates metadata, media and threaded review across restarts (7207.753082ms)
+✔ private publishing keys, role scope, workspace isolation and revocation (335.776535ms)
+✔ oversize, malformed container, storage reserve and quota (2645.613888ms)
+✔ Postgres config does not silently choose SQLite or insecure remote connections (0.61844ms)
+✔ connection lost midway through a chunk never advances the cursor (296.772247ms)
+✔ Durable publication is explicit, isolated, cancellable and resumes only with the original publishing grant (1039.775934ms)
+✔ Invalid media in the publication queue stays private and reports a terminal failure (2195.172558ms)
+✔ Checksums fail closed at receipt and before publication after a restart (1173.74441ms)
+✔ Logout while a PATCH body is in flight leaves the cursor unchanged (420.616772ms)
+✔ Six simultaneous team uploads enforce workspace quotas and return each actor's exact bytes (2580.552996ms)
+ℹ {"publishers":6,"workspaces":2,"uploadBytes":6291456,"stageAndPublishMs":1611}
+✔ Successful logins preserve the shared failed-attempt budget and rotate stale sessions (610.537763ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 33987.923605
+
+Local HTTPS reverse proxy and live S3 certificate checks (scripts/verify-tls.mjs)
+Verified certificate-checked HTTPS proxy and S3 storage, origin rejection, team publication, guest denial, byte-exact download and revocation.
+
+Large encrypted SQLite backup and restore at service milestone 0390cf4
+TEST_LARGE_BACKUP=1 node --test tests/server-files.mjs
+✔ Publication, project and backup reader preserves 64-bit positions and checks changed inputs (8.218146ms)
+✔ Encrypted snapshot restores a complete file beyond 4 GiB (67439.471785ms)
+ℹ {"verifiedFileBytes":4294969408,"markerOffset":4294969344}
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 67518.716802
+
+CLI background completion at 8e84abb and HTTP delivery at 6198571
+Background CLI publication, status and revocation passed.
+Verified byte-exact Windows installer HTTP response Ownvero-0.4.0-rc.2-windows-x64-setup.exe 691026 bytes
+
+npm audit --json
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {},
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "dependencies": {
+      "prod": 7,
+      "dev": 53,
+      "optional": 47,
+      "peer": 0,
+      "peerOptional": 0,
+      "total": 60
+    }
+  }
+}
+
+Docker Engine 29.9.2 and Compose 2.40.3, integration build
+The first default build failed during npm ci ("Exit handler never called!").
+BuildKit supplied the environment CA via an optional npm_ca secret on retry.
+The localhost port assigned by Docker collided during the first restart.
+The repeat used a fresh isolated Compose project, volume and loopback port.
+This smoke run preceded the final writer guard change.
+#20 writing image sha256:7060259d7f24ccfddac9d82ef6323072985988ec1346df811f3e7d729fa63d57 done
+ Container ownvero-1  Healthy
+ Container ownvero-1  Healthy
+Verified health, host checks, secure sessions, publication, persistence after stop/start, logout, range bytes, download policy and revocation.
