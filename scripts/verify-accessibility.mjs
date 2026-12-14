@@ -63,6 +63,10 @@ try {
         overflow: document.documentElement.scrollWidth - innerWidth,
       };
     });
+    await page.screenshot({
+      path: "output/accessibility/" + view + ".png",
+      animations: "disabled",
+    });
     console.log(JSON.stringify({ view, ...result }));
     if (result.violations.length || result.overflow > 0) failures.push(view);
   }
@@ -74,6 +78,12 @@ try {
   );
   await expect(button("Microphone")).toHaveAttribute("aria-pressed", "false");
   await scan("library");
+  await click("Local storage");
+  await scan("storage");
+  await click("Close");
+  await click("Quick actions");
+  await scan("quick-actions");
+  await page.keyboard.press("Escape");
   await click("Recording settings");
   await scan("settings");
   await click("Done");
@@ -100,6 +110,21 @@ try {
   await page.locator("article .open").first().click();
   await button("Play").waitFor();
   await scan("studio-mobile");
+  await click("Back to library");
+  await page.setViewportSize({ width: 1380, height: 880 });
+  await click("Light theme");
+  await click("Try Smart edit");
+  await button("Apply edits").waitFor({ timeout: 45000 });
+  await scan("smart-edit");
+  await click("Apply edits");
+  await click("Guide");
+  await page.getByAltText("Current guide frame").waitFor();
+  await scan("guide");
+  await click("Close");
+  await click("Back to library");
+  await page.getByLabel("Search recordings").fill("canvas");
+  await page.locator(".searchHits button").first().waitFor();
+  await scan("search");
   expect(failures).toEqual([]);
 } finally {
   await browser?.close();

@@ -20,8 +20,9 @@ Set `OWNVERO_CHROMIUM=/path/to/chromium` to select an installed browser for this
 For a dedicated machine with sufficient storage, the longer trials are separate commands. Keep the machine awake and avoid unrelated workloads. Standard output contains a JSON report. Progress and warnings go to standard error. Compare results only under similar system load, browser version, resolution and frame rate.
 
 ```sh
-node scripts/soak.mjs --seconds 3600 --height 1080 --fps 30 > one-hour.json
-node scripts/soak.mjs --seconds 7200 --height 1080 --fps 30 > two-hour.json
+node scripts/soak.mjs --seconds 3600 --height 1080 --fps 30 --probe > one-hour.json
+node scripts/soak.mjs --seconds 7200 --height 1080 --fps 30 --probe > two-hour.json
+node scripts/check-capture.mjs one-hour.json two-hour.json
 ```
 
 - Duration is required in whole seconds from 5 to 86,400. Supported heights are 720, 1080, 1440 and 2160 at 16:9. Frame rates are 24, 30 and 60. Defaults are 720p and 30 fps.
@@ -30,6 +31,20 @@ node scripts/soak.mjs --seconds 7200 --height 1080 --fps 30 > two-hour.json
 - The initial disk check budgets at least 1.1 MB per second for media or 125% of the selected profile’s estimated bitrate, whichever is higher. It requires twice that amount plus 1 GiB for the temporary filesystem, and one media allocation plus 128 MiB against the [browser storage estimate](https://developer.mozilla.org/en-US/docs/Web/API/StorageManager/estimate). For two hours at 1080p30, allow more than 17 GB of free space and 8.1 GB of available browser quota. Estimates are approximate. During capture the harness checks both at least every five seconds under normal scheduling. It aborts below 1 GiB free disk or 128 MiB browser quota remaining.
 - A normal run clicks Start and Stop, waits for Studio and reads the persisted recording. With `--recover`, the test closes the recording tab without Stop, immediately opens the library in a new tab and clicks Recover. Chromium releases the recorder’s Web Lock when the original tab closes. The last in-flight fragment can be lost. In recovery mode the block counter reports incomplete trailing bytes separately. Normal completion rejects any incomplete trailing block. Both runs reload the library and play the saved project near the beginning and near the end.
 - A nonzero exit indicates a failed check, browser problem, unsupported format, cancellation or insufficient storage. The acceptance checks require stored bytes to match catalogue size, audio and video blocks, correct dimensions, advancing playback after reopening and at least the requested duration minus one second on both encoded tracks. Recovery allows 2.5 seconds of tail loss. The temporary profile, media and local service are removed at normal exit, including handled failures. A forced process kill can leave a temporary directory.
+
+## RC2 sustained capture gate
+
+The [ten-minute trial](evidence/rc2/capture/720p30-600s.json) used an isolated build of `704833d` on Chromium Headless Shell 160.0.8195.19, Node 24.22.3 and FFmpeg 7.1.5. It ran under concurrent build, test and export load on the same four-CPU Linux host. Automatic chose VP9. Studio replayed 600.22 s, FFmpeg decoded the archive and both independent packet counts matched. The saved picture ended at 600.082 s. The video and audio packet spans differed by 12 ms.
+
+**D-018 remains open.** The browser generated 16,805 frame requests and missed 1,203 source deadlines. The file contained 16,800 pictures at 27.99 fps. The source audio clock advanced only 540.112 s during 600.247 s of wall time. Of 599 expected pulse periods, 538 paired, with 185.48 ms peak absolute offset and −12.5 ms first-to-last change. This test cannot attribute all missed pulses to the encoder. It demonstrates that successfully decoding a complete archive is insufficient to establish recording quality.
+
+```sh
+node scripts/soak.mjs --seconds 600 --height 720 --fps 30 --probe > trial.json
+node scripts/check-capture.mjs trial.json
+node scripts/check-capture.mjs docs/evidence/rc2/capture/*.json
+```
+
+The [checked-in result](evidence/rc2/capture-checks.jsonl) exits 1. All nine reports pass the integrity checks. All eight uninterrupted runs fail the stricter capture checks. The interrupted trial measures recovery only. For generated continuous motion we require fewer than 1% missed source deadlines, fewer than 1% missing requested pictures, at least 99% nominal frame rate, a complete last block, every expected pulse paired and both peak absolute offset and absolute drift below 50 ms. These are engineering screening criteria for real-time capture. The separate deterministic export limit remains **2.5 ms**. Test physical sources with an independent clock and frame numbers before making a hardware support claim.
 
 ## Reading the report
 
