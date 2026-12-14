@@ -58,7 +58,9 @@ export type Source = {
   chunks: number;
   bytes: number;
 };
+export type Version = { name: string; created: number; edit: Edit };
 export type Project = {
+  versions?: Version[];
   folder?: string;
   archived?: boolean;
   lesson?: number;

@@ -1,3 +1,4 @@
+import { Versions } from "./versionsPanel.tsx";
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
 import { Transcription } from "./transcription.tsx";
@@ -173,8 +174,8 @@ function Export({ p, close }: { p: Project; close: () => void }) {
               Editable project
             </button>
             <small>
-              Includes all original files, even trimmed or masked material. Keep
-              this archive private.
+              Includes all named versions and originals, even trimmed or masked
+              material. Keep this archive private.
             </small>
           </>
         )}
@@ -1070,7 +1071,7 @@ export function Studio({
         </Icon>
         <Icon
           label="Edit history"
-          disabled={!history.length}
+          title="Edit history and named versions"
           onClick={() => {
             pause();
             show("History");
@@ -1445,6 +1446,17 @@ export function Studio({
       {panel === "History" && (
         <Modal title="Edit history" close={() => show("")}>
           <div className="stack tight">
+            <Versions
+              p={p}
+              status={status}
+              save={(versions) => update({ versions })}
+              restore={(entry) => {
+                change(entry);
+                show("");
+              }}
+            />
+            <hr />
+            <h3>Recent edits</h3>
             <small>
               Restore a previous timeline and canvas. Notes and imported files
               stay as they are. You can undo the restore.

@@ -1,8 +1,9 @@
+import { validateVersions, manifest } from "./versions.ts";
 import { safeFileName } from "./filename.ts";
 import { nativeStudio } from "./runtime.ts";
 import { webkitSeek } from "./webkit.ts";
 import { withDuration } from "./webm.ts";
-import type { Project, Source } from "./contracts.ts";
+import type { Edit, Project, Source } from "./contracts.ts";
 import { id, project, defaults, duration, validChapters } from "./model.ts";
 
 const tables = [
@@ -194,7 +195,7 @@ export function download(file: Blob, name: string) {
 }
 // Length-prefixed UTF-8 manifest followed by the original sources in order.
 export async function pack(p: Project) {
-  const header = new TextEncoder().encode(JSON.stringify(p));
+  const header = manifest(p);
   const size = new DataView(new ArrayBuffer(4));
   size.setUint32(0, header.length);
   return new Blob(
@@ -202,30 +203,21 @@ export async function pack(p: Project) {
     { type: "application/octet-stream" },
   );
 }
-export async function unpack(file: File) {
-  const size = new DataView(await file.slice(0, 8).arrayBuffer());
-  const n = size.getUint32(4);
-  if (size.getUint32(0) !== 0x4f565231 || n > 8e6)
-    throw Error("Invalid project header");
-  const p: Project = JSON.parse(await file.slice(8, 8 + n).text());
-  const l = p.edit.layout;
+function validateEdit(edit: Edit) {
+  const l = edit.layout;
   if (
-    p.version !== 1 ||
-    !p.sources.length ||
-    p.sources.length > 100 ||
-    !p.edit.clips.length ||
-    p.edit.clips.length > 10000 ||
-    ![p.title, p.notes, ...p.tags, l.title, l.background].every(
-      (x) => typeof x === "string",
-    ) ||
+    !Array.isArray(edit.clips) ||
+    !edit.clips.length ||
+    edit.clips.length > 10000 ||
+    ![l.title, l.background].every((x) => typeof x === "string") ||
     ![l.gain, l.padding, l.radius, l.ratio].every(
       (x) => Number.isFinite(x) && x >= 0,
     ) ||
     l.gain > 1 ||
     (l.fade !== undefined &&
       (!Number.isFinite(l.fade) || l.fade < 0 || l.fade > 2)) ||
-    (p.edit.chapters !== undefined &&
-      !validChapters(p.edit.chapters, duration(p.edit.clips))) ||
+    (edit.chapters !== undefined &&
+      !validChapters(edit.chapters, duration(edit.clips))) ||
     (l.mix !== undefined &&
       (!l.mix ||
         ![l.mix.x, l.mix.y, l.mix.size].every(
@@ -235,7 +227,6 @@ export async function unpack(file: File) {
           (v) => Number.isFinite(v) && v >= 0 && v <= 1,
         ) ||
         typeof l.mix.square !== "boolean")) ||
-    !Array.isArray(p.tags) ||
     typeof l.captions !== "boolean" ||
     l.padding > 35 ||
     l.radius > 100 ||
@@ -256,8 +247,8 @@ export async function unpack(file: File) {
           (x) => Number.isFinite(x) && x >= 0 && x <= 1,
         ),
     ) ||
-    !Array.isArray(p.edit.cues) ||
-    p.edit.cues.some(
+    !Array.isArray(edit.cues) ||
+    edit.cues.some(
       (c) =>
         !Number.isFinite(c.start) ||
         !Number.isFinite(c.end) ||
@@ -265,6 +256,27 @@ export async function unpack(file: File) {
     )
   )
     throw Error("Invalid project data");
+}
+export async function unpack(file: File) {
+  const size = new DataView(await file.slice(0, 8).arrayBuffer());
+  const n = size.getUint32(4);
+  if (size.getUint32(0) !== 0x4f565231 || n > 8e6)
+    throw Error("Invalid project header");
+  const p: Project = JSON.parse(await file.slice(8, 8 + n).text());
+  if (
+    p.version !== 1 ||
+    !Array.isArray(p.sources) ||
+    !p.sources.length ||
+    p.sources.length > 100 ||
+    !p.sources.every((s) => typeof s.id === "string" && !!s.id) ||
+    new Set(p.sources.map((s) => s.id)).size !== p.sources.length ||
+    !Array.isArray(p.tags) ||
+    ![p.title, p.notes, ...p.tags].every((v) => typeof v === "string")
+  )
+    throw Error("Invalid project data");
+  if (p.versions !== undefined) validateVersions(p.versions);
+  for (const edit of [p.edit, ...(p.versions ?? []).map((v) => v.edit)])
+    validateEdit(edit);
   const sources: Source[] = [];
   let offset = 8 + n;
   try {
@@ -301,55 +313,63 @@ export async function unpack(file: File) {
       }
       sources[i].tracks = links;
     }
-    const clips = p.edit.clips.map((c) => {
-      const s = sources[p.sources.findIndex((src) => src.id === c.source)];
-      if (
-        !s ||
-        !Number.isFinite(c.start) ||
-        !Number.isFinite(c.end) ||
-        c.start < 0 ||
-        c.end <= c.start ||
-        c.end > s.duration + 0.1
-      )
-        throw Error("Invalid clip");
-      if (
-        c.focus !== undefined &&
-        (!Array.isArray(c.focus) ||
-          c.focus.length > 1000 ||
-          c.focus.some(
-            (k, i) =>
-              ![k.at, k.x, k.y, k.scale].every(Number.isFinite) ||
-              k.at < 0 ||
-              k.x < 0 ||
-              k.x > 100 ||
-              k.y < 0 ||
-              k.y > 100 ||
-              k.scale < 1 ||
-              k.scale > 4 ||
-              (i > 0 && k.at <= c.focus![i - 1].at),
-          ))
-      )
-        throw Error("Invalid zoom keyframes");
+    function remap(edit: Edit): Edit {
+      const clips = edit.clips.map((c) => {
+        const s = sources[p.sources.findIndex((src) => src.id === c.source)];
+        if (
+          !s ||
+          !Number.isFinite(c.start) ||
+          !Number.isFinite(c.end) ||
+          c.start < 0 ||
+          c.end <= c.start ||
+          c.end > s.duration + 0.1
+        )
+          throw Error("Invalid clip");
+        if (
+          c.focus !== undefined &&
+          (!Array.isArray(c.focus) ||
+            c.focus.length > 1000 ||
+            c.focus.some(
+              (k, i) =>
+                ![k.at, k.x, k.y, k.scale].every(Number.isFinite) ||
+                k.at < 0 ||
+                k.x < 0 ||
+                k.x > 100 ||
+                k.y < 0 ||
+                k.y > 100 ||
+                k.scale < 1 ||
+                k.scale > 4 ||
+                (i > 0 && k.at <= c.focus![i - 1].at),
+            ))
+        )
+          throw Error("Invalid zoom keyframes");
+        return {
+          id: id(),
+          source: s.id,
+          start: c.start,
+          end: c.end,
+          focus: c.focus,
+        };
+      });
       return {
-        id: id(),
-        source: s.id,
-        start: c.start,
-        end: c.end,
-        focus: c.focus,
+        clips,
+        chapters: edit.chapters,
+        cues: edit.cues,
+        layout: { ...defaults, ...edit.layout },
       };
-    });
+    }
     const copy = {
       ...project(sources[0]),
       title: p.title,
       notes: p.notes,
       tags: p.tags,
       sources,
-      edit: {
-        clips,
-        chapters: p.edit.chapters,
-        cues: p.edit.cues,
-        layout: { ...defaults, ...l },
-      },
+      edit: remap(p.edit),
+      versions: p.versions?.map(({ name, created, edit }) => ({
+        name,
+        created,
+        edit: remap(edit),
+      })),
     };
     await save(copy);
     return copy;
