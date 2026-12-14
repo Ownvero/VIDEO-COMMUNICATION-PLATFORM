@@ -1,0 +1,2 @@
+{"file":"normal.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Below 99% of nominal fps","Missing or ambiguous decoded pulse pairs","Peak pulse offset unmeasured or at least 50 ms"]}
+{"file":"active.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Below 99% of nominal fps"]}

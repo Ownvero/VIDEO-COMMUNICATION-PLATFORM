@@ -1,0 +1,108 @@
+{
+  "device": {
+    "platform": "linux 6.18.64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "memoryMiB": 18008,
+    "node": "v24.22.3",
+    "chromium": "160.0.8195.19"
+  },
+  "requested": {
+    "seconds": 12,
+    "height": 720,
+    "fps": 30,
+    "recover": false,
+    "codec": "auto",
+    "software": false,
+    "probe": true
+  },
+  "timing": {
+    "loadMs": 231.02,
+    "recordingUiMs": 197.74,
+    "previewMs": 247.86,
+    "finalizeMs": 382.5,
+    "studioReplayDurationSeconds": 12.12
+  },
+  "recording": {
+    "sourceAudioMs": 11125.333333333334,
+    "requests": 321,
+    "missed": 44,
+    "elapsedMs": 12144.300000000745,
+    "savedStatus": " · VP9 · 29.3 fps saved",
+    "warning": "The recorded sound and its timestamps differ by over a quarter second. Check for missing sound or sync changes before sharing.",
+    "totalVideoFrames": 320,
+    "droppedVideoFrames": 8,
+    "finalWarning": "The recorded sound and its timestamps differ by over a quarter second. Check for missing sound or sync changes before sharing. Saved 26.5 fps on average. Still screens can produce fewer frames. Review motion before sharing. "
+  },
+  "saved": {
+    "trailingBytes": 0,
+    "mime": "video/webm;codecs=vp9,opus",
+    "width": 1280,
+    "height": 720,
+    "seconds": 12.124399,
+    "chunks": 12,
+    "bytes": 900495,
+    "storedBytes": 900495,
+    "video": {
+      "type": 1,
+      "count": 321,
+      "first": 0,
+      "last": 12084
+    },
+    "audio": {
+      "type": 2,
+      "count": 184,
+      "first": 38,
+      "last": 12041
+    },
+    "endpointDeltaMs": 81
+  },
+  "archive": {
+    "streams": [
+      {
+        "codec_name": "vp9",
+        "codec_type": "video",
+        "width": 1280,
+        "height": 720,
+        "nb_read_packets": "321"
+      },
+      {
+        "codec_name": "opus",
+        "codec_type": "audio",
+        "nb_read_packets": "184"
+      }
+    ],
+    "decoded": true,
+    "pulses": {
+      "periods": 11,
+      "paired": 10,
+      "unmatchedFlashes": 0,
+      "unmatchedTones": 0,
+      "missingFlash": 1,
+      "missingTone": 1,
+      "firstAudioMinusVideoMs": 21.52,
+      "lastAudioMinusVideoMs": 54.52,
+      "changeMs": 33,
+      "p95AbsoluteMs": 54.52,
+      "maxAbsoluteMs": 54.52
+    }
+  },
+  "resources": {
+    "samples": 3,
+    "chromiumCpuPercentOneCore": 102.79,
+    "peakSampledRssMiB": 1253.17,
+    "before": {
+      "freeMiB": 1426.33,
+      "quotaLeftMiB": 10240
+    },
+    "after": {
+      "freeMiB": 1423.38,
+      "quotaLeftMiB": 10240
+    }
+  },
+  "metrics": {
+    "encodedFps": 26.48,
+    "encodedKbps": 594.17,
+    "previewDroppedPercent": 2.5,
+    "requestShortfallPercent": 0
+  }
+}

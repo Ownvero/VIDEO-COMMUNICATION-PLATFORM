@@ -1,0 +1,8 @@
+0	ownvero	module-null-sink.c	s16le 2ch 48000Hz	RUNNING
+5033bdb1ba1aa7157b7266ea97fd79faf530fc6f1b32a7e00a35071dc8f97a45  dist/app.js
+While other Chromium journeys run. Normal null sink.
+{"file":"normal.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Below 99% of nominal fps","Missing or ambiguous decoded pulse pairs","Peak pulse offset unmeasured or at least 50 ms"]}
+gate exit 1
+With concurrent low-latency silence playback on private sink.
+{"file":"active.json","scope":"synthetic capture","integrity":true,"cadence":false,"issues":["Source missed at least 1% of deadlines","Below 99% of nominal fps"]}
+gate exit 1
