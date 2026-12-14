@@ -34,9 +34,23 @@ Use **Import** or drop one or more files into the library. A single file opens i
 
 Choose **Draw privacy mask** and drag over the video. A mask follows the unzoomed source coordinates across every clip. Adjust the sliders under Canvas. Review every scene and listen for private details. A mask added in Studio is reversible. Raw filmstrip thumbnails, project copies and individual source files can still show the original. To cover a fixed area before the main track is stored, use the [recording controls](recording.md).
 
+For a new cut, a missing file or sound that arrives late, see [versions, media relinking and track offsets](versions.md).
+
+### Balance the audio
+
+In browser or extension Studio, set the microphone, shared audio and master levels first. Under **Canvas → Audio processing**, use the following controls on the stereo mix.
+
+- **Noise gate** reduces room tone during pauses by up to 24 dB. Lower the threshold if it clips the beginnings of words. Background noise during speech stays audible.
+- **Compressor** reduces loud peaks with a 3:1 ratio. Start at −18 dB and listen to the loudest passage. Both effects use the same gain for left and right to preserve stereo placement.
+- **Measure loudness** scans the edited timeline locally, including cuts, volume, fades and dynamics. It needs at least 400 ms of audible material. Select a target, then choose **Normalise mix**. The meter uses BS.1770 K-weighting and gated, overlapping 400 ms blocks. The gain is capped at +24 dB and leaves 1 dB of sample headroom. Intersample peaks and codec changes can still affect playback levels.
+
+The gain is a saved edit. Remeasure after changing the cut or levels. Adjusting the gate or compressor clears the previous normalisation. Undo or **Reset audio processing** restores the unprocessed mix without changing the source. Preview and real-time WebM/MP4 use a local AudioWorklet on HTTPS or localhost. WAV, frame-by-frame movies and local transcription process the mix in windows. The native Mac editor keeps its existing volume and fade controls.
+
 ### Choose an export
 
-**Precise MP4** is a local, frame-by-frame H.264 export for short edits. Choose it for timed cuts, demonstrations or a video to accompany a guide. It draws the timeline at 30 frames per second and fits the last frame to the duration. It can take longer than playback. The option requires WebCodecs AVC and AAC support, a timeline of up to 60 seconds, an output up to 1920 × 1080 or 1080 × 1920 and used picture and audio inputs up to ten minutes and 150 MiB each. If any sound input cannot be decoded, Studio asks before omitting **all** audio. Cancel to check the source or try a standard export. Always check the result.
+**Precise MP4** or **Precise WebM** renders each frame through WebCodecs. Choose a size up to 3840 × 2160, frame rate (24, 30 or 60 fps) and quality. Check the encoder and size estimate before starting. MP4 uses H.264 and prefers AAC. If AAC is unavailable it can carry Opus, which some older players cannot open. WebM uses VP9 or VP8 with Opus. Large sources above 150 MiB or ten minutes need supported streaming decoders. If an audio input cannot be decoded, Studio asks before omitting **all** sound. Cancel to check the source or try a standard export.
+
+Keep the tab open while the job runs. Editing can continue during export. The browser needs enough site storage for temporary files, and a second copy of the final file may be needed in Downloads. Studio checks the result before downloading. If a job is interrupted, reopen Studio in the same browser profile to start it again. Check the downloaded movie, especially cuts, levels and privacy masks.
 
 **WebM** and standard **MP4** render edits in real time. Playback and encoder delays can alter timing across cuts. In Chrome or Edge export the final movie with Studio in the foreground. Format availability depends on the browser. In native Mac Studio, **Export → MP4** uses the local encoder for edits up to five minutes, 1080p and 24 fps, 24 inputs, 500 clips and 1 GiB of used source files. Unchanged MP4s can be saved directly. To continue elsewhere, export **Editable project** and import that private file in browser Studio. Check the rendered file before publishing.
 
