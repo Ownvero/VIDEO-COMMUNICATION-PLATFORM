@@ -48,7 +48,7 @@ Version 0.3.0 keeps catalogue version 1. On startup, SQLite and PostgreSQL add r
 
 Studio uses no remote model provider. Caption import, transcript search, silence analysis, draft generation and simple pattern masking work locally. Drafts select text and may misclassify a sentence. They remain editable in private notes.
 
-[Generate captions](transcription.md) sends the edited audio mix to the explicitly configured loopback server. It runs a user-supplied whisper.cpp executable and model, returns timed text for review and removes temporary audio on normal completion. The browser applies the draft only on confirmation. A separate command handles local files. Check the provenance and licence of any executable or model you supply. Integration handoffs are drafts. See [developer permissions](developer.md) for agent boundaries.
+[Generate captions](transcription.md) sends the edited audio mix to the explicitly configured loopback server. It runs a user-supplied whisper.cpp executable with either a model path or a model the person chose to download. [Downloads](../server/models.mjs) come from a fixed list and are pinned by size and SHA-256. The server returns timed text with a mean token probability per cue and removes temporary audio on normal completion. The browser marks uncertain cues for correction and applies the draft only on confirmation. Stored captions keep only text and timing. A separate command handles local files. Check the provenance and licence of any executable or model you supply. Integration handoffs are drafts. See [developer permissions](developer.md) for agent boundaries.
 
 ## Frame-by-frame browser export
 
