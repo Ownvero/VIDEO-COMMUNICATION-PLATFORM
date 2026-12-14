@@ -365,6 +365,92 @@ type Packet = {
   samples: number;
 };
 
+// Movies and stills share one frame path, including timed camera layers,
+// privacy masks, and the indexed or media-element fallback. Release decoder
+// resources on cancellation as well as on partial initialization failures.
+export async function openPainter(
+  p: Project,
+  width: number,
+  height: number,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const readers = new Map<string, FrameReader>();
+  const closeReaders = () => {
+    for (const r of readers.values()) r.close();
+    readers.clear();
+  };
+  const scope = new AbortController();
+  const close = () => {
+    signal.removeEventListener("abort", close);
+    scope.abort();
+    closeReaders();
+  };
+  signal.addEventListener("abort", close, { once: true });
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const g = canvas.getContext("2d", { alpha: false });
+    if (!g) throw Error("No export canvas is available.");
+    // Sequential decoding when every picture source supports it.
+    const pictures = new Set(p.edit.clips.map((c) => c.source));
+    for (const c of p.edit.clips) {
+      const cam = p.sources.find((s) => s.id === c.source)?.tracks?.camera;
+      if (cam) pictures.add(cam);
+    }
+    for (const id of pictures) {
+      const s = p.sources.find((x) => x.id === id);
+      const r = s && (await FrameReader.open(await media(s)));
+      if (!r) break;
+      if (signal.aborted) {
+        r.close();
+        signal.throwIfAborted();
+      }
+      readers.set(id, r);
+    }
+    const sequential = readers.size === pictures.size;
+    if (!sequential) closeReaders();
+    const deck = sequential ? undefined : await load(p.sources, scope.signal);
+    const blank = {
+      videoWidth: 0,
+      videoHeight: 0,
+      readyState: 0,
+    } as unknown as Frame;
+    const picture = async (t: number) => {
+      scope.signal.throwIfAborted();
+      if (deck) return paint(deck, g, p.edit, t, scope.signal);
+      const { clip, at } = locate(p.edit.clips, t);
+      const target = Math.max(clip.start, Math.min(at, clip.end - 1e-6));
+      const main = await readers.get(clip.source)!.at(target);
+      const camera = p.sources.find((s) => s.id === clip.source)?.tracks
+        ?.camera;
+      const when = camera
+        ? trackTime(
+            p.edit.layout.mix,
+            "camera",
+            target,
+            p.sources.find((s) => s.id === camera)!.duration,
+          )
+        : undefined;
+      const layer =
+        camera && when !== undefined
+          ? await readers.get(camera)!.at(when)
+          : undefined;
+      const frame = main
+        ? Object.assign(main, {
+            layers: { camera: layer as unknown as HTMLVideoElement },
+          })
+        : blank;
+      draw(g, frame as unknown as Frame, p.edit, t);
+    };
+    return { canvas, sequential, paint: picture, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
 export async function exportMovie(
   p: Project,
   preset: Preset,
@@ -413,9 +499,7 @@ export async function exportMovie(
     mix?.close();
     throw error;
   }
-  const scope = new AbortController();
-  const release = () => scope.abort();
-  signal.addEventListener("abort", release, { once: true });
+  let painter: Awaited<ReturnType<typeof openPainter>> | undefined;
   let videoEncoder: VideoEncoder | undefined,
     audioEncoder: AudioEncoder | undefined;
   try {
@@ -532,63 +616,8 @@ export async function exportMovie(
       });
       audioEncoder.configure(job.audio!);
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const g = canvas.getContext("2d", { alpha: false });
-    if (!g) throw Error("No export canvas is available.");
-    // Sequential decoding when every picture source supports it.
-    const readers = new Map<string, FrameReader>();
-    const pictures = new Set(p.edit.clips.map((c) => c.source));
-    for (const c of p.edit.clips) {
-      const cam = p.sources.find((s) => s.id === c.source)?.tracks?.camera;
-      if (cam) pictures.add(cam);
-    }
-    for (const id of pictures) {
-      const s = p.sources.find((x) => x.id === id);
-      const r = s && (await FrameReader.open(await media(s)));
-      if (!r) break;
-      readers.set(id, r);
-    }
-    const sequential = readers.size === pictures.size;
-    if (!sequential) for (const r of readers.values()) r.close();
-    scope.signal.addEventListener(
-      "abort",
-      () => readers.forEach((r) => r.close()),
-      { once: true },
-    );
-    const deck = sequential ? undefined : await load(p.sources, scope.signal);
-    const blank = {
-      videoWidth: 0,
-      videoHeight: 0,
-      readyState: 0,
-    } as unknown as Frame;
-    const picture = async (t: number) => {
-      if (deck) return paint(deck, g, p.edit, t, signal);
-      const { clip, at } = locate(p.edit.clips, t);
-      const target = Math.max(clip.start, Math.min(at, clip.end - 1e-6));
-      const main = await readers.get(clip.source)!.at(target);
-      const camera = p.sources.find((s) => s.id === clip.source)?.tracks
-        ?.camera;
-      const when = camera
-        ? trackTime(
-            p.edit.layout.mix,
-            "camera",
-            target,
-            p.sources.find((s) => s.id === camera)!.duration,
-          )
-        : undefined;
-      const layer =
-        camera && when !== undefined
-          ? await readers.get(camera)!.at(when)
-          : undefined;
-      const frame = main
-        ? Object.assign(main, {
-            layers: { camera: layer as unknown as HTMLVideoElement },
-          })
-        : blank;
-      draw(g, frame as unknown as Frame, p.edit, t);
-    };
+    painter = await openPainter(p, width, height, signal);
+    const { canvas, sequential, paint: picture } = painter;
     let mixed = 0;
     const window = rate;
     const encodeAudio = async (until: number) => {
@@ -715,8 +744,7 @@ export async function exportMovie(
     await sink.discard();
     throw e;
   } finally {
-    signal.removeEventListener("abort", release);
-    release();
+    painter?.close();
     mix?.close();
     if (videoEncoder && videoEncoder.state !== "closed") videoEncoder.close();
     if (audioEncoder && audioEncoder.state !== "closed") audioEncoder.close();
