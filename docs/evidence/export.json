@@ -1028,5 +1028,55 @@
       ],
       "lastOffset": 4517584546
     }
+  ],
+  "long30": [
+    {
+      "id": "30m-360p24-mp4",
+      "container": "mp4",
+      "resolution": "640x360@24",
+      "durationSec": 1800,
+      "elapsedSec": 696.19,
+      "endToEndSec": 696.65,
+      "rssSamples": 672,
+      "speedX": 2.59,
+      "frames": 43200,
+      "bytes": 3528851,
+      "sizeMiB": 3.37,
+      "peakRssMiB": 1398.5,
+      "endRssMiB": 1205.5,
+      "cpuPct": 37.5,
+      "video": "avc1.42001f (software), sequential decode",
+      "audio": "opus",
+      "diskBacked": true,
+      "ffprobe": {
+        "duration": 1800,
+        "bytes": 3528851,
+        "videoCodec": "h264",
+        "width": 640,
+        "height": 360,
+        "vFrames": 43200,
+        "audioCodec": "opus"
+      },
+      "sync": [
+        {
+          "targetSec": 1,
+          "flashPts": 1,
+          "burstPts": 1,
+          "avDiffMs": 0.020833333333358794
+        },
+        {
+          "targetSec": 930,
+          "flashPts": 930,
+          "burstPts": 930,
+          "avDiffMs": 0
+        },
+        {
+          "targetSec": 1799,
+          "flashPts": 1799,
+          "burstPts": 1799,
+          "avDiffMs": 0.020833333337577642
+        }
+      ]
+    }
   ]
 }
