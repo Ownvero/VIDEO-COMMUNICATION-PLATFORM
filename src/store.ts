@@ -154,6 +154,7 @@ export async function erase(p: Project) {
         t("posters").delete(s.id);
       }
       t("history").delete(p.id);
+      t("history").delete(exportRange(p.id));
       t("uploads").delete(p.id);
       return t("projects").delete(p.id);
     },
@@ -460,3 +461,26 @@ export function saveEdit(p: Project, undo: Project["edit"][]) {
     return t("projects").put(p, p.id);
   });
 }
+
+// Compound keys keep crash recovery snapshots separate from per-project
+// undo history and folder names without upgrading a live IndexedDB database.
+const exportRange = (id?: string) => {
+  const prefix = id === undefined ? ["export"] : ["export", id];
+  return IDBKeyRange.bound(prefix, [...prefix, []], false, true);
+};
+export const exportEntries = <T>() =>
+  transaction<T[]>(["history"], false, (t) =>
+    t("history").getAll(exportRange()),
+  );
+export const saveExportEntry = (
+  project: string,
+  id: string,
+  entry: unknown,
+) =>
+  transaction(["history"], true, (t) =>
+    t("history").put(entry, ["export", project, id]),
+  );
+export const deleteExportEntry = (project: string, id: string) =>
+  transaction(["history"], true, (t) =>
+    t("history").delete(["export", project, id]),
+  );
