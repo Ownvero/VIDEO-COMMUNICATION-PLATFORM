@@ -1,6 +1,6 @@
 # Competitor workflow benchmark
 
-Reviewed on 12 December 2026. These are documented capabilities from vendor pages and project maintainers. The comparison uses the same three tasks for every product. It does not measure speed, accuracy or plan availability. A missing capability in a cell means it was outside the evidence reviewed. There is no claim of product parity.
+Initial review on 12 December 2026. These are documented capabilities from vendor pages and project maintainers. The comparison uses the same three tasks for every product. It does not measure speed, accuracy or plan availability. A missing capability in a cell means it was outside the evidence reviewed. There is no claim of product parity.
 
 | Reference | Capture a walkthrough | Fix a mistake or hide information | Hand off the result | Test this in Ownvero |
 |---|---|---|---|---|
@@ -11,6 +11,21 @@ Reviewed on 12 December 2026. These are documented capabilities from vendor page
 | [Screenity](https://github.com/alyssaxuu/screenity/blob/e9abefcaa486b4d8e530a3bd12f9b6deecbf42bf/README.md) | Chromium extension, region, tab, camera and offline local capture | Live drawing, click emphasis, page blur, crop and cuts | MP4, WebM or GIF. Self-loaded version is local only. Hosted links are a separate offering | Record and recover a take after closing the extension tab offline |
 | [Zight](https://zight.com/) | Video, screenshot or GIF and recipient recording requests | Screenshot markup and blur, generated steps | Upload during capture, then share a link | Measure when a recipient can play the first frame. Check access after revocation |
 | [Descript](https://www.descript.com/screen-recording) · [Editor](https://www.descript.com/) | Screen, webcam and microphone | Transcript-driven video editing, multitrack audio and AI editing tools | Export or send a link | Remove one sentence, undo it and check subtitle timing against the original |
+
+## Public workflow review on 14 December 2026
+
+The linked first-party walkthroughs describe the steps below. The review did not include signed-in sessions, recording from a vendor app, performance measurements or a plan comparison. No competitor assets or application code are included in Ownvero.
+
+| Workflow and source | What the user does | Design and verification implications for Ownvero |
+| --- | --- | --- |
+| [Loom library](https://support.atlassian.com/loom/docs/navigate-your-library/) | Search by title, tag or spoken phrase. Find personal videos in the library even when also posted in a workspace. | Make the local scope visible. Search local captions and keep archived projects and the bin out of the active results. Show where to manage existing links before erasing local files. |
+| [Screen Studio recording flags](https://screen.studio/guide/recording-flag) and [captions](https://screen.studio/guide/captions) | Mark an important instant during capture. Return to it on the timeline. Select a local transcription model and language, then correct the generated text. | Use chapter times and the current caption track as navigable parts of a recording. After a cut, open the edited position. Never search an older draft transcript by default. |
+| [Tella command menu](https://www.tella.com/help/tips/command-menu) | Use the platform shortcut, find an action by keyword, select it with the arrows and press Enter. Escape cancels. | Let people find a project from a caption when its title is unknown. Keep direct library search available on a touch screen. Test command selection with no results and with focus in an input method editor. |
+| [Descript drive search](https://help.descript.com/add-and-manage-media/search-your-drive) | Find matching moments, preview an excerpt and click a transcript result to enter the file at the relevant point. | Show the actual words and timestamp. Keep the phrase local, treat punctuation literally and make recovery of the previous search easy when returning from Studio. |
+| [Guidde document editor](https://help.guidde.com/en/articles/9997243-the-document-editor) | Switch from Video to Document, navigate to a step in the contents and adjust the instructions independently. Hide a step in the document while keeping the underlying video. | Include written step details in local search. Keep them distinct from captions and check the recipient-facing video and guide separately for private text and images. |
+| [OBS Studio quick start](https://obsproject.com/kb/quick-start-guide) | Run hardware-aware setup, add sources, confirm levels on the mixer and make a short test recording. | Require observable input and output checks. Show actual capture warnings, retain recoverable source bytes and verify playback before an important take. A successful preflight cannot predict sustained frame rates. |
+
+See the [source and licence register](references.md) for implementation review. Run the following comparison separately on real machines before making comparative claims.
 
 ## Design choices in 0.3
 
