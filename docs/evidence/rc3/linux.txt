@@ -1,0 +1,190 @@
+Ownvero 0.4.0-rc.3 | Linux x86-64 | internal testing | 14 December 2026 UTC
+
+Recorder sources at 75ec788a96b3cbc8309fb87ecc84a7f68219d7f6.
+Debian 13, Go 1.24.7, godbus/dbus/v5 5.2.4, GStreamer 1.26.2.
+Virtual Wayland test devices on sway 1.10.1, PipeWire 1.4.2, WirePlumber 0.5.8,
+xdg-desktop-portal 1.20.3, xdg-desktop-portal-wlr 0.7.1-2. FFprobe 7.1.5.
+Physical desktops, hardware acceleration, signing and power loss remain unverified.
+
+Source checks run in native/linux
+
+go mod tidy -diff       no changes
+go mod verify           all modules verified
+go vet ./...            exit 0
+go test -count=1 ./...       passed in 22.517 s on final source
+go test -v -count=1 ./...    36 passes, zero failures or skips on final source
+
+--- PASS: TestGStreamer126FragmentAndJournalSeal (0.00s)
+--- PASS: TestUnflushedSegmentNeverMarkedClosed (0.00s)
+--- PASS: TestRecoveryKeepsStaleMovieAndUnrelatedFiles (0.00s)
+--- PASS: TestRecoveryRejectsUntrustedJournalPaths (0.00s)
+--- PASS: TestRecoveryRefusesLinks (0.00s)
+--- PASS: TestLongTakeSegmentOrdering (0.00s)
+--- PASS: TestMissingSegmentReportedWithAllSurvivorsRetained (2.85s)
+--- PASS: TestResumeIdentity (0.00s)
+--- PASS: TestRejectNonfiniteSizes (0.00s)
+--- PASS: TestPCMTruncation (0.00s)
+--- PASS: TestCaptureQueueAndCadence (0.00s)
+--- PASS: TestCFRVideoTrackUsesFrameTicks (0.00s)
+--- PASS: TestDecodedCountIndependentOfSampleTable (0.29s)
+--- PASS: TestAlignedAudioPeakExcludesTrim (0.00s)
+--- PASS: TestVideoTimescaleNormalisation (0.00s)
+--- PASS: TestVideoTimescaleVersionWidths (0.00s)
+--- PASS: TestOnlyAShortSealedTailMayHaveNoNewAudioBlock (0.00s)
+--- PASS: TestPulseClockWrapRepairsOnlyStagedCopy (0.00s)
+--- PASS: TestPulseClockCapturePolicy (0.00s)
+--- PASS: TestJoinTwoPartsWithAudio (5.14s)
+--- PASS: TestCorruptSegmentIsSkippedAndKept (3.40s)
+--- PASS: TestRecoveryUsesTruncatedOpenSegment (3.69s)
+--- PASS: TestRecoverySkipsLockedAndCompletesPromotedTake (3.09s)
+--- PASS: TestJoinRefusesWithoutSpaceAndKeepsSegments (1.27s)
+--- PASS: TestJournalAtomicSaveAndLoad (0.00s)
+--- PASS: TestTakeLockIsExclusive (0.00s)
+--- PASS: TestParseGstLine (0.00s)
+--- PASS: TestCheckSourceCapsNeverDowngradesSilently (0.00s)
+--- PASS: TestPortalCapabilityChecks (0.00s)
+--- PASS: TestEncoderSelection (0.00s)
+--- PASS: TestPipelinesQuoteNothingAndUseInheritedFd (0.00s)
+--- PASS: TestParseBytes (0.00s)
+--- PASS: TestSegmentPart (0.00s)
+--- PASS: TestTimelinePlacesTrimsAndFills (0.00s)
+--- PASS: TestSafeSource (0.00s)
+--- PASS: TestPortalHandshakeAndClosedSignal (0.44s)
+ok ownvero.local/native/linux 20.190s
+
+Build and installation
+
+native/linux/package.sh ran twice in separate temporary directories.
+The archive checksum and all seven packaged manifest entries matched.
+The amd64 executable is statically linked with CGO_ENABLED=0.
+The installer worked in a home directory containing spaces. A different existing
+binary was preserved by default. Explicit upgrade replaced it. Tampering with
+the extracted README then made the upgrade fail, leaving the binary unchanged.
+The installed binary printed ownvero-record 0.4.0-rc.3 and inspected a real MP4.
+5a604efa24cb216de9cae019566280eb0af1d305bd048d19e217055027fecd80  Ownvero-0.4.0-rc.3-linux-x64.tar.gz
+173b8ca29a9e8256fe49fa8001eacef12cb9a5dc648118ed185f8f5a91582e57  ownvero-record
+
+Pre-integration and stress observations
+
+The original 17-test suite passed before integration. Capturing with GStreamer
+1.26 showed that the original fragment parser had missed all segment events.
+New tests exercise both bus message formats, missing or altered media, links,
+stale journals, recovered movie names, timestamp widths and PCM truncation.
+
+The same real two-part export had 135 video samples but only 134 decoded frames
+in FFprobe and GStreamer. The last FFprobe packet carried the discard flag at
+4.4813 s. The installed binary reprocessed the exact five surviving segments from that
+case with zero skips. FFprobe measured 135/135 at 4.500000 s.
+The candidate checks the actual decoded video count separately from MP4 metadata.
+The live two-part test now checks the measured input audio offset against the
+2.5 s join boundary to within one 48 kHz sample. On the loaded host one source
+started 24 ms early, which the prior zero-offset assumption treated as join drift.
+This is separate from the application's deterministic export synchronisation gate.
+
+Real headless sessions included software H.264, 1280x720, a virtual microphone,
+a virtual desktop monitor and moving test media. Each rig had its own Pulse
+socket, Wayland runtime and D-Bus. Screen and audio samples were synthetic.
+
+Under concurrent browser load the original shared-memory rig patch alone allowed
+some captures and stalled others. One successful SIGKILL run recovered all 234
+independently decodable frames. Another had no segment by the ten-second kill.
+One eight-second run converted 18 dropped and 75 repeated frames at videorate.
+That movie contained 221/221 decodable frames, below the 225-frame fixture limit.
+Desktop audio measured -91.0 dB in this run. A flash control matched 7 events with
+310.3 ms spread. These are failed load trials, not evidence for a supported profile.
+
+PipeWire 1.4.2 debug logs showed a corrupt initial zero-PTS frame followed by a
+keepalive stamped at the system clock time. Source review found that xdpw 0.7.1
+queues a corrupt buffer on transition to paused and this GStreamer source uses the
+first timestamp as its clock reference. The separate optional laboratory patch
+xdpw-empty-corrupt.patch clears invalid shared-memory payload lengths. It neither
+repairs users' desktop packages nor establishes that other backends work.
+
+In a compatibility trial an audio decoder stalled before the new bounded retry
+was added. The child was terminated deliberately. The final installed binary
+then recovered this take from its surviving original. FFprobe counted 79 video
+samples and 79 decoded frames at 2.633333 s. The journal reported two stereo AAC
+tracks of 123 packets each at 2.624 s. The retry timeout itself was not induced.
+
+
+Replays with the installed build after the final corrections
+
+For each case, the original segments and journal were copied into a separate
+recovery directory, marked joining without a prior result, then converted with
+recover --keep-segments. FFprobe counted packets and independently decoded video
+frames. FFmpeg with -xerror and -map 0 decoded all tracks without an error.
+The same four cases contain 13 segments in total. No segment was skipped.
+
+Case                         Segments    Seconds    Packets   Decoded
+Audio decoder interruption          1   2.633333         79        79
+Wrapped PulseAudio timestamp        4  12.866667        386       386
+Clipped last sample                 5   4.500000        135       135
+Short final fragment                3   8.100000        243       243
+
+The three-frame final fragment held no new FLAC block. Earlier code explicitly
+skipped it. The revised logic requires preceding audio and a closed last fragment
+no longer than a FLAC block plus a frame. It flags the missing block, fills any
+uncovered tail and preserves the original files. No missing sound is reconstructed.
+
+Under concurrent activity the PulseAudio control matched only 7 events with
+695.7 ms spread. Pause/resume then produced a desktop FLAC timestamp of
+42,949,672.970 s next to video at 0 s. Recovery corrected exactly 2^32 periods
+of 10 ms in the staged copy of that fragment. New sessions use pipeline clock
+timestamps on the Pulse source. During diagnosis the older video join stalled
+on the four-part input once in five direct trials. The final implementation
+disables asynchronous preroll on these file and pipe sinks and bounds each retry.
+One successful replay cannot establish that all GStreamer stalls are eliminated.
+
+Final installed recorder on the quieter compatibility rig
+
+The suite started at 12:18:32 UTC. CPU-intensive benchmarks were paused for
+the flash and beep stages. The rig used both test-only portal patches. The
+archive and desktop instructions do not include these backend modifications.
+
+Run native/linux/test.sh with XDPW pointing at the compatibility backend and
+RECORDER_UNDER_TEST pointing at the installed binary. The release checkout
+and the test source directory matched. The package hash below identifies the
+executable. The summary omits temporary paths and keeps the measured results.
+
+PASS unit: go vet and go test
+PASS build: ownvero-record
+PASS package: 173b8ca29a9e8256fe49fa8001eacef12cb9a5dc648118ed185f8f5a91582e57
+PASS unsupported-source: window capture refused with exit 2: AvailableSourceTypes: monitor
+PASS integrity: independent SHA-256 and close checks matched every recorded segment
+PASS basic: ffprobe counts 242 frames (journal 242, segments 242, 3 segments all decode), 1280x720 h264, outputs decode
+PASS audio: mic.m4a mean -13.9 dB, desktop.m4a mean -13.8 dB (rig tones); take.mp4 audio: 2 aac,2 (count codec,channels), 8.064000s vs video 8.066667s
+PASS caps-refusal: exit 6: source negotiated 1280x720 but 1920x1080 was requested
+PASS recovery-reserve: exit 5 before promotion, all 3 original fragments retained
+PASS sigkill-recovery: state was 'recording'; recover joined 264 frames (3 segments, 0 skipped); index=0|codec_name=h264|width=1280|height=720|duration=8.800000 index=1|codec_name=aac|duration=8.789333
+PASS revocation: backend killed after 6 s; recorder finalised by itself: stopped: the capture pipeline ended unexpectedly: /GstPipeline:pipeline0/GstPipeWireSrc:pipewiresrc0: Internal data stream error.; 150 frames saved
+PASS low-disk-refusal: exit 3 before the portal request with minimum free space above device capacity
+NOTE disk: tmpfs mount not permitted, low-disk-stop and low-disk-recover skipped
+PASS sync-control: continuous take, offsets within 42.0 ms: {"flashes": 13, "beeps": 13, "matched": 13, "min_ms": -3.3, "max_ms": 38.7, "spread_ms": 42.0, "max_abs_ms": 38.7}
+FAIL pause-resume: parts=4 sessions=4 dur=14.066667 control=42.0ms {"flashes": 14, "beeps": 13, "matched": 13, "min_ms": 9.4, "max_ms": 90.7, "spread_ms": 81.3, "max_abs_ms": 90.7}
+
+Exit 1. Thirteen checks passed, one failed. Low-disk stop and subsequent
+recovery on a filled private filesystem require a tmpfs mount, unavailable
+here. The separate reserve test refused a real join and retained every input.
+
+Pause/resume timing diagnosis
+
+The largest offset difference occurred inside the second recording part.
+Two consecutive video flashes at 4.300 and 5.267 s span 967 ms. The matching
+beeps at 4.309 and 5.357 s span 1,048 ms. A constant per-part offset cannot
+correct this difference. The original desktop FLAC blocks in part 2 advance
+by 96 ms except at block 5, where they advance by 144 ms. The mic shifts by
+55 ms at the same block. The fourth part has a second desktop jump of 46 ms
+at block 26. There were no sample-drop warnings in these four GStreamer logs.
+The source reported one Pulse server out-of-buffers warning during part 4.
+
+GStreamer 1.26.2 source review
+https://github.com/GStreamer/gstreamer/blob/1.26.2/subprojects/gst-plugins-base/gst-libs/gst/audio/gstaudiobasesrc.c#L986-L1008
+https://github.com/GStreamer/gstreamer/blob/1.26.2/subprojects/gst-plugins-base/gst-libs/gst/audio/gstaudioencoder.c#L1335-L1399
+https://github.com/GStreamer/gstreamer/blob/1.26.2/subprojects/gst-plugins-base/gst/audiorate/gstaudiorate.c#L550-L614
+
+The capture clock and delivery time may diverge. The 40 ms default FLAC
+encoder tolerance can reset the timestamp. The joining audiorate then fills
+an apparent gap over 40 ms. The source data cannot independently distinguish
+all actual missing samples from delayed delivery. Preserve the originals
+during testing. Hardware and long-run validation remain open. The 50 ms live
+capture spread criterion is independent of Ownvero's 2.5 ms export gate.

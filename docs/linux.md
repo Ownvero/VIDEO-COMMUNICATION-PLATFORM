@@ -8,7 +8,7 @@ Reviewed 14 December 2026. [native/linux](../native/linux/README.md) contains `o
 
 Extract `Ownvero-0.4.0-rc.3-linux-x64.tar.gz`, check the manifest and run `./install.sh` as your normal user. See [installation and runtime packages](../native/linux/README.md#linux-x86-64-internal-installer). Build with `native/linux/package.sh` from a checkout. System codecs, GStreamer, the desktop backend and the two test-only portal patches are excluded from the binary archive.
 
-The Debian x86-64 build passed 33 Go tests including real GStreamer media, plus `go vet` and module verification. Both package builds matched byte for byte. The installer checks its manifest, refuses implicit replacement of a different executable and supports an explicit upgrade.
+The Debian x86-64 build passed 36 Go tests including real GStreamer media, plus `go vet` and module verification. Both package builds matched byte for byte. The installer checks its manifest, refuses implicit replacement of a different executable and supports an explicit upgrade.
 
 | Reconciliation | Decision |
 | --- | --- |
@@ -22,9 +22,15 @@ The Debian x86-64 build passed 33 Go tests including real GStreamer media, plus 
 - GStreamer 1.26.2 inserts `fragment-id` before the file location. The old parser missed the open and close notifications. The recorder now accepts both observed layouts and flushes and hashes each closed segment. Old version-1 journals remain readable.
 - Recovery locks before reading, checks file names and links, preserves existing movies and unknown files, and reports absent or changed segments. It publishes the movie last. A skipped segment or a reduced verification pass keeps all surviving segments. SHA-256 detects accidental changes. It cannot authenticate a journal that an attacker can also edit.
 - A stress case produced a 135-sample MP4 with only 134 frames decodable in both FFprobe and GStreamer. The recorder now uses the constant-rate frame clock in the video-only staging MP4, streams sample timing tables at part boundaries, and counts decoded video buffers separately before promotion. Originals are never rewritten.
+- When a saved take ends immediately after a fragment boundary, its last few frames may share audio with the preceding fragment. The joiner allows a sealed final tail of up to one FLAC packet plus a frame only when earlier audio exists in the same part. It reports the gap and retains the originals.
+- A loaded desktop monitor produced a timestamp 42,949,672.96 seconds ahead of its video. The recorder now asks the Pulse source to use the pipeline clock. For existing recordings, recovery recognises the 32-bit period wrap near the corresponding video timeline and changes only the staged copy. Other timing anomalies still require manual review.
 - Raw queue limits are eight buffers or 128 MiB. The `cadence` event reports GStreamer rate conversion. Physical display updates, driver losses and unexpected source switching by a backend without stable identifiers still need a real-device oracle.
 
 ### Test scope
+
+The [consolidated Linux test log](evidence/rc3/linux.txt) records 13 passing checks, one failure and two unavailable privileged disk scenarios. The installed package decoded 242 of 242 original frames and recovered 264 of 264 decodable frames after SIGKILL. A continuous flash and beep control passed with 42.0 ms spread. A four-part pause and resume take failed at 81.3 ms spread against the 50 ms capture criterion, with both extremes inside part two. The source FLAC timestamps jump by 48 ms in the same interval. Keep this gate open and preserve original fragments on internal tests.
+
+On a dedicated test host, rerun the same fixture with reference loopback audio and device timestamps. Exercise both an idle system and the expected concurrent workload. Require the existing continuous and pause thresholds, complete frame recovery and no unexplained gaps before marking Linux desktop capture supported. Also exercise the two disk-fill cases on a disposable private filesystem.
 
 The Ubuntu results below precede consolidation. The original default for full decode and the original unrestricted reselection behaviour are superseded by the candidate. The Debian rig showed startup stalls and poor timing under heavy concurrent browser workloads. Do not infer a Linux support guarantee, the deterministic export synchronisation gate or physical-device compatibility from a headless capture.
 
