@@ -181,6 +181,7 @@ try {
   ])
     await copy("server/" + name + ".mjs", web);
   for (const name of [
+    "handoff",
     "license",
     "mcp",
     "ownvero",
@@ -190,24 +191,42 @@ try {
     "snapshot",
   ])
     await copy("tools/" + name + ".mjs", web);
-  if ((await readdir("tools")).includes("handoff.mjs")) {
-    await copy("tools/handoff.mjs", web);
-    if ((await readdir("docs")).includes("handoff.md"))
-      await copy("docs/handoff.md", web);
-  }
+  for (const report of [
+    "export.json",
+    "infrastructure.txt",
+    "recording-comparisons.json",
+    "recording-tests.txt",
+  ])
+    await copy("docs/evidence/" + report, web);
   for (const name of [
     "api",
     "developer",
+    "handoff",
+    "infrastructure-verification",
     "licensing",
     "object-storage",
     "operations",
+    "performance",
     "protocol",
     "recording",
     "studio",
     "versions",
     "transcription",
-  ])
-    await copy("docs/" + name + ".md", web);
+  ]) {
+    // These developer examples require a source checkout and its test tooling.
+    // Keep source paths readable offline without shipping executable test suites.
+    const path = "docs/" + name + ".md";
+    let guide = (await readFile(path, "utf8")).replace(
+      /\[([^\]\n]+)\]\(\.\.\/((?:tests|scripts)\/[\w./-]+)\)/g,
+      "$1 (source checkout, `$2`)",
+    );
+    if (name === "operations")
+      guide = guide.replace(
+        "## Local installation",
+        "## Start the extracted ZIP\n\nRun `node server/index.mjs` in the extracted directory. The prebuilt service includes its runtime dependencies. Skip npm installation, compilation and Docker setup for this ZIP.\n\n## Local installation from source",
+      );
+    await writeFile(join(web, path), guide);
+  }
   await writeFile(
     join(web, "package.json"),
     format({
@@ -226,7 +245,8 @@ try {
 
 Extract to a new private directory. Use Node.js 22.22 or later.
 Run "node server/index.mjs" from this directory, then open
-http://127.0.0.1:4173/ in your browser. The runtime is prebuilt.
+http://127.0.0.1:4173/ in your browser. No npm installation, network
+connection or build is needed once Node is installed.
 On macOS you can also double-click "Start Ownvero.command".
 The default service is local and accessible to other users of this machine.
 
@@ -235,7 +255,10 @@ Compare both versions, apply the changes you want and open Guide to make
 an illustrated checklist. See docs/studio.md and docs/recording.md.
 
 See docs/operations.md for access controls, HTTPS, storage and upgrades.
-The npm ci, build and Docker steps in that guide apply to a source checkout.
+See docs/object-storage.md for live S3 and encrypted backups, and
+docs/infrastructure-verification.md for deployment checks and limitations.
+Build, Docker, benchmark and test commands in these guides require the
+source checkout. Run them separately from this prebuilt installation.
 Keep the original server data and browser profile when changing versions.
 Published media lives in data/ by default. Local projects live in the browser.
 Back up both before changing your installation. See docs/developer.md for

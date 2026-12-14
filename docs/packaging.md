@@ -1,6 +1,6 @@
 # Packaging and verification
 
-Ownvero 0.3.0 packages the same browser bundle for web and Chromium. The Mac app has its own build. Use a clean source checkout and a dedicated build account. The tested host used Node 22.23.4, npm 10.9.9, Info-ZIP zip and unzip. Review changes to the lockfile, runtime notices and generated assets before sharing binaries. Configure trusted release signing separately.
+Ownvero 0.4.0-rc.1 packages the same browser bundle for web and Chromium. The Mac app has its own build. Use a clean source checkout and a dedicated build account. The Linux RC check used Node 24.22.3, npm 11.19.1, Info-ZIP zip and unzip. Review changes to the lockfile, runtime notices and generated assets before sharing binaries. Configure trusted release signing separately.
 
 ```sh
 npm ci
@@ -22,6 +22,12 @@ Build and verify the [native Mac disk image](macos.md) first if required. The of
 Run `shasum -a 256 -c SHA256SUMS` inside the artifacts directory to check an unchanged distribution against a trusted checksum file. A hash alone cannot establish who published a file. Sign releases and distribute checksums over an authenticated channel. Do not publish an ad hoc signed build as a notarized application.
 
 The verification script is intended for artifacts built from trusted source. It extracts the two archives outside the project, checks the extension manifest and static assets, imports the bundled PostgreSQL driver and starts the packaged server with disposable loopback storage. It runs the packaged CLI with synthetic media, compares the downloaded bytes and checks that revocation prevents another request. Run browser, native MP4, database and [speech inference](transcription.md#verification) checks separately. The Windows archive-tool path and cross-platform byte reproducibility remain unverified.
+
+## Running without network access
+
+Install Node 22.22 or later before taking the machine offline. Extract the complete self-hosted ZIP into a new private directory, including its bundled `node_modules/postgres` folder. From that directory, run `node server/index.mjs` and open [Studio on loopback](http://127.0.0.1:4173/). The app serves the editor, audio worklet and sample videos locally. Open the Markdown guides in the extracted `docs` folder. Use local storage and SQLite for a single-machine installation. See [operations](operations.md) before granting anyone else access.
+
+The archive includes the [storage and backup guide](object-storage.md), [deployment evidence](infrastructure-verification.md), [recording measurements](performance.md) and their linked data. Paths explicitly marked as source examples refer to the checkout. Use a separate source directory for tests, benchmarks and builds. Running `npm ci` in the extracted archive can remove the preinstalled driver.
 
 ## Upgrading an installation
 
