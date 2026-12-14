@@ -44,7 +44,14 @@ import {
   Unlock,
 } from "lucide-react";
 import { duration, fmt, subtitles } from "./model.ts";
-import { playable, put, get, remove } from "./store.ts";
+import {
+  playable,
+  stageUpload,
+  get,
+  removeUpload,
+  uploadPart,
+  type UploadFile,
+} from "./store.ts";
 import { original, render } from "./render.ts";
 import type { Project, Publication, Share } from "./contracts.ts";
 import {
@@ -173,7 +180,7 @@ function Gate({
 }
 type Upload = {
   id: string;
-  file: Blob;
+  file: UploadFile;
   title: string;
   updated: number;
   audience?: Audience;
@@ -183,6 +190,7 @@ async function send(
   job: Upload,
   progress: (v: number) => void,
   signal: AbortSignal,
+  finalize: () => void,
 ) {
   const url = "uploads/" + job.id;
   for (let attempt = 0; ;) {
@@ -195,11 +203,7 @@ async function send(
       );
       while (offset < job.file.size) {
         progress(offset / job.file.size);
-        const part = job.file.slice(
-          offset,
-          offset + 4194304,
-          "application/octet-stream",
-        );
+        const part = await uploadPart(p.id, job, offset);
         const result = await api<{ offset: number }>(
           url,
           "PATCH",
@@ -212,8 +216,9 @@ async function send(
         offset = result.offset;
         attempt = 0;
       }
+      finalize();
       const link = await api<Share>(url + "/complete", "POST", {}, signal);
-      await remove("uploads", p.id);
+      await removeUpload(p.id, job.id);
       return link;
     } catch (e) {
       if (
@@ -316,7 +321,7 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
           );
           job = { id, file, title: p.title, updated: p.updated, audience };
           try {
-            await put("uploads", p.id, job);
+            await stageUpload(p.id, { ...job, file }, signal);
           } catch (e) {
             await api("uploads/" + id, "DELETE").catch(() => {});
             throw e;
@@ -325,7 +330,12 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
         }
         progress(0);
         setStage("Uploading");
-        success(await send(p, job, progress, signal));
+        success(
+          await send(p, job, progress, signal, () => {
+            progress(1);
+            setStage("Publishing");
+          }),
+        );
         queue(undefined);
       } finally {
         setStage("");
@@ -376,8 +386,20 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                 {stage} · {Math.round(percent * 100)}%
               </strong>
               <progress value={percent} max={1} />
-              <p>Keep this tab visible until complete.</p>
-              <button onClick={cancel}>Stop and close</button>
+              {stage === "Publishing" ? (
+                <>
+                  <p>
+                    The server is finalising your video. Closing this window may
+                    still publish the link. Check Shared links before retrying.
+                  </p>
+                  <button onClick={cancel}>Close</button>
+                </>
+              ) : (
+                <>
+                  <p>Keep this tab visible until complete.</p>
+                  <button onClick={cancel}>Stop and close</button>
+                </>
+              )}
             </>
           ) : pending ? (
             <>
@@ -386,7 +408,12 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                 original edits and access settings (
                 {audiences[pending.audience ?? "unlisted"]}).
               </p>
-              {pending.updated !== p.updated ? (
+              {!(pending.file instanceof Blob) && !pending.file.ready ? (
+                <p className="hint">
+                  The local upload copy is incomplete. Discard it and publish
+                  again.
+                </p>
+              ) : pending.updated !== p.updated ? (
                 <p className="hint">
                   Your project has changed. Discard the previous upload to
                   publish your latest edit safely.
@@ -408,12 +435,14 @@ export function Publish({ p, close }: { p: Project; close: () => void }) {
                     try {
                       await api("uploads/" + pending.id, "DELETE");
                     } catch (e) {
-                      if (!(
-                        e instanceof HttpError && [404, 409].includes(e.status)
-                      ))
+                      if (e instanceof HttpError && e.status === 409)
+                        throw Error(
+                          "The server is busy or this video has already published. Check Shared links and resume to retrieve a completed link.",
+                        );
+                      if (!(e instanceof HttpError && e.status === 404))
                         throw e;
                     }
-                    await remove("uploads", p.id);
+                    await removeUpload(p.id, pending.id);
                     queue(undefined);
                   })
                 }

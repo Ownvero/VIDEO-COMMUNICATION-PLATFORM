@@ -35,7 +35,8 @@ async function transaction<T>(
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, write ? "readwrite" : "readonly");
     tx.onabort = () => reject(tx.error || Error("Storage transaction aborted"));
-    tx.onerror = () => reject(tx.error);
+    // Request errors bubble before transaction.error is populated on WebKit.
+    // onabort reports the underlying DOMException once rollback is complete.
     tx.oncomplete = () => resolve(request.result);
     let request: IDBRequest;
     try {
@@ -56,6 +57,43 @@ export const remove = (name: Store, key: string) =>
   transaction([name], true, (t) => t(name).delete(key));
 const range = (key: string) =>
   IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]);
+// Some private WebKit sessions support IndexedDB but reject Blob and File
+// values. Test a real write once per tab, with no persistent probe record.
+// Quota, permission and unexpected failures must still reach the caller.
+const partSize = 4 * 1024 * 1024;
+let blobSupport: Promise<boolean> | undefined;
+function canStoreBlobs() {
+  return (blobSupport ??= transaction(["chunks"], true, (t) => {
+    const key = [id(), 0];
+    t("chunks").put(new Blob(["x"]), key);
+    return t("chunks").delete(key);
+  }).then(
+    () => true,
+    (error) => {
+      if (
+        error?.name === "DataCloneError" ||
+        (error?.name === "UnknownError" &&
+          /blob|file data/i.test(error.message))
+      )
+        return false;
+      blobSupport = undefined;
+      throw error;
+    },
+  ));
+}
+
+type Part = Blob | ArrayBuffer;
+async function* parts(blob: Blob): AsyncGenerator<Part> {
+  if (await canStoreBlobs()) {
+    yield blob;
+    return;
+  }
+  for (let at = 0; at < blob.size; at += partSize)
+    yield await blob.slice(at, at + partSize).arrayBuffer();
+}
+const partBytes = (part: Part) =>
+  part instanceof Blob ? part.size : part.byteLength;
+
 // A copy travels with each source so out-of-order fragment writes and an
 // interrupted first write on the main track cannot orphan the other tracks.
 export type Take = {
@@ -67,24 +105,43 @@ export type Take = {
 };
 export type Pending = { source: Source; updated: number; take?: Take };
 export async function append(source: Source, blob: Blob, take?: Take) {
-  const next = {
-    ...source,
-    chunks: source.chunks + 1,
-    bytes: source.bytes + blob.size,
-  };
-  await transaction(["chunks", "pending"], true, (t) => {
-    t("chunks").add(blob, [next.id, source.chunks]);
-    return t("pending").put(
-      { source: next, updated: Date.now(), take },
-      next.id,
-    );
-  });
-  Object.assign(source, next);
+  for await (const part of parts(blob)) {
+    const next = {
+      ...source,
+      chunks: source.chunks + 1,
+      bytes: source.bytes + partBytes(part),
+    };
+    await transaction(["chunks", "pending"], true, (t) => {
+      t("chunks").add(part, [next.id, source.chunks]);
+      return t("pending").put(
+        { source: next, updated: Date.now(), take },
+        next.id,
+      );
+    });
+    Object.assign(source, next);
+  }
 }
 export async function media(s: Source) {
-  const chunks = await transaction<Blob[]>(["chunks"], false, (t) =>
-    t("chunks").getAll(range(s.id)),
-  );
+  let chunks: Blob[];
+  // A failed probe (for example a full disk) must never block existing reads.
+  if (await canStoreBlobs().catch(() => false)) {
+    chunks = await transaction<Blob[]>(["chunks"], false, (t) =>
+      t("chunks").getAll(range(s.id)),
+    );
+  } else {
+    chunks = [];
+    // Avoid getAll returning every binary buffer to the JS heap together.
+    await transaction(["chunks"], false, (t) => {
+      const request = t("chunks").openCursor(range(s.id));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        chunks.push(new Blob([cursor.value]));
+        cursor.continue();
+      };
+      return request;
+    });
+  }
   if (chunks.length !== s.chunks || !chunks.length)
     throw Error("Missing media fragments");
   return new Blob(chunks, { type: s.mime });
@@ -157,6 +214,7 @@ export async function erase(p: Project) {
       }
       t("history").delete(p.id);
       t("history").delete(exportRange(p.id));
+      t("uploads").delete(uploadParts(p.id));
       t("uploads").delete(p.id);
       return t("projects").delete(p.id);
     },
@@ -262,10 +320,18 @@ export async function relinkFile(
   file: File,
   repair: boolean,
 ) {
-  const s = { ...fileSource(file), chunks: 1, bytes: file.size };
+  const direct = await canStoreBlobs();
+  const s = {
+    ...fileSource(file),
+    chunks: direct ? 1 : Math.ceil(file.size / partSize),
+    bytes: file.size,
+  };
   const poster = await inspect(file, s, false);
   const result = relink(p, history, source.id, s, repair);
   let stale = false;
+  // A replacement too large for one IDB write is journalled as a separate
+  // pending source. The final transaction consumes it with the edit.
+  if (!direct) await append({ ...s, chunks: 0, bytes: 0 }, file);
   try {
     await transaction(
       ["projects", "chunks", "posters", "history", "pending"],
@@ -278,22 +344,40 @@ export async function relinkFile(
             t("projects").transaction.abort();
           }
         };
-        t("chunks").add(file, [s.id, 0]);
+        if (direct) t("chunks").add(file, [s.id, 0]);
+        else {
+          const staged = t("pending").get(s.id);
+          staged.onsuccess = () => {
+            if (staged.result?.source.chunks !== s.chunks) {
+              stale = true;
+              t("pending").transaction.abort();
+            }
+          };
+          t("pending").delete(s.id);
+        }
         if (poster) t("posters").put(poster, s.id);
         if (repair) {
           // Preserve any remaining fragments for manual recovery.
-          const chunks = t("chunks").getAll(range(source.id));
+          let count = 0,
+            bytes = 0;
+          const chunks = t("chunks").openCursor(range(source.id));
           chunks.onsuccess = () => {
-            const rest: Blob[] = chunks.result;
-            if (rest.length === source.chunks) {
+            const cursor = chunks.result;
+            if (cursor) {
+              count++;
+              bytes += partBytes(cursor.value);
+              cursor.continue();
+              return;
+            }
+            if (count === source.chunks) {
               stale = true;
               t("chunks").transaction.abort();
-            } else if (rest.length) {
+            } else if (count) {
               const partial = {
                 ...source,
-                chunks: rest.length,
+                chunks: count,
                 tracks: undefined,
-                bytes: rest.reduce((sum, b) => sum + b.size, 0),
+                bytes,
               };
               t("pending").add(
                 { source: partial, updated: Date.now() },
@@ -555,3 +639,75 @@ export const deleteExportEntry = (project: string, id: string) =>
   transaction(["history"], true, (t) =>
     t("history").delete(["export", project, id]),
   );
+
+// The upload record owns its parts. Always check the ID inside the same
+// transaction, so a stale tab cannot replace or discard another upload.
+const uploadParts = (project: string) =>
+  IDBKeyRange.bound([project], [project, []], false, true);
+export type UploadFile = Blob | { size: number; ready: boolean };
+export function removeUpload(project: string, id: string) {
+  return transaction(["uploads"], true, (t) => {
+    const store = t("uploads");
+    const found = store.get(project);
+    found.onsuccess = () => {
+      if (found.result?.id !== id) return;
+      store.delete(uploadParts(project));
+      store.delete(project);
+    };
+    return found;
+  });
+}
+export async function stageUpload(
+  project: string,
+  job: { id: string; file: Blob },
+  signal: AbortSignal,
+) {
+  const { id, file } = job;
+  const direct = await canStoreBlobs();
+  const header = (ready: boolean) => ({
+    ...job,
+    file: { size: file.size, ready },
+  });
+  await transaction(["uploads"], true, (t) =>
+    t("uploads").add(direct ? job : header(false), project),
+  );
+  if (direct) return;
+  try {
+    let index = 0;
+    for await (const part of parts(file)) {
+      signal.throwIfAborted();
+      const last = (index + 1) * partSize >= file.size;
+      await transaction(["uploads"], true, (t) => {
+        const store = t("uploads");
+        const current = store.get(project);
+        current.onsuccess = () => {
+          if (current.result?.id !== id) return store.transaction.abort();
+          store.add(part, [project, id, index]);
+          if (last) store.put(header(true), project);
+        };
+        return current;
+      });
+      index++;
+    }
+  } catch (error) {
+    await removeUpload(project, id);
+    throw error;
+  }
+}
+export async function uploadPart(
+  project: string,
+  job: { id: string; file: UploadFile },
+  offset: number,
+) {
+  const type = "application/octet-stream";
+  if (job.file instanceof Blob)
+    return job.file.slice(offset, offset + partSize, type);
+  const bytes = await transaction<ArrayBuffer | undefined>(
+    ["uploads"],
+    false,
+    (t) => t("uploads").get([project, job.id, Math.floor(offset / partSize)]),
+  );
+  if (!bytes)
+    throw Error("Missing upload data. Discard this upload and publish again.");
+  return new Blob([bytes]).slice(offset % partSize, undefined, type);
+}
