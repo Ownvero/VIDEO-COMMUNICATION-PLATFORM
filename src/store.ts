@@ -1,7 +1,8 @@
 import { importOverrides, relink } from "./relink.ts";
-import { validOffsets } from "./trackTime.ts";
+import { upgradeProject } from "./legacyProject.ts";
+import { remapTiming, validOffsets } from "./trackTime.ts";
 import { validEffects } from "./audio.ts";
-import { validateVersions, manifest } from "./versions.ts";
+import { manifest } from "./versions.ts";
 import { safeFileName } from "./filename.ts";
 import { nativeStudio } from "./runtime.ts";
 import { indexedPoster } from "./previewMedia.ts";
@@ -81,10 +82,28 @@ async function transaction<T>(
     }
   });
 }
-export const get = <T>(name: Store, key: string) =>
-  transaction<T | undefined>([name], false, (t) => t(name).get(key));
-export const all = <T>(name: Store) =>
-  transaction<T[]>([name], false, (t) => t(name).getAll());
+// Only alternate v1 rows require conversion at read time. Keep ordinary
+// metadata reads and revision comparisons unchanged.
+function projectRow<T>(row: T): T {
+  const p = row as Project;
+  if (
+    p?.edit &&
+    ("offsets" in p.edit ||
+      p.versions?.some((v) => "id" in v || "offsets" in v.edit))
+  )
+    return upgradeProject(p) as T;
+  return row;
+}
+export async function get<T>(name: Store, key: string) {
+  const item = await transaction<T | undefined>([name], false, (t) =>
+    t(name).get(key),
+  );
+  return name === "projects" ? projectRow(item) : item;
+}
+export async function all<T>(name: Store) {
+  const rows = await transaction<T[]>([name], false, (t) => t(name).getAll());
+  return name === "projects" ? rows.map(projectRow) : rows;
+}
 export const put = (name: Store, key: string, value: unknown) =>
   transaction([name], true, (t) => t(name).put(value, key));
 export const remove = (name: Store, key: string) =>
@@ -696,7 +715,7 @@ export async function unpack(file: File) {
   const n = size.getUint32(4);
   if (size.getUint32(0) !== 0x4f565231 || n > 8e6)
     throw Error("Invalid project header");
-  const p: Project = JSON.parse(await file.slice(8, 8 + n).text());
+  let p: Project = JSON.parse(await file.slice(8, 8 + n).text());
   if (
     p.version !== 1 ||
     !Array.isArray(p.sources) ||
@@ -708,7 +727,7 @@ export async function unpack(file: File) {
     ![p.title, p.notes, ...p.tags].every((v) => typeof v === "string")
   )
     throw Error("Invalid project data");
-  if (p.versions !== undefined) validateVersions(p.versions);
+  p = upgradeProject(p);
   for (const edit of [p.edit, ...(p.versions ?? []).map((v) => v.edit)])
     validateEdit(edit);
   const sources: Source[] = [];
@@ -747,6 +766,7 @@ export async function unpack(file: File) {
       }
       sources[i].tracks = links;
     }
+    const ids = new Map(p.sources.map((s, i) => [s.id, sources[i].id]));
     function remap(edit: Edit): Edit {
       const clips = edit.clips.map((c) => {
         const s = sources[p.sources.findIndex((src) => src.id === c.source)];
@@ -794,7 +814,7 @@ export async function unpack(file: File) {
         ),
         chapters: edit.chapters,
         cues: edit.cues,
-        layout: { ...defaults, ...edit.layout },
+        layout: remapTiming({ ...defaults, ...edit.layout }, ids),
       };
     }
     const copy = {

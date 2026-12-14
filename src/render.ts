@@ -20,13 +20,14 @@ import { preview, disposePreview, pausePreview, route } from "./liveAudio.ts";
 import { openSink, type Sink } from "./sink.ts";
 import { mimeFor, release } from "./capture.ts";
 
-export type Player = HTMLVideoElement & {
+type LinkedPlayer = HTMLVideoElement & { sourceId?: string };
+export type Player = LinkedPlayer & {
   indexed?: IndexedPreview;
   opaquePreview?: boolean;
   layers?: {
-    camera?: HTMLVideoElement;
-    mic?: HTMLVideoElement;
-    system?: HTMLVideoElement;
+    camera?: LinkedPlayer;
+    mic?: LinkedPlayer;
+    system?: LinkedPlayer;
   };
 };
 export type Frame = CanvasImageSource & {
@@ -47,7 +48,9 @@ async function position(v: Player, t: number, mix?: Mix) {
   }
   await Promise.all([
     move(v, t),
-    ...linked(v).map(({ role, player }) => move(player, t - delay(mix, role))),
+    ...linked(v).map(({ role, player }) =>
+      move(player, t - delay(mix, role, player.sourceId)),
+    ),
   ]);
 }
 export async function load(sources: Source[], signal: AbortSignal) {
@@ -75,6 +78,7 @@ export async function load(sources: Source[], signal: AbortSignal) {
       });
       signal.throwIfAborted();
       const v: Player = document.createElement("video");
+      v.sourceId = s.id;
       deck.set(s.id, v);
       const standalone =
         !s.tracks &&
@@ -177,7 +181,7 @@ export function draw(
       cam.readyState >= 2 &&
       mix.size > 0 &&
       (!(cam instanceof HTMLVideoElement) ||
-        trackTime(mix, "camera", at, cam.duration) !== undefined)
+        trackTime(mix, "camera", at, cam.duration, cam.sourceId) !== undefined)
     ) {
       const d = (Math.min(sw, sh) * mix.size) / 100,
         left = x + ((sw - d) * mix.x) / 100,
@@ -387,7 +391,13 @@ export async function play(
       await Promise.all([
         v.play(),
         ...layers.map(({ role, player }) =>
-          trackTime(mix, role, sourceStart, player.duration) === undefined
+          trackTime(
+            mix,
+            role,
+            sourceStart,
+            player.duration,
+            player.sourceId,
+          ) === undefined
             ? undefined
             : player.play(),
         ),
@@ -435,7 +445,7 @@ export async function play(
             return finish();
           }
           for (const { role, player: x } of layers) {
-            const target = trackTime(mix, role, at, x.duration);
+            const target = trackTime(mix, role, at, x.duration, x.sourceId);
             if (target === undefined) {
               if (!x.paused) x.pause();
             } else if (!x.ended && !x.seeking) {
@@ -638,10 +648,7 @@ async function wav(
   }
   let sink: Sink | undefined;
   try {
-    sink = await openSink(
-      "wav-" + crypto.randomUUID(),
-      n * 4 > 64 * 1024 ** 2,
-    );
+    sink = await openSink("wav-" + crypto.randomUUID(), n * 4 > 64 * 1024 ** 2);
     sink.write(new Uint8Array(head));
     for (let at = 0; at < n;) {
       signal.throwIfAborted();

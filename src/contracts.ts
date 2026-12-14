@@ -11,6 +11,7 @@ export type Clip = {
 export type Box = { x: number; y: number; w: number; h: number }; // normalized to source
 export type Tracks = { camera?: string; mic?: string; system?: string };
 export type Mix = {
+  sourceOffsets?: Record<string, number>; // linked source ID to signed milliseconds
   offsets?: Partial<Record<keyof Tracks, number>>; // signed milliseconds
   mic: number;
   system: number;

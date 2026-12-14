@@ -563,3 +563,89 @@ test("a stale editor cannot recreate a permanently deleted local project", async
   await expect(library.locator("article")).toHaveCount(0);
   await library.close();
 });
+
+test("alternate v1 offsets and same-named versions survive archive remapping, preview, audio and history", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const file = await linkedArchive();
+  const n = file.buffer.readUInt32BE(4);
+  const body = JSON.parse(file.buffer.subarray(8, 8 + n).toString());
+  body.edit.offsets = { 2: 0.5, 3: 0.3, 4: -0.25 };
+  body.versions = [
+    { id: "a", name: "Draft", created: 1, edit: body.edit },
+    {
+      id: "b",
+      name: "Draft",
+      created: 2,
+      edit: { ...body.edit, offsets: { 3: 10, 4: -10 } },
+    },
+  ];
+  const header = Buffer.from(JSON.stringify(body));
+  file.buffer.writeUInt32BE(header.length, 4);
+  file.buffer = Buffer.concat([
+    file.buffer.subarray(0, 8),
+    header,
+    file.buffer.subarray(8 + n),
+  ]);
+  await page.goto("/");
+  await upload(page, file);
+  await expect(button(page, "Play")).toBeEnabled();
+  const timing = () => page.getByText("Track timing", { exact: true }).click();
+  const files = () => page.getByText(/Individual files/).click();
+  const microphone = page.getByLabel(/Microphone \d+ · Microphone/);
+  await timing();
+  await files();
+  await expect(microphone).toHaveValue("300");
+  await page.getByLabel("Playhead", { exact: true }).fill("1.2");
+  await expect
+    .poll(() =>
+      page
+        .getByLabel("Video preview")
+        .evaluate(
+          (canvas) =>
+            canvas.getContext("2d").getImageData(286, 153, 1, 1).data[0],
+        ),
+    )
+    .toBeGreaterThan(140);
+  const expectPeaks = async (expected) => {
+    const wav = await download(page, "WAV");
+    const peaks = [];
+    for (let i = 44; i < wav.length; i += 4)
+      if (Math.abs(wav.readInt16LE(i)) > 10000) peaks.push((i - 44) / 4);
+    expect(peaks).toEqual(expected.map((t) => Math.round(t * 44100)));
+  };
+  await expectPeaks([0.55, 1.25]);
+  await click(page, "Export");
+  await expect(page.locator(".precise .plan")).not.toContainText("Checking");
+  if (await button(page, "Precise MP4").isEnabled()) {
+    const file = page.waitForEvent("download");
+    await click(page, "Precise MP4");
+    verifyPulses(await (await file).path(), [0.55, 1.25]);
+    await click(page, "Dismiss");
+  } else await click(page, "Close");
+  await click(page, "Edit history");
+  await expect(button(page, "Restore Draft")).toBeVisible();
+  confirm(page);
+  await click(page, "Restore Draft (2)");
+  await expect(microphone).toHaveValue("10000");
+  await expectPeaks([]);
+  await click(page, "Undo");
+  await expect(microphone).toHaveValue("300");
+  await microphone.fill("0");
+  await microphone.press("Enter");
+  await expectPeaks([0.25, 1.25]);
+  await saved(page);
+  const archive = await download(page, "Editable project");
+  const copy = JSON.parse(
+    archive.subarray(8, 8 + archive.readUInt32BE(4)).toString(),
+  );
+  expect(copy.edit.offsets).toBeUndefined();
+  expect(
+    copy.versions[1].edit.layout.mix.sourceOffsets[copy.sources[2].id],
+  ).toBe(10000);
+  await click(page, "Back to library");
+  await upload(page, { ...file, buffer: archive });
+  await expect(button(page, "Play")).toBeEnabled();
+  await expectPeaks([0.25, 1.25]);
+});

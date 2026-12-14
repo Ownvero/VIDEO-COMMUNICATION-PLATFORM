@@ -1,7 +1,8 @@
 import { RelinkPanel } from "./relinkPanel.tsx";
 import { resolveSources } from "./relink.ts";
 import { silenceReader } from "./analyze.ts";
-import { roles, maximumDelay } from "./trackTime.ts";
+import { TrackTiming } from "./trackTiming.tsx";
+import { upgradeEdit } from "./legacyProject.ts";
 import { Versions } from "./versionsPanel.tsx";
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
@@ -360,56 +361,14 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             <>
               <hr />
               <strong>Linked tracks</strong>
-              <details>
-                <summary>Track timing</summary>
-                <div className="stack tight">
-                  <small>
-                    Positive values delay a track. Negative values bring it
-                    forward. Review every cut after adjusting sync.
-                  </small>
-                  {roles.map(
-                    (key, i) =>
-                      p.sources.some((s) => s.tracks?.[key]) && (
-                        <label key={key}>
-                          {["Microphone", "Shared audio", "Camera"][i]} offset
-                          (ms)
-                          <input
-                            type="number"
-                            min={-maximumDelay}
-                            max={maximumDelay}
-                            step={1}
-                            key={l.mix?.offsets?.[key] ?? 0}
-                            defaultValue={l.mix?.offsets?.[key] ?? 0}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") e.currentTarget.blur();
-                            }}
-                            onBlur={(e) => {
-                              const v = Math.max(
-                                -maximumDelay,
-                                Math.min(
-                                  maximumDelay,
-                                  Math.round(+e.target.value),
-                                ),
-                              );
-                              e.target.value = String(v);
-                              if (v === (l.mix?.offsets?.[key] ?? 0)) return;
-                              setAnalysis(undefined);
-                              layout({
-                                mix: {
-                                  ...(l.mix ?? defaultMix),
-                                  offsets: { ...l.mix?.offsets, [key]: v },
-                                },
-                              });
-                            }}
-                          />
-                        </label>
-                      ),
-                  )}
-                  <small>
-                    Enter up to ±{maximumDelay} ms. Press Enter to apply.
-                  </small>
-                </div>
-              </details>
+              <TrackTiming
+                sources={p.sources}
+                mix={l.mix}
+                apply={(mix) => {
+                  setAnalysis(undefined);
+                  layout({ mix });
+                }}
+              />
               {(["mic", "system"] as const).map(
                 (key) =>
                   p.sources.some((s) => s.tracks?.[key]) && (
@@ -928,9 +887,11 @@ export function Studio({
   const [width, height] = dimensions(p.sources[0], edit, 1080);
   const source = (id: string) => p.sources.find((s) => s.id === id)!;
   useEffect(() => {
-    void get<Edit[]>("history", p.id).then((h) => {
-      if (h) past(h);
-    });
+    void get<Edit[]>("history", p.id)
+      .then((h) => {
+        if (h) past(h.map((edit) => upgradeEdit(edit, stored.sources)));
+      })
+      .catch((e) => warn(errorText(e)));
   }, []);
   useEffect(() => {
     const scope = new AbortController();

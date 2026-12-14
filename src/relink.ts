@@ -1,5 +1,5 @@
 import type { Edit, Project, Source } from "./contracts.ts";
-import { roles } from "./trackTime.ts";
+import { remapTiming, roles } from "./trackTime.ts";
 
 // Every cut keeps stable source IDs. Replacing a linked microphone or
 // camera changes only this cut's binding, leaving the parent video intact.
@@ -78,6 +78,7 @@ export function relink(
     const edit = (e: Edit): Edit => ({
       ...e,
       clips: clips(e),
+      layout: remapTiming(e.layout, ids),
       trackOverrides: e.trackOverrides?.map(({ from, to }) => ({
         from: replace(from),
         to: replace(to),
@@ -107,6 +108,7 @@ export function relink(
   const edit = {
     ...p.edit,
     clips: clips(p.edit),
+    layout: remapTiming(p.edit.layout, new Map([[id, next.id]])),
     trackOverrides: Array.from(overrides, ([from, to]) => ({ from, to })),
   };
   return {

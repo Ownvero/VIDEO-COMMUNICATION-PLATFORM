@@ -204,7 +204,7 @@ export function Timeline({
     return {
       path: paths[role ? s.tracks![role]! : s.id],
       trackDuration: role ? get(s.tracks![role]!).duration : s.duration,
-      trackDelay: role ? delay(edit.layout.mix, role) : 0,
+      trackDelay: role ? delay(edit.layout.mix, role, s.tracks![role]) : 0,
     };
   }
   const visible = [...new Set(clips.map((c) => c.source))].sort().join(",");

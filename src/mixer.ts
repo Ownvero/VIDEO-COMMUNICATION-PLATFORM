@@ -27,7 +27,7 @@ export function audioInputs(p: Project, src: Source) {
         ] as const
       ).flatMap(([role, gain]) => {
         const s = p.sources.find((s) => s.id === src.tracks![role]);
-        return s ? [{ source: s, gain, delay: delay(mix, role) }] : [];
+        return s ? [{ source: s, gain, delay: delay(mix, role, s.id) }] : [];
       })
     : [{ source: src, gain: 1, delay: 0 }];
 }

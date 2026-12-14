@@ -441,6 +441,7 @@ export async function openPainter(
             "camera",
             target,
             p.sources.find((s) => s.id === camera)!.duration,
+            camera,
           )
         : undefined;
       const layer =
