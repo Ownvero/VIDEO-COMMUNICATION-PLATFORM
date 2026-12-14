@@ -1,13 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -254,5 +257,177 @@ test(
     );
     mode("ok");
     assert.equal((await call(tone())).status, 200);
+  },
+);
+
+// Named models come from a pinned list and are hashed before each use. A
+// deterministic CLI stands in for whisper-cli and writes -ojf style output.
+test(
+  "Installed models are chosen by name and constrain the spoken language",
+  fixture,
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "ownvero-model-choice-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const models = join(dir, "data", "models");
+    mkdirSync(models, { recursive: true });
+    const weights = { tiny: "multilingual", "tiny.en": "english" };
+    const list = {};
+    for (const [name, text] of Object.entries(weights)) {
+      writeFileSync(join(models, "ggml-" + name + ".bin"), text);
+      list[name] = {
+        bytes: text.length,
+        sha256: createHash("sha256").update(text).digest("hex"),
+        multilingual: !name.endsWith(".en"),
+      };
+    }
+    list.base = { ...list.tiny, sha256: "0".repeat(64) };
+    const cli = join(dir, "fake-whisper.mjs"),
+      marker = join(dir, "arguments.json");
+    writeFileSync(
+      cli,
+      `#!${process.execPath}
+import { readFileSync, writeFileSync } from "node:fs";
+const arg=(name)=>process.argv[process.argv.indexOf(name)+1];
+const language=arg("-l"), prefix=arg("-of");
+writeFileSync(${JSON.stringify(marker)},JSON.stringify({language,model:readFileSync(arg("-m"),"utf8"),full:process.argv.includes("-ojf")}));
+writeFileSync(prefix+".srt","1\\n00:00:00,000 --> 00:00:00,400\\nHallo\\n");
+const token=(text,from,to,p)=>({text,offsets:{from,to},p});
+writeFileSync(prefix+".json",JSON.stringify({result:{language:language==="auto"?"de":language},transcription:[{offsets:{from:0,to:400},text:" Hallo Welt",tokens:[token("[_BEG_]",0,0,0.9),token(" Hallo",0,200,0.9),token(" Welt",200,400,0.3)]}]}));
+`,
+      { mode: 0o700 },
+    );
+    const handler = (env, options = {}) =>
+      localTranscription(
+        { host: "127.0.0.1", data: join(dir, "data"), ...options },
+        { OWNVERO_WHISPER_CLI: cli, ...env },
+        list,
+      );
+    let current = handler({});
+    const server = createServer(async (req, res) => {
+      const reply = (value, status = 200) => {
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      const body = async () => {
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        return Buffer.concat(parts);
+      };
+      try {
+        reply(
+          await current(
+            req,
+            res,
+            body,
+            () => true,
+            async () => JSON.parse(await body()),
+          ),
+        );
+      } catch (error) {
+        reply({ error: error.message }, error.status ?? 500);
+      }
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => server.close());
+    const base = "http://127.0.0.1:" + server.address().port;
+    const call = (headers) =>
+      fetch(base + "/api/transcription", {
+        method: headers ? "POST" : "GET",
+        headers: { Origin: base, "Content-Type": "audio/wav", ...headers },
+        body: headers ? tone() : undefined,
+      });
+    assert.deepEqual(await (await call()).json(), {
+      available: true,
+      language: "auto",
+      model: "tiny",
+      models: [
+        { name: "tiny", multilingual: true },
+        { name: "tiny.en", multilingual: false },
+      ],
+    });
+    const used = () => JSON.parse(readFileSync(marker, "utf8"));
+    const german = await call({ "X-Ownvero-Language": "de" });
+    assert.equal(german.status, 200);
+    const result = await german.json();
+    assert.deepEqual(used(), {
+      language: "de",
+      model: "multilingual",
+      full: true,
+    });
+    assert.equal(result.language, "de");
+    assert.match(result.captions, /Hallo/);
+    assert.deepEqual(result.cues, [
+      {
+        start: 0,
+        end: 0.4,
+        text: "Hallo Welt",
+        confidence: 0.6,
+        words: [
+          { start: 0, end: 0.2, text: "Hallo", confidence: 0.9 },
+          { start: 0.2, end: 0.4, text: "Welt", confidence: 0.3 },
+        ],
+      },
+    ]);
+    const detected = await call({ "X-Ownvero-Language": "auto" });
+    assert.equal((await detected.json()).language, "de");
+    assert.equal(used().language, "auto");
+    // English-only weights always receive "en" and refuse other languages.
+    for (const language of ["auto", "en"]) {
+      const english = await call({
+        "X-Ownvero-Model": "tiny.en",
+        "X-Ownvero-Language": language,
+      });
+      assert.equal(english.status, 200);
+      assert.deepEqual(used(), {
+        language: "en",
+        model: "english",
+        full: true,
+      });
+    }
+    for (const headers of [
+      { "X-Ownvero-Model": "tiny.en", "X-Ownvero-Language": "de" },
+      { "X-Ownvero-Model": "../tiny" },
+      { "X-Ownvero-Model": "/etc/passwd" },
+      { "X-Ownvero-Model": "configured" },
+      { "X-Ownvero-Model": "large" },
+    ])
+      assert.equal((await call(headers)).status, 400, JSON.stringify(headers));
+    // Listed but unverified weights cannot be used.
+    assert.equal((await call({ "X-Ownvero-Model": "base" })).status, 409);
+    await delay(20); // let the modification time advance past the cache entry
+    writeFileSync(join(models, "ggml-tiny.bin"), "multilinguaL");
+    assert.equal((await call({ "X-Ownvero-Model": "tiny" })).status, 409);
+    assert.deepEqual((await (await call()).json()).models, [
+      { name: "tiny.en", multilingual: false },
+    ]);
+    await delay(20);
+    writeFileSync(join(models, "ggml-tiny.bin"), "multilingual");
+    // An instance-wide language still applies to every model.
+    current = handler({ OWNVERO_WHISPER_LANGUAGE: "en" });
+    assert.equal(
+      (await call({ "X-Ownvero-Model": "tiny", "X-Ownvero-Language": "fr" }))
+        .status,
+      400,
+    );
+    assert.equal(
+      (await call({ "X-Ownvero-Model": "tiny", "X-Ownvero-Language": "en" }))
+        .status,
+      200,
+    );
+    // A configured path stays available beside installed names.
+    const configured = join(dir, "custom.bin");
+    writeFileSync(configured, "custom");
+    current = handler({ OWNVERO_WHISPER_MODEL: configured });
+    assert.equal((await (await call()).json()).model, "configured");
+    assert.equal((await call({})).status, 200);
+    assert.equal(used().model, "custom");
+    // Model management shares the loopback-only boundary.
+    current = handler({}, { publicOrigin: "https://example.org" });
+    for (const path of ["/api/transcription", "/api/transcription/models"])
+      assert.equal(
+        (await fetch(base + path, { headers: { Origin: base } })).status,
+        403,
+      );
   },
 );
