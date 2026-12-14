@@ -8,6 +8,7 @@ import {
   locate,
   focusAt,
   fadeGain,
+  trackOffset,
 } from "./model.ts";
 import type { Project, Source, Edit } from "./contracts.ts";
 import { event, media, playable, seek } from "./store.ts";
@@ -34,9 +35,19 @@ const group = (v: Player) => [
   v,
   ...Object.values(v.layers ?? {}).filter((x): x is HTMLVideoElement => !!x),
 ];
-async function position(v: Player, t: number) {
+// Where a linked layer should be when its main recording is at t, or
+// undefined while a track offset places it outside its file.
+function layerTime(x: HTMLVideoElement, t: number, edit: Edit) {
+  const at = t - trackOffset(edit, x.dataset.source);
+  return at < 0 || at >= x.duration ? undefined : at;
+}
+async function position(v: Player, t: number, edit: Edit) {
   await Promise.all(
-    group(v).map((x) => seek(x, Math.min(t, Math.max(0, x.duration - 0.001)))),
+    group(v).map((x) => {
+      const at = x === v ? t : layerTime(x, t, edit);
+      x.dataset.out = at === undefined ? "1" : "";
+      return seek(x, Math.min(at ?? 0, Math.max(0, x.duration - 0.001)));
+    }),
   );
 }
 export async function load(sources: Source[], signal: AbortSignal) {
@@ -55,6 +66,7 @@ export async function load(sources: Source[], signal: AbortSignal) {
       signal.throwIfAborted();
       const v = document.createElement("video");
       deck.set(s.id, v);
+      v.dataset.source = s.id;
       v.playsInline = true;
       v.preload = "auto";
       v.src = URL.createObjectURL(b);
@@ -131,7 +143,12 @@ export function draw(
     ctx.drawImage(v, dx, dy, dw, dh);
     const cam = v.layers?.camera,
       mix = l.mix ?? defaultMix;
-    if (cam?.videoWidth && cam.readyState >= 2 && mix.size > 0) {
+    if (
+      cam?.videoWidth &&
+      cam.readyState >= 2 &&
+      cam.dataset?.out !== "1" &&
+      mix.size > 0
+    ) {
       const d = (Math.min(sw, sh) * mix.size) / 100,
         left = x + ((sw - d) * mix.x) / 100,
         top = y + ((sh - d) * mix.y) / 100;
@@ -231,7 +248,11 @@ export async function paint(
 ) {
   const { clip, at } = locate(edit.clips, t),
     v = deck.get(clip.source)!;
-  await position(v, Math.max(clip.start, Math.min(at, clip.end - 0.01)));
+  await position(
+    v,
+    Math.max(clip.start, Math.min(at, clip.end - 0.01)),
+    edit,
+  );
   signal.throwIfAborted();
   draw(ctx, v, edit, t);
 }
@@ -274,13 +295,15 @@ export async function play(
       };
       const mix = edit.layout.mix ?? defaultMix;
       setGain(Math.max(base, start));
-      await position(v, c.start + Math.max(0, start - base));
+      await position(v, c.start + Math.max(0, start - base), edit);
       signal.throwIfAborted();
       draw(ctx, v, edit, Math.max(start, base));
       if (rec?.state === "inactive") rec.start(1000);
       else if (rec?.state === "paused") rec.resume();
       const layers = group(v);
-      await Promise.all(layers.map((x) => x.play()));
+      await Promise.all(
+        layers.filter((x) => x.dataset.out !== "1").map((x) => x.play()),
+      );
       await new Promise<void>((resolve, reject) => {
         let raf = 0,
           last = performance.now(),
@@ -307,14 +330,17 @@ export async function play(
             return finish();
           }
           for (const x of layers) {
-            if (
-              x !== v &&
-              !x.ended &&
-              !x.seeking &&
-              at < x.duration &&
-              Math.abs(at - x.currentTime) > 0.12
-            )
-              x.currentTime = at;
+            if (x === v || x.seeking) continue;
+            const want = layerTime(x, at, edit);
+            if (want === undefined) {
+              // Offset places this track outside its file here.
+              x.dataset.out = "1";
+              if (!x.paused) x.pause();
+              continue;
+            }
+            x.dataset.out = "";
+            if (Math.abs(want - x.currentTime) > 0.12) x.currentTime = want;
+            if (x.paused && !x.ended) void x.play().catch(() => {});
           }
           const t = base + at - c.start;
           if (edit.layout.fade) setGain(t);

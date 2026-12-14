@@ -3,7 +3,7 @@
 // WAV semantics: linked microphone and system tracks with their mix gains,
 // otherwise the clip's own audio, then master gain and edge fades.
 import type { Project, Source } from "./contracts.ts";
-import { defaultMix, duration, fadeGain } from "./model.ts";
+import { defaultMix, duration, fadeGain, trackOffset } from "./model.ts";
 import { openReader, type PcmReader } from "./pcm.ts";
 
 export type Processor = (channels: Float32Array[], at: number) => void;
@@ -12,7 +12,8 @@ type Span = {
   from: number; // timeline samples, inclusive
   to: number; // exclusive
   skip: number; // source sample index = timeline index + skip
-  inputs: { source: Source; gain: number }[];
+  // shift: seconds the input is delayed against the timeline (track offset)
+  inputs: { source: Source; gain: number; shift: number }[];
 };
 
 export function audioInputs(p: Project, src: Source) {
@@ -25,9 +26,9 @@ export function audioInputs(p: Project, src: Source) {
         ] as const
       ).flatMap(([role, gain]) => {
         const s = p.sources.find((s) => s.id === src.tracks![role]);
-        return s ? [{ source: s, gain }] : [];
+        return s ? [{ source: s, gain, shift: trackOffset(p.edit, s.id) }] : [];
       })
-    : [{ source: src, gain: 1 }];
+    : [{ source: src, gain: 1, shift: 0 }];
 }
 
 export function spans(p: Project, rate: number): Span[] {
@@ -127,12 +128,19 @@ export function mixer(
       for (const span of active) {
         const from = Math.max(span.from, at),
           to = Math.min(span.to, at + count);
-        for (const { source, gain } of span.inputs) {
+        for (const { source, gain, shift } of span.inputs) {
+          // A delayed track starts later: read earlier source positions and
+          // leave silence where the shifted window falls outside the file.
+          const want = from + span.skip - Math.round(shift * rate);
+          const first = Math.max(want, 0);
+          const last = Math.min(
+            want + to - from,
+            shift ? Math.ceil(source.duration * rate) : Infinity,
+          );
+          if (last <= first) continue;
           let pcm: Float32Array[];
           try {
-            pcm = await (
-              await reader(source)
-            ).read(from + span.skip, to - from);
+            pcm = await (await reader(source)).read(first, last - first);
           } catch (e) {
             throw Error(
               "Cannot decode audio from " +
@@ -142,10 +150,11 @@ export function mixer(
             );
           }
           const g = gain * p.edit.layout.gain;
+          const lead = from - at + first - want;
           for (let c = 0; c < 2; c++) {
             const o = out[c],
               data = pcm[c];
-            for (let i = 0; i < to - from; i++) o[from - at + i] += data[i] * g;
+            for (let i = 0; i < last - first; i++) o[lead + i] += data[i] * g;
           }
         }
       }

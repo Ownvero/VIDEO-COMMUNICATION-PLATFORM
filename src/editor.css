@@ -443,3 +443,38 @@
   padding-left: 18px;
   font-size: 12px;
 }
+/* File picker styled like the asset text buttons. */
+.asset label.relink {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+.asset label.relink:hover {
+  text-decoration: underline;
+}
+.asset label.relink:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.versionList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.versionList li {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line, #8883);
+}
+.versionList li > div:first-child {
+  display: grid;
+}
+.versionList small {
+  color: var(--sub);
+}

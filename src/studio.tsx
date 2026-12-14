@@ -5,6 +5,7 @@ import { PreciseExport, rememberedSound } from "./exportJobs.tsx";
 import { nativeExport } from "./nativeExport.ts";
 import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
+import { Versions } from "./versions.tsx";
 import { Looks, Draw, type Tool } from "./canvasTools.tsx";
 import "./editor.css";
 import { useState, useEffect, useRef } from "react";
@@ -37,6 +38,7 @@ import {
   Check,
   SquareDashed,
   FolderOpen,
+  RefreshCw,
 } from "lucide-react";
 import type { Project, Edit, Source, Layout, Cue, Focus } from "./contracts.ts";
 import {
@@ -57,6 +59,8 @@ import {
   focusAt,
   quietSpans,
   excerpts,
+  trackOffset,
+  setOffset,
 } from "./model.ts";
 import { Publish } from "./share.tsx";
 import {
@@ -76,6 +80,7 @@ import {
   download,
   pack,
   playable,
+  relink,
 } from "./store.ts";
 import { mimeFor } from "./capture.ts";
 import {
@@ -258,7 +263,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
   return (
     <aside className="inspector stack">
       <div className="tabs">
-        {["Canvas", "Captions", "Notes"].map((n) => (
+        {["Canvas", "Captions", "Notes", "Versions"].map((n) => (
           <button aria-pressed={n === tab} onClick={() => select(n)} key={n}>
             {n}
           </button>
@@ -412,6 +417,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                   </label>
                 </>
               )}
+              <TrackTiming p={p} part={part.source} change={change} />
             </>
           )}
           <Slider
@@ -714,6 +720,8 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             );
           })}
         </>
+      ) : tab === "Versions" ? (
+        <Versions p={p} change={change} update={update} />
       ) : (
         <>
           <label>
@@ -1190,6 +1198,30 @@ export function Studio({
                 <Plus />
                 Insert after clip
               </button>
+              <label className="text relink">
+                <RefreshCw />
+                Replace media file
+                <input
+                  type="file"
+                  hidden
+                  aria-label={"Replace media file for " + s.name}
+                  accept={s.width ? "video/*" : "audio/*,video/*"}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    pause();
+                    loading(true);
+                    run(async () => {
+                      try {
+                        update({ sources: await relink(p, s.id, f) });
+                      } finally {
+                        loading(false);
+                      }
+                    });
+                  }}
+                />
+              </label>
               <button
                 className="text"
                 onClick={() =>
@@ -1510,5 +1542,50 @@ export function Studio({
       {panel === "Export" && <Export p={p} close={() => show("")} />}
       {panel === "Share" && <Publish p={p} close={() => show("")} />}
     </div>
+  );
+}
+
+// Delay or advance linked camera, microphone and shared-audio tracks against
+// the main recording of the selected clip. Stored in the edit; files are
+// unchanged. The slider covers common drift; the stored limit is ±10 s.
+function TrackTiming({
+  p,
+  part,
+  change,
+}: {
+  p: Project;
+  part: string;
+  change: (e: Edit) => void;
+}) {
+  const tracks = p.sources.find((s) => s.id === part)?.tracks;
+  if (!tracks) return null;
+  const names = {
+    camera: "Camera timing",
+    mic: "Microphone timing",
+    system: "Shared audio timing",
+  } as const;
+  return (
+    <>
+      {(["camera", "mic", "system"] as const).map((key) => {
+        const track = tracks[key];
+        if (!track) return null;
+        return (
+          <Slider
+            key={key}
+            name={names[key]}
+            value={Math.round(trackOffset(p.edit, track) * 1000)}
+            min={-2000}
+            max={2000}
+            step={10}
+            suffix=" ms"
+            change={(v) => change(setOffset(p.edit, track, v / 1000))}
+          />
+        );
+      })}
+      <small>
+        Positive values play a track later. Applies to preview and every
+        export.
+      </small>
+    </>
   );
 }

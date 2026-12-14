@@ -7,7 +7,7 @@
 // decoded again before it is reported as complete.
 import type { Project } from "./contracts.ts";
 import { dimensions, draw, load, paint, type Frame } from "./render.ts";
-import { bytes as size, duration, locate } from "./model.ts";
+import { bytes as size, duration, locate, trackOffset } from "./model.ts";
 import { FrameReader } from "./frames.ts";
 import { media } from "./store.ts";
 import { MovieWriter } from "./movie.ts";
@@ -542,7 +542,16 @@ export async function exportMovie(
       const main = await readers.get(clip.source)!.at(target);
       const camera = p.sources.find((s) => s.id === clip.source)?.tracks
         ?.camera;
-      const layer = camera ? await readers.get(camera)!.at(target) : undefined;
+      // A track offset can place the camera outside its file: no overlay.
+      const cameraAt = camera
+        ? target - trackOffset(p.edit, camera)
+        : -1;
+      const cameraEnd =
+        p.sources.find((s) => s.id === camera)?.duration ?? 0;
+      const layer =
+        camera && cameraAt >= 0 && cameraAt < cameraEnd
+          ? await readers.get(camera)!.at(cameraAt)
+          : undefined;
       const frame = main
         ? Object.assign(main, {
             layers: { camera: layer as unknown as HTMLVideoElement },

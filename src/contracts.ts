@@ -58,7 +58,14 @@ export type Edit = {
   layout: Layout;
   cues: Cue[];
   chapters?: Chapter[];
+  // Seconds a linked camera, microphone or shared-audio track is delayed
+  // against its main recording, keyed by the track's source id. Positive
+  // values play the track later. Media files are never changed.
+  offsets?: Record<string, number>;
 };
+// A named snapshot of the edit. Snapshots reference the project's sources
+// and never copy media.
+export type Version = { id: string; name: string; created: number; edit: Edit };
 export type Source = {
   tracks?: Tracks;
   id: string;
@@ -85,6 +92,7 @@ export type Project = {
   favorite: boolean;
   trashed: boolean;
   notes: string;
+  versions?: Version[];
 };
 export type Publication = {
   title: string;

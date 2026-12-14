@@ -2,8 +2,16 @@ import { safeFileName } from "./filename.ts";
 import { nativeStudio } from "./runtime.ts";
 import { webkitSeek } from "./webkit.ts";
 import { withDuration } from "./webm.ts";
-import type { Project, Source } from "./contracts.ts";
-import { id, project, defaults, duration, validChapters } from "./model.ts";
+import type { Edit, Project, Source } from "./contracts.ts";
+import {
+  id,
+  project,
+  defaults,
+  duration,
+  validChapters,
+  validOffsets,
+  maxVersions,
+} from "./model.ts";
 
 const tables = [
   "projects",
@@ -206,20 +214,13 @@ export async function pack(p: Project) {
     { type: "application/octet-stream" },
   );
 }
-export async function unpack(file: File) {
-  const size = new DataView(await file.slice(0, 8).arrayBuffer());
-  const n = size.getUint32(4);
-  if (size.getUint32(0) !== 0x4f565231 || n > 8e6)
-    throw Error("Invalid project header");
-  const p: Project = JSON.parse(await file.slice(8, 8 + n).text());
-  const l = p.edit.layout;
-  if (
-    p.version !== 1 ||
-    !p.sources.length ||
-    p.sources.length > 100 ||
-    !p.edit.clips.length ||
-    p.edit.clips.length > 10000 ||
-    ![p.title, p.notes, ...p.tags, l.title, l.background].every(
+// Layout, captions and chapters of an imported edit. Clips are checked
+// against the imported sources separately.
+function validEdit(e: Edit) {
+  const l = e.layout;
+  if (!l || typeof l !== "object" || !Array.isArray(e.clips)) return false;
+  return !(
+    ![l.title, l.background].every(
       (x) => typeof x === "string",
     ) ||
     ![l.gain, l.padding, l.radius, l.ratio].every(
@@ -228,8 +229,8 @@ export async function unpack(file: File) {
     l.gain > 1 ||
     (l.fade !== undefined &&
       (!Number.isFinite(l.fade) || l.fade < 0 || l.fade > 2)) ||
-    (p.edit.chapters !== undefined &&
-      !validChapters(p.edit.chapters, duration(p.edit.clips))) ||
+    (e.chapters !== undefined &&
+      !validChapters(e.chapters, duration(e.clips))) ||
     (l.mix !== undefined &&
       (!l.mix ||
         ![l.mix.x, l.mix.y, l.mix.size].every(
@@ -239,7 +240,6 @@ export async function unpack(file: File) {
           (v) => Number.isFinite(v) && v >= 0 && v <= 1,
         ) ||
         typeof l.mix.square !== "boolean")) ||
-    !Array.isArray(p.tags) ||
     typeof l.captions !== "boolean" ||
     l.padding > 35 ||
     l.radius > 100 ||
@@ -260,13 +260,45 @@ export async function unpack(file: File) {
           (x) => Number.isFinite(x) && x >= 0 && x <= 1,
         ),
     ) ||
-    !Array.isArray(p.edit.cues) ||
-    p.edit.cues.some(
+    !Array.isArray(e.cues) ||
+    e.cues.some(
       (c) =>
         !Number.isFinite(c.start) ||
         !Number.isFinite(c.end) ||
         typeof c.text !== "string",
     )
+  );
+}
+export async function unpack(file: File) {
+  const size = new DataView(await file.slice(0, 8).arrayBuffer());
+  const n = size.getUint32(4);
+  if (size.getUint32(0) !== 0x4f565231 || n > 8e6)
+    throw Error("Invalid project header");
+  const p: Project = JSON.parse(await file.slice(8, 8 + n).text());
+  if (
+    p.version !== 1 ||
+    !Array.isArray(p.sources) ||
+    !p.sources.length ||
+    p.sources.length > 100 ||
+    !p.edit?.clips?.length ||
+    p.edit.clips.length > 10000 ||
+    ![p.title, p.notes, ...(Array.isArray(p.tags) ? p.tags : [0])].every(
+      (x) => typeof x === "string",
+    ) ||
+    !validEdit(p.edit) ||
+    (p.versions !== undefined &&
+      (!Array.isArray(p.versions) ||
+        p.versions.length > maxVersions ||
+        p.versions.some(
+          (v) =>
+            !v ||
+            typeof v.name !== "string" ||
+            v.name.length > 80 ||
+            !Number.isFinite(v.created) ||
+            !v.edit?.clips?.length ||
+            v.edit.clips.length > 10000 ||
+            !validEdit(v.edit),
+        )))
   )
     throw Error("Invalid project data");
   const sources: Source[] = [];
@@ -305,55 +337,75 @@ export async function unpack(file: File) {
       }
       sources[i].tracks = links;
     }
-    const clips = p.edit.clips.map((c) => {
-      const s = sources[p.sources.findIndex((src) => src.id === c.source)];
-      if (
-        !s ||
-        !Number.isFinite(c.start) ||
-        !Number.isFinite(c.end) ||
-        c.start < 0 ||
-        c.end <= c.start ||
-        c.end > s.duration + 0.1
-      )
-        throw Error("Invalid clip");
-      if (
-        c.focus !== undefined &&
-        (!Array.isArray(c.focus) ||
-          c.focus.length > 1000 ||
-          c.focus.some(
-            (k, i) =>
-              ![k.at, k.x, k.y, k.scale].every(Number.isFinite) ||
-              k.at < 0 ||
-              k.x < 0 ||
-              k.x > 100 ||
-              k.y < 0 ||
-              k.y > 100 ||
-              k.scale < 1 ||
-              k.scale > 4 ||
-              (i > 0 && k.at <= c.focus![i - 1].at),
-          ))
-      )
-        throw Error("Invalid zoom keyframes");
+    const ids = new Map(p.sources.map((src, i) => [src.id, sources[i].id]));
+    const remap = (e: Edit): Edit => {
+      if (!validOffsets(e.offsets, new Set(ids.keys())))
+        throw Error("Invalid track offsets");
+      const clips = e.clips.map((c) => {
+        const s = sources[p.sources.findIndex((src) => src.id === c.source)];
+        if (
+          !s ||
+          !Number.isFinite(c.start) ||
+          !Number.isFinite(c.end) ||
+          c.start < 0 ||
+          c.end <= c.start ||
+          c.end > s.duration + 0.1
+        )
+          throw Error("Invalid clip");
+        if (
+          c.focus !== undefined &&
+          (!Array.isArray(c.focus) ||
+            c.focus.length > 1000 ||
+            c.focus.some(
+              (k, i) =>
+                ![k.at, k.x, k.y, k.scale].every(Number.isFinite) ||
+                k.at < 0 ||
+                k.x < 0 ||
+                k.x > 100 ||
+                k.y < 0 ||
+                k.y > 100 ||
+                k.scale < 1 ||
+                k.scale > 4 ||
+                (i > 0 && k.at <= c.focus![i - 1].at),
+            ))
+        )
+          throw Error("Invalid zoom keyframes");
+        return {
+          id: id(),
+          source: s.id,
+          start: c.start,
+          end: c.end,
+          focus: c.focus,
+        };
+      });
+      const offsets = e.offsets
+        ? Object.fromEntries(
+            Object.entries(e.offsets).map(([k, v]) => [ids.get(k)!, v]),
+          )
+        : undefined;
       return {
-        id: id(),
-        source: s.id,
-        start: c.start,
-        end: c.end,
-        focus: c.focus,
+        clips,
+        chapters: e.chapters,
+        cues: e.cues,
+        layout: { ...defaults, ...e.layout },
+        ...(offsets ? { offsets } : {}),
       };
-    });
+    };
+    const edit = remap(p.edit);
+    const versions = p.versions?.map((v) => ({
+      id: id(),
+      name: v.name,
+      created: v.created,
+      edit: remap(v.edit),
+    }));
     const copy = {
       ...project(sources[0]),
       title: p.title,
       notes: p.notes,
       tags: p.tags,
       sources,
-      edit: {
-        clips,
-        chapters: p.edit.chapters,
-        cues: p.edit.cues,
-        layout: { ...defaults, ...l },
-      },
+      edit,
+      ...(versions?.length ? { versions } : {}),
     };
     await save(copy);
     return copy;
@@ -380,4 +432,76 @@ export function saveEdit(p: Project, undo: Project["edit"][]) {
     for (const s of p.sources) t("pending").delete(s.id);
     return t("projects").put(p, p.id);
   });
+}
+
+// Replace a source's media with another file while keeping its id, so clips,
+// linked tracks, offsets and versions stay valid. Refused when the new file is
+// shorter than any clip or version needs, or swaps video for audio.
+export async function relink(p: Project, sourceId: string, file: File) {
+  const old = p.sources.find((s) => s.id === sourceId);
+  if (!old) throw Error("This source is no longer in the project.");
+  const probe: Source = {
+    ...old,
+    id: id(),
+    mime:
+      file.type ||
+      (/\.webm$/i.test(file.name)
+        ? "video/webm"
+        : /\.(m4a|mp3|wav)$/i.test(file.name)
+          ? "audio/" + file.name.split(".").pop()!.toLowerCase()
+          : "video/mp4"),
+    duration: 0,
+  };
+  try {
+    await inspect(file, probe);
+    const needed = Math.max(
+      0,
+      ...[p.edit, ...(p.versions ?? []).map((v) => v.edit)].flatMap((e) =>
+        e.clips.filter((c) => c.source === sourceId).map((c) => c.end),
+      ),
+    );
+    if (probe.duration + 0.1 < needed)
+      throw Error(
+        "This file is " +
+          probe.duration.toFixed(2) +
+          " s long, but the edit uses this source up to " +
+          needed.toFixed(2) +
+          " s. Choose the full recording.",
+      );
+    if (!!probe.width !== !!old.width)
+      throw Error(
+        old.width
+          ? "This source needs a file with video."
+          : "This source is an audio track. Choose an audio file.",
+      );
+    const poster = await get<string>("posters", probe.id);
+    const next: Source = {
+      ...old,
+      name: file.name.replace(/\.[^.]*$/, "") || old.name,
+      mime: probe.mime,
+      width: probe.width,
+      height: probe.height,
+      duration: probe.duration,
+      bytes: file.size,
+      chunks: 1,
+    };
+    await transaction(["chunks", "posters", "projects", "pending"], true, (t) => {
+      t("chunks").delete(range(sourceId));
+      t("chunks").add(file, [sourceId, 0]);
+      t("pending").delete(sourceId);
+      if (poster) t("posters").put(poster, sourceId);
+      else t("posters").delete(sourceId);
+      return t("projects").put(
+        {
+          ...p,
+          updated: Date.now(),
+          sources: p.sources.map((s) => (s.id === sourceId ? next : s)),
+        },
+        p.id,
+      );
+    });
+    return p.sources.map((s) => (s.id === sourceId ? next : s));
+  } finally {
+    await remove("posters", probe.id).catch(() => {});
+  }
 }

@@ -6,6 +6,7 @@ import type {
   Project,
   Cue,
   Chapter,
+  Version,
 } from "./contracts.ts";
 export const id = () => crypto.randomUUID();
 export const fmt = (seconds: number, precise = false) => {
@@ -358,4 +359,57 @@ export function validChapters(rows: unknown, total: number): rows is Chapter[] {
           (typeof r.detail === "string" && r.detail.length <= 1500)),
     )
   );
+}
+
+// Linked track timing. Offsets are limited so a mistaken value cannot push a
+// track out of the recording entirely.
+export const maxOffset = 10;
+export function trackOffset(edit: Edit, id: string | undefined) {
+  const v = id ? edit.offsets?.[id] : undefined;
+  return typeof v === "number" && Number.isFinite(v)
+    ? Math.max(-maxOffset, Math.min(maxOffset, v))
+    : 0;
+}
+export function setOffset(edit: Edit, id: string, seconds: number): Edit {
+  const offsets = { ...edit.offsets };
+  const v = Math.round(Math.max(-maxOffset, Math.min(maxOffset, seconds)) * 1000) / 1000;
+  if (v) offsets[id] = v;
+  else delete offsets[id];
+  const { offsets: _, ...rest } = edit;
+  return Object.keys(offsets).length ? { ...rest, offsets } : rest;
+}
+export function validOffsets(o: unknown, ids: Set<string>) {
+  return (
+    o === undefined ||
+    (!!o &&
+      typeof o === "object" &&
+      !Array.isArray(o) &&
+      Object.entries(o).every(
+        ([k, v]) =>
+          ids.has(k) &&
+          typeof v === "number" &&
+          Number.isFinite(v) &&
+          Math.abs(v) <= maxOffset,
+      ))
+  );
+}
+
+// Named versions. The newest are kept when the limit is reached.
+export const maxVersions = 50;
+export function addVersion(
+  versions: Version[] | undefined,
+  name: string,
+  edit: Edit,
+  now = Date.now(),
+): Version[] {
+  const label = name.replace(/\s+/g, " ").trim().slice(0, 80) || "Version";
+  return [
+    ...(versions ?? []),
+    { id: id(), name: label, created: now, edit: structuredClone(edit) },
+  ].slice(-maxVersions);
+}
+// A version can be restored only while every clip's source still exists.
+export function restorable(v: Version, sources: Source[]) {
+  const ids = new Set(sources.map((s) => s.id));
+  return v.edit.clips.length > 0 && v.edit.clips.every((c) => ids.has(c.source));
 }
