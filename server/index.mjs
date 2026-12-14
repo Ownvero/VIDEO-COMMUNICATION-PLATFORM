@@ -182,12 +182,19 @@ async function request(req, res, auth, store, releases, speech) {
   if (read && player) return embed(req, res, await store.find(player[1]));
   if (read && !path.startsWith("/api/")) return asset(req, res, path);
   const user = auth.user(req);
-  const requireUser = () => check(user, 401, "Enter the publishing key.");
+  const requirePublisher = () => {
+    check(user, 401, "Enter the publishing key.");
+    check(
+      user.role === "owner" || user.role === "publisher",
+      403,
+      "A publishing key is required for this action.",
+    );
+  };
   if (
     path === "/api/transcription" &&
     (method === "GET" || method === "POST")
   ) {
-    requireUser();
+    requirePublisher();
     if (method === "POST") auth.rateLimit(req, "transcription", 12);
     return json(res, await speech(req, res, bytes, () => auth.user(req)));
   }
@@ -210,11 +217,11 @@ async function request(req, res, auth, store, releases, speech) {
     }
   }
   if (method === "GET" && path === "/api/audit") {
-    requireUser();
+    requirePublisher();
     return json(res, await store.history(user));
   }
   if (method === "POST" && path === "/api/uploads") {
-    requireUser();
+    requirePublisher();
     auth.rateLimit(req, "create", 60);
     const body = await input(req, 2 * 1024 * 1024);
     return json(
@@ -224,7 +231,7 @@ async function request(req, res, auth, store, releases, speech) {
   }
   const upload = /^\/api\/uploads\/([\w-]{32})(\/complete)?$/.exec(path);
   if (upload) {
-    requireUser();
+    requirePublisher();
     const [, id, finish] = upload;
     if (finish && method === "POST")
       return json(res, await store.complete(user, id));
@@ -247,7 +254,7 @@ async function request(req, res, auth, store, releases, speech) {
     }
   }
   if (method === "GET" && path === "/api/shares") {
-    requireUser();
+    requirePublisher();
     return json(res, await store.list(user));
   }
   if (
@@ -265,11 +272,11 @@ async function request(req, res, auth, store, releases, speech) {
   check(share, ...absent);
   const [, token, target, comment] = share;
   if (method === "GET" && target === "decision" && !comment) {
-    requireUser();
+    requirePublisher();
     return json(res, await history(store, user, await store.find(token)));
   }
   if (method === "PATCH" && !target) {
-    requireUser();
+    requirePublisher();
     auth.rateLimit(req, "manage", 60);
     const body = await input(req, 64 * 1024);
     return json(
@@ -278,7 +285,7 @@ async function request(req, res, auth, store, releases, speech) {
     );
   }
   if (method === "DELETE" && !target) {
-    requireUser();
+    requirePublisher();
     const row = await store.find(token);
     await store.owned(user, row.id);
     return json(res, await store.remove(user, row, "share.revoked"));
@@ -369,7 +376,7 @@ async function request(req, res, auth, store, releases, speech) {
     if (method === "POST" && !comment)
       return json(res, await store.add(row, body));
     if (method === "PATCH" && comment) {
-      requireUser();
+      requirePublisher();
       return json(res, await store.resolve(user, row, comment, body));
     }
   }

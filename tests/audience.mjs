@@ -13,10 +13,12 @@ test("public, workspace and unlisted links separate discovery, media, embeds and
     ["one", "owner"],
     ["one", "publisher"],
     ["two", "owner"],
+    ["one", "reviewer"],
   ].map(([workspace, role]) => ({
     workspace,
     role,
-    actor: role,
+    // A former uploader can be downgraded without losing its publications.
+    actor: role === "reviewer" ? "owner" : role,
     key: randomId(),
   }));
   const file = join(data, "keys");
@@ -73,7 +75,9 @@ test("public, workspace and unlisted links separate discovery, media, embeds and
     (await request("/api/session", "", "POST", { key: members[i].key })).headers
       .get("set-cookie")
       .split(";")[0];
-  const [owner, member, other] = await Promise.all([0, 1, 2].map(login));
+  const [owner, member, other, reviewer] = await Promise.all(
+    [0, 1, 2, 3].map(login),
+  );
   const bytes = await readFile(
     new URL("./native-fixture.mp4", import.meta.url),
   );
@@ -125,6 +129,32 @@ test("public, workspace and unlisted links separate discovery, media, embeds and
   await request("/api/library/team", "", "GET", undefined, 401);
   await request("/api/library/public?offset=-1", "", "GET", undefined, 400);
   const restricted = "/api/shares/" + team;
+  assert.deepEqual(await catalogue("team", reviewer), [team]);
+  assert.equal((await request(restricted, reviewer)).payload.canManage, false);
+  const note = (
+    await request(restricted + "/comments", reviewer, "POST", {
+      time: 0,
+      author: "Lee",
+      body: "Reviewing",
+    })
+  ).payload;
+  for (const path of [
+    "/api/shares",
+    "/api/transcription",
+    "/api/audit",
+    restricted + "/decision",
+  ])
+    await request(path, reviewer, "GET", undefined, 403);
+  await request("/api/uploads", reviewer, "POST", meta, 403);
+  await request(restricted, reviewer, "PATCH", {}, 403);
+  await request(restricted, reviewer, "DELETE", undefined, 403);
+  await request(
+    restricted + "/comments/" + note.id,
+    reviewer,
+    "PATCH",
+    { resolved: true },
+    403,
+  );
   for (const [actor, status] of [
     ["", 403],
     [other, 404],

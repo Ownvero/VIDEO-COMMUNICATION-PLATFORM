@@ -106,7 +106,7 @@ export function config(env = process.env) {
     if (
       !validName(workspace) ||
       !validName(actor) ||
-      !["owner", "publisher"].includes(role) ||
+      !["owner", "publisher", "reviewer"].includes(role) ||
       typeof key !== "string" ||
       key.trim().length < 32 ||
       keys.has(digest(key))

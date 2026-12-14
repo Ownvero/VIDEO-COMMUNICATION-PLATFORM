@@ -179,7 +179,9 @@ export class Store {
       "SELECT * FROM uploads WHERE workspace=? AND id=?",
     ).get(user.workspace, id);
     check(
-      row && (user.role === "owner" || row.actor === user.actor),
+      row &&
+        (user.role === "owner" ||
+          (user.role === "publisher" && row.actor === user.actor)),
       ...absent,
     );
     return row;
@@ -296,7 +298,8 @@ export class Store {
     const canManage =
       !!user &&
       user.workspace === row.workspace &&
-      (user.role === "owner" || user.actor === row.actor);
+      (user.role === "owner" ||
+        (user.role === "publisher" && user.actor === row.actor));
     return {
       ...present(row),
       ...reviewDetails(row),
@@ -411,7 +414,9 @@ export class Store {
       await this.storage.purge(id);
       await this.query("DELETE FROM purge WHERE id=?").run(id);
     } catch {
-      console.warn("Media deletion deferred. Check local and object storage access.");
+      console.warn(
+        "Media deletion deferred. Check local and object storage access.",
+      );
     }
   }
   async sweep() {

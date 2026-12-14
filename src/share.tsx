@@ -83,23 +83,55 @@ const audiences = {
 function Gate({
   children,
   onTeam,
+  viewing = false,
 }: {
   children: React.ReactNode;
   onTeam?: (enabled: boolean) => void;
+  viewing?: boolean;
 }) {
   const { error, run } = useEscapeError();
   const [key, set] = useState(""),
-    [authorized, allow] = useState<boolean>();
+    [authorized, allow] = useState<boolean>(),
+    [reviewer, restrict] = useState(false);
   const status = async () => {
-    const session = await api<{ authorized: boolean; teamAccess: boolean }>(
-      "session",
-    );
+    const session = await api<{
+      authorized: boolean;
+      teamAccess: boolean;
+      role?: string;
+    }>("session");
     onTeam?.(session.teamAccess);
+    restrict(session.role === "reviewer");
     allow(session.authorized);
   };
   useEffect(() => {
     run(status);
   }, []);
+  if (authorized && reviewer && !viewing)
+    return (
+      <div className="stack">
+        <strong>Reviewer access</strong>
+        <p>
+          You can watch and discuss workspace videos. To publish, sign in with a
+          publishing key.
+        </p>
+        <div className="row wrap">
+          <a className="button" href="/team" target="_blank" rel="noreferrer">
+            Workspace library <ArrowUpRight />
+          </a>
+          <button
+            onClick={() =>
+              run(async () => {
+                await api("session", "DELETE");
+                await status();
+              })
+            }
+          >
+            Sign out of workspace
+          </button>
+        </div>
+        <Notice error={error} />
+      </div>
+    );
   if (authorized) return children;
   return (
     <div className="stack">
@@ -112,12 +144,12 @@ function Gate({
             run(async () => {
               await api("session", "POST", { key });
               set("");
-              allow(true);
+              await status();
             });
           }}
         >
           <label>
-            Publishing key
+            {viewing ? "Workspace key" : "Publishing key"}
             <input
               type="password"
               autoComplete="current-password"
@@ -2428,7 +2460,7 @@ export function Directory({ team }: { team: boolean }) {
       <main className="videoDirectory stack">
         <h1>{team ? "Workspace videos" : "Public videos"}</h1>
         {team ? (
-          <Gate>
+          <Gate viewing>
             <PublishedVideos scope="team" />
           </Gate>
         ) : (

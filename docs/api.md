@@ -13,7 +13,7 @@ Successful JSON operations return HTTP 200. Errors return `{"error":"…"}`. Han
 | DELETE /api/session | Invalidates the current session. Loopback without configured keys remains open to local users. |
 | GET /api/audit | Owner only. Latest 200 workspace events with actor, time, event name and hashed object identifier. |
 
-Roles are configured by the operator. Owners manage their entire workspace. Publishers manage only their own uploads and links. Viewers use the separate link flow below. Unlisted links are intentionally accessible to anyone who has the token and any required password, including viewers from other workspaces.
+Roles are configured by the operator. Owners manage their entire workspace. Publishers manage only their own uploads and links. Reviewers can read the workspace directory and participate in reviews. The reviewer role has no upload, publishing, transcription, analytics or moderation rights, even if the same actor previously published content. Viewers use the separate link flow below. Unlisted links are intentionally accessible to anyone who has the token and any required password, including viewers from other workspaces.
 
 ## Upload, recover and publish
 

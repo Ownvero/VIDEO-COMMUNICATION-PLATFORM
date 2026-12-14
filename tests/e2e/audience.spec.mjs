@@ -139,7 +139,7 @@ test("a workspace video requires a team session before playback and remains abse
         key,
         workspace: "design",
         actor: "member" + i,
-        role: "publisher",
+        role: i ? "reviewer" : "publisher",
       })),
     ),
   );
@@ -172,7 +172,15 @@ test("a workspace video requires a team session before playback and remains abse
     ).toHaveCount(0);
     await guest.goto(origin + "/team");
     await expect(guest.locator(".directoryVideo")).toHaveAttribute("href", url);
-    await guest.request.delete(origin + "/api/session", { headers });
+    await guest.goto(origin + "/");
+    await click(guest, "Shared links");
+    await expect(
+      guest.getByRole("link", { name: "Workspace library" }),
+    ).toHaveAttribute("href", "/team");
+    await expect(
+      guest.getByText("Reviewer access", { exact: true }),
+    ).toBeVisible();
+    await click(guest, "Sign out of workspace");
     await guest.goto(url);
     await expect(guest.getByLabel("Workspace key")).toBeVisible();
   } finally {
