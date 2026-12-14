@@ -323,7 +323,7 @@ async function verifyStudio(page) {
       Number(document.querySelector('[aria-label="Playhead"]')?.value) > 0.45,
   );
   await button(page, "Pause").click();
-  const playhead = page.getByLabel("Playhead");
+  const playhead = page.getByRole("slider", { name: "Playhead", exact: true });
   const total = Number(await playhead.getAttribute("max"));
   assert.ok(total > 1, "Expected a playable recording");
   const tail = Math.max(0.5, total - 1.5);
@@ -507,6 +507,7 @@ try {
   const origin = "http://127.0.0.1:" + server.address().port;
   context = await chromium.launchPersistentContext(join(dir, "browser"), {
     headless: true,
+    executablePath: process.env.OWNVERO_CHROMIUM || undefined,
     serviceWorkers: "block",
     args: ["--use-fake-device-for-media-stream", "--mute-audio"],
   });

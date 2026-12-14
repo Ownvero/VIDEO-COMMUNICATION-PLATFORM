@@ -14,6 +14,8 @@ node scripts/soak.mjs --seconds 15
 node scripts/soak.mjs --seconds 15 --recover
 ```
 
+Set `OWNVERO_CHROMIUM=/path/to/chromium` to select an installed browser for this harness and avoid downloading Playwright’s Chromium build.
+
 For a dedicated machine with sufficient storage, the longer trials are separate commands. Keep the machine awake and avoid unrelated workloads. Standard output contains a JSON report. Progress and warnings go to standard error. Compare results only under similar system load, browser version, resolution and frame rate.
 
 ```sh
