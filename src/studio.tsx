@@ -1,7 +1,7 @@
 import { SmartEdit } from "./smartEdit.tsx";
 import { Guide } from "./guide.tsx";
 import { Transcription } from "./transcription.tsx";
-import { PreciseExport, rememberedSound } from "./exportJobs.tsx";
+import { PreciseExport, StillsExport, rememberedSound } from "./exportJobs.tsx";
 import { nativeExport } from "./nativeExport.ts";
 import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
@@ -174,6 +174,7 @@ function Export({ p, close }: { p: Project; close: () => void }) {
               available for clips up to 30 seconds.
             </small>
             {!nativeStudio && <PreciseExport p={p} started={close} />}
+            {!nativeStudio && <StillsExport p={p} />}
             {p.edit.cues.length > 0 && (
               <div className="row">
                 <button onClick={() => start("SRT")}>SRT captions</button>

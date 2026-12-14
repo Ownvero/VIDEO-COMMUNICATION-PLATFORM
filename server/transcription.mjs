@@ -201,6 +201,11 @@ function modelManager(options, env, list) {
     verified: (name) => verifiedModel(dir, name, list),
     installed: async () =>
       dir ? (await listModels(dir, list)).filter((m) => m.installed) : [],
+    // Server shutdown: stop a running download so its temporary file is
+    // removed instead of left open.
+    close() {
+      if (job?.state === "downloading") job.controller.abort();
+    },
     async handle(req, input) {
       check(dir, 404, "Model storage is not configured.");
       if (req.method === "GET")
@@ -268,7 +273,7 @@ export function localTranscription(options, env = process.env, list = catalog) {
   const language = env.OWNVERO_WHISPER_LANGUAGE || "auto";
   const models = modelManager(options, env, list);
   let busy = false;
-  return async (req, res, bytes, user, input) => {
+  const handler = async (req, res, bytes, user, input) => {
     loopbackOnly(options, req);
     if (String(req.url ?? "").split("?")[0] === "/api/transcription/models")
       return models.handle(req, input);
@@ -367,4 +372,6 @@ export function localTranscription(options, env = process.env, list = catalog) {
       busy = false;
     }
   };
+  handler.close = () => models.close();
+  return handler;
 }

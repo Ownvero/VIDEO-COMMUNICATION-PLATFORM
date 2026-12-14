@@ -398,7 +398,8 @@
     gap: 2px;
   }
 }
-.precise label {
+.precise label,
+.stills label {
   display: grid;
   gap: 2px;
   font-size: 12px;
@@ -406,6 +407,9 @@
 }
 .precise .plan {
   color: var(--sub);
+}
+.stills progress {
+  flex: 1;
 }
 .exportJobs {
   position: fixed;

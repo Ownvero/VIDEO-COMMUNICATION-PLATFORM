@@ -29,9 +29,9 @@ Current state per workstream: [WORKSTREAM_STATUS.md](WORKSTREAM_STATUS.md).
 - **W6 Studio**: named versions, media relinking and linked-track offsets, carried through archives.
 - Docs: [Studio export and versions](docs/studio.md), [architecture](docs/architecture.md#frame-by-frame-browser-export), [feature register](BUILD_STATUS.md), README.
 
-### Verification at the end of this session
+### Verification at 2174dd8
 
-All on the commit that adds this paragraph (code unchanged since a4835de apart from one CSS rule, D-024):
+Code unchanged since a4835de apart from one CSS rule (D-024):
 
 | Check | Result |
 | --- | --- |
@@ -44,6 +44,27 @@ All on the commit that adds this paragraph (code unchanged since a4835de apart f
 | Native Mac checks | Not run (no macOS here) |
 
 Screenshots of the new Sound, Versions and Track timing panels: `node scripts/screens.mjs` writes `docs/images/export-sound.png`, `versions.png` and `track-timing.png`. They are shown in the [release report](docs/release.md#v1-functional-candidate--14-december-2026).
+
+### Exports and fixes after 2174dd8
+
+- **Still images** (`src/stills.ts`): PNG or JPEG at an interval or one per chapter, from the movie's own picture path (`openPainter` in `src/exporter.ts`), streamed to disk-backed storage and checked by decoding the first and last images. A journey compares a still with the precise MP4 frame at the same time: mean RGB difference 0.87 of 255 (154 for a different frame).
+- **Captions bundle**: a finished export offers the movie with SRT, VTT and a chapter list (titles and times only) in one ZIP. The journey checks the movie's bytes in the bundle by SHA-256.
+- **ZIP writer** (`src/zip.ts`): stored entries with CRC-32 before the header, ZIP64 past 4 GiB or 65,535 entries. Checked with Python's zipfile and `unzip -t`.
+- **D-025**: a second tab no longer marks a running export interrupted or deletes its file (Web Locks). The journey fails with the lock check disabled.
+- **D-017** resolved (download cancelled on server close, polling retries, cache key) and the port part of **D-018** (free port per run). Each fix has a test that fails without it.
+
+Verification on the commit that adds this section:
+
+| Check | Result |
+| --- | --- |
+| `TEST_GIF_BROWSER=1 npm test` | 108 passed, 0 failed, 0 skipped |
+| `npm run package` | Succeeded |
+| `npx playwright test` | 33 passed |
+| `node scripts/bench-export.mjs --quick` | Passed after the recovery scenario was corrected (see [benchmark re-run](docs/benchmark.md#re-run-after-the-shared-picture-path)) |
+| 10-minute export | Passed: 120.99 s, sound within 1 ms, pictures within 0.33 ms |
+| Real speech journey with whisper.cpp | Passed, with the other five transcription journeys |
+| 30 and 60-minute exports | Not repeated after the picture-path change |
+| Native Mac checks | Not run (no macOS here) |
 
 ## Continuation
 

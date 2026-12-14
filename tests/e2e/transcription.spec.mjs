@@ -283,8 +283,13 @@ test("A verified model download is explicit, shows progress and can be cancelled
         : { available: false },
     }),
   );
+  let outage = 0;
   await page.route("**" + speech + "/models", async (route) => {
     const method = route.request().method();
+    if (method === "GET" && outage > 0) {
+      outage--;
+      return route.abort("connectionrefused");
+    }
     if (method === "POST") {
       posted.push(route.request().postDataJSON());
       job = {
@@ -318,6 +323,18 @@ test("A verified model download is explicit, shows progress and can be cancelled
     .poll(async () => Number(await bar.getAttribute("value")))
     .toBeGreaterThan(0);
   await shot(page, "speech-model-download");
+  // Two dropped polls: the panel warns, keeps following and recovers.
+  const before = Number(await bar.getAttribute("value"));
+  outage = 2;
+  await expect(
+    page.getByText("Cannot reach the local model service."),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Cannot reach the local model service."),
+  ).toHaveCount(0, { timeout: 10000 });
+  await expect
+    .poll(async () => Number(await bar.getAttribute("value")))
+    .toBeGreaterThan(before);
   await click(page, "Cancel download");
   await expect(
     page.getByText("Download cancelled. Nothing was installed."),

@@ -1,11 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Download, X, RotateCcw } from "lucide-react";
+import { Download, X, RotateCcw, FileArchive, Images } from "lucide-react";
 import type { Project } from "./contracts.ts";
 import { bytes, fmt } from "./model.ts";
 import { defaultPreset, plan, type Plan, type Preset } from "./exporter.ts";
 import * as jobs from "./jobs.ts";
-import { get } from "./store.ts";
+import { download, get } from "./store.ts";
 import { profileOf, soundProfiles } from "./sound.ts";
+import {
+  exportStills,
+  maxStills,
+  stillTimes,
+  type StillOptions,
+} from "./stills.ts";
 
 const sizes = [
   [0, "Source size"],
@@ -270,10 +276,26 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
                   )}
                 </ul>
               </details>
-              <button onClick={() => jobs.save(j.id)}>
-                <Download />
-                Save again
-              </button>
+              <div className="row wrap">
+                <button onClick={() => jobs.save(j.id)}>
+                  <Download />
+                  Save again
+                </button>
+                {jobs.bundled(j) && (
+                  <button
+                    onClick={() =>
+                      jobs
+                        .saveBundle(j.id)
+                        .catch((e) =>
+                          alert(e instanceof Error ? e.message : String(e)),
+                        )
+                    }
+                  >
+                    <FileArchive />
+                    Save with captions (ZIP)
+                  </button>
+                )}
+              </div>
             </>
           )}
           {(j.state === "failed" ||
@@ -305,5 +327,151 @@ export function ExportJobs({ open }: { open?: (project: Project) => void }) {
         </div>
       ))}
     </aside>
+  );
+}
+
+const stillKey = "ownvero.stillOptions";
+const intervals = [
+  [1, "Every second"],
+  [5, "Every 5 seconds"],
+  [10, "Every 10 seconds"],
+  [30, "Every 30 seconds"],
+  [60, "Every minute"],
+  [0, "One per chapter"],
+] as const;
+
+// Still-image sequence inside the Export dialog. Runs while the dialog is
+// open; closing it cancels and discards the partial archive.
+export function StillsExport({ p }: { p: Project }) {
+  const [options, choose] = useState<StillOptions>(() => {
+    try {
+      return {
+        every: 10,
+        format: "png",
+        height: 0,
+        ...JSON.parse(localStorage.getItem(stillKey) || "{}"),
+      };
+    } catch {
+      return { every: 10, format: "png", height: 0 };
+    }
+  });
+  const [progress, update] = useState<number>();
+  const [message, say] = useState<string>();
+  const [scope, setScope] = useState<AbortController>();
+  useEffect(() => () => scope?.abort(), [scope]);
+  const change = (v: Partial<StillOptions>) => {
+    const next = { ...options, ...v };
+    localStorage.setItem(stillKey, JSON.stringify(next));
+    choose(next);
+  };
+  const count = stillTimes(p, options.every).length;
+  const chapters = p.edit.chapters?.length ?? 0;
+  async function start() {
+    const controller = new AbortController();
+    setScope(controller);
+    say(undefined);
+    update(0);
+    try {
+      const { blob, report } = await exportStills(p, options, {
+        signal: controller.signal,
+        progress: update,
+      });
+      download(blob, p.title + " images.zip");
+      say(
+        "Saved " +
+          report.images +
+          " images · " +
+          report.width +
+          "×" +
+          report.height +
+          " · " +
+          bytes(report.bytes) +
+          ". " +
+          report.checks.join(". ") +
+          ".",
+      );
+    } catch (e) {
+      say(
+        controller.signal.aborted
+          ? "Cancelled. Nothing was saved."
+          : e instanceof Error
+            ? e.message
+            : String(e),
+      );
+    } finally {
+      update(undefined);
+      setScope(undefined);
+    }
+  }
+  return (
+    <div className="stack tight stills">
+      <strong>Still images</strong>
+      <div className="row wrap">
+        <label>
+          Take
+          <select
+            aria-label="Image interval"
+            value={options.every}
+            disabled={progress !== undefined}
+            onChange={(e) => change({ every: +e.target.value })}
+          >
+            {intervals.map(([v, label]) => (
+              <option key={v} value={v} disabled={v === 0 && !chapters}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Format
+          <select
+            aria-label="Image format"
+            value={options.format}
+            disabled={progress !== undefined}
+            onChange={(e) =>
+              change({ format: e.target.value as StillOptions["format"] })
+            }
+          >
+            <option value="png">PNG (exact)</option>
+            <option value="jpeg">JPEG (smaller)</option>
+          </select>
+        </label>
+        <label>
+          Size
+          <select
+            aria-label="Image size"
+            value={options.height}
+            disabled={progress !== undefined}
+            onChange={(e) => change({ height: +e.target.value })}
+          >
+            {sizes.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {progress !== undefined ? (
+        <div className="row">
+          <progress value={progress} max={1} aria-label="Image progress" />
+          <button onClick={() => scope?.abort()}>Cancel images</button>
+        </div>
+      ) : (
+        <button
+          disabled={!count || count > maxStills}
+          onClick={() => void start()}
+        >
+          <Images />
+          {count === 1 ? "1 image" : count + " images"} (ZIP)
+        </button>
+      )}
+      {message && <small role="status">{message}</small>}
+      <small>
+        Pictures come from the same renderer as precise movies, so masks and
+        zoom match. {options.every === 0 ? "Chapter pictures use the frame the guide shows. " : ""}
+        Keep this dialog open until the download starts.
+      </small>
+    </div>
   );
 }

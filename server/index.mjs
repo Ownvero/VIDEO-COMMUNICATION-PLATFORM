@@ -442,6 +442,7 @@ export async function start(options = config()) {
   );
   server.on("close", () => {
     clearInterval(cleanup);
+    speech.close?.();
     server.closedDatabase = store.db.close();
   });
   try {

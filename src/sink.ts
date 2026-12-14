@@ -13,6 +13,40 @@ export type Sink = {
 
 export const exportFolder = "exports";
 
+// Each export file is locked for as long as this page may still use it: while
+// it is written, and afterwards because the finished Blob reads from it. Another
+// tab's recovery skips locked files, and a closed or crashed page releases its
+// locks, so only true leftovers are removed. https://w3c.github.io/web-locks/
+const lockPrefix = "ownvero-export:";
+const held = new Map<string, () => void>();
+function hold(name: string) {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  if (!locks || held.has(name)) return;
+  held.set(name, () => undefined);
+  void locks
+    .request(
+      lockPrefix + name,
+      () => new Promise<void>((done) => held.set(name, done)),
+    )
+    .catch(() => held.delete(name));
+}
+function release(name: string) {
+  held.get(name)?.();
+  held.delete(name);
+}
+// Names of export files that a live page (this one or another) still holds.
+export async function lockedExports() {
+  const state = await (globalThis.navigator as Navigator | undefined)?.locks
+    ?.query()
+    .catch(() => undefined);
+  return new Set(
+    [...(state?.held ?? []), ...(state?.pending ?? [])]
+      .map((l) => l.name ?? "")
+      .filter((n) => n.startsWith(lockPrefix))
+      .map((n) => n.slice(lockPrefix.length)),
+  );
+}
+
 function memorySink(): Sink {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
@@ -48,6 +82,7 @@ export async function openSink(name: string, preferDisk = true): Promise<Sink> {
     preferDisk &&
     (await navigator.storage?.getDirectory?.().catch(() => undefined));
   if (!root) return memorySink();
+  hold(name);
   const folder = await root.getDirectoryHandle(exportFolder, { create: true });
   const handle = await folder.getFileHandle(name, { create: true });
   const out = await handle.createWritable({ keepExistingData: false });
@@ -91,12 +126,14 @@ export async function openSink(name: string, preferDisk = true): Promise<Sink> {
       await chain.catch(() => undefined);
       await out.abort().catch(() => undefined);
       await folder.removeEntry(name).catch(() => undefined);
+      release(name);
     },
   };
 }
 
 // Remove leftovers of exports interrupted by a closed tab or crash.
 export async function clearExports(keep: Set<string> = new Set()) {
+  const locked = await lockedExports();
   const root = await navigator.storage?.getDirectory?.().catch(() => undefined);
   if (!root) return [];
   let folder: FileSystemDirectoryHandle;
@@ -109,7 +146,7 @@ export async function clearExports(keep: Set<string> = new Set()) {
   for await (const name of (
     folder as unknown as { keys(): AsyncIterable<string> }
   ).keys())
-    if (!keep.has(name)) {
+    if (!keep.has(name) && !locked.has(name)) {
       await folder.removeEntry(name).catch(() => undefined);
       removed.push(name);
     }
@@ -122,4 +159,5 @@ export async function removeExport(name: string) {
     ?.getDirectoryHandle(exportFolder)
     .catch(() => undefined);
   await folder?.removeEntry(name).catch(() => undefined);
+  release(name);
 }

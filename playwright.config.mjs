@@ -2,9 +2,21 @@ import { defineConfig } from "@playwright/test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-const port = 4398;
-// Workers load this file again. Inherit the directory the server received.
+import { createServer } from "node:net";
+// Workers load this file again. They inherit the directory and port the
+// server received. A free port lets several checkouts run suites at once;
+// set OWNVERO_E2E_PORT to choose one.
 process.env.OWNVERO_E2E_DATA ??= mkdtempSync(join(tmpdir(), "ownvero-e2e-"));
+process.env.OWNVERO_E2E_PORT ??= String(
+  await new Promise((resolve, reject) => {
+    const probe = createServer().once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  }),
+);
+const port = Number(process.env.OWNVERO_E2E_PORT);
 const url = "http://127.0.0.1:" + port;
 export default defineConfig({
   testDir: "tests",

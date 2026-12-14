@@ -834,8 +834,17 @@ try {
         },
       };
       // 6c. Interrupted job journal + OPFS orphan cleanup
+      // A crashed page leaves a file nobody holds a lock on. Write it
+      // directly, as the dead page would have left it.
       const orphanId = "orphan-crash-" + Date.now();
-      const s = await sink.openSink(orphanId, true);
+      const root = await navigator.storage.getDirectory();
+      const folder = await root.getDirectoryHandle(sink.exportFolder, { create: true });
+      const w = await (await folder.getFileHandle(orphanId, { create: true })).createWritable();
+      await w.write(new Uint8Array(4096));
+      await w.close();
+      // A file this live page is still writing must survive the cleanup.
+      const liveId = "live-" + Date.now();
+      const s = await sink.openSink(liveId, true);
       s.write(new Uint8Array(4096));
       await s.drain();
       localStorage.setItem(
@@ -857,11 +866,13 @@ try {
         quotaRefused: /Not enough browser storage/.test(quotaMsg),
         quotaMsg,
         orphanRemoved: removed.includes(orphanId),
+        liveKept: !removed.includes(liveId),
       };
     });
     console.log("BENCH_RECOVERY", JSON.stringify(recRes));
     assert.ok(recRes.quotaRefused, "Expected storage pre-check refusal");
     assert.ok(recRes.orphanRemoved, "Expected interrupted export partial file removal");
+    assert.ok(recRes.liveKept, "Expected a file a live page holds to be kept");
     results.push({ id: "recovery-and-quota", ...recRes });
   }
 

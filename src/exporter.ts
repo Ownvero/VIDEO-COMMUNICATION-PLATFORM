@@ -344,6 +344,90 @@ type Packet = {
   samples: number;
 };
 
+// Paints timeline positions onto a canvas with the preview's draw path.
+// Decodes sequentially with WebCodecs when every picture source supports it,
+// and otherwise seeks media elements. Close it, or abort `signal`, to release
+// decoders and media elements.
+export async function openPainter(
+  p: Project,
+  width: number,
+  height: number,
+  signal: AbortSignal,
+) {
+  const scope = new AbortController();
+  const release = () => scope.abort();
+  signal.addEventListener("abort", release, { once: true });
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const g = canvas.getContext("2d", { alpha: false });
+  if (!g) throw Error("No export canvas is available.");
+  const readers = new Map<string, FrameReader>();
+  scope.signal.addEventListener(
+    "abort",
+    () => readers.forEach((r) => r.close()),
+    { once: true },
+  );
+  try {
+    const pictures = new Set(p.edit.clips.map((c) => c.source));
+    for (const c of p.edit.clips) {
+      const cam = p.sources.find((s) => s.id === c.source)?.tracks?.camera;
+      if (cam) pictures.add(cam);
+    }
+    for (const id of pictures) {
+      const s = p.sources.find((x) => x.id === id);
+      const r = s && (await FrameReader.open(await media(s)));
+      if (!r) break;
+      readers.set(id, r);
+    }
+    const sequential = readers.size === pictures.size;
+    if (!sequential) {
+      for (const r of readers.values()) r.close();
+      readers.clear();
+    }
+    const deck = sequential ? undefined : await load(p.sources, scope.signal);
+    const blank = {
+      videoWidth: 0,
+      videoHeight: 0,
+      readyState: 0,
+    } as unknown as Frame;
+    const paintAt = async (t: number) => {
+      if (deck) return paint(deck, g, p.edit, t, signal);
+      const { clip, at } = locate(p.edit.clips, t);
+      const target = Math.max(clip.start, Math.min(at, clip.end - 1e-6));
+      const main = await readers.get(clip.source)!.at(target);
+      const camera = p.sources.find((s) => s.id === clip.source)?.tracks
+        ?.camera;
+      // A track offset can place the camera outside its file: no overlay.
+      const cameraAt = camera ? target - trackOffset(p.edit, camera) : -1;
+      const cameraEnd = p.sources.find((s) => s.id === camera)?.duration ?? 0;
+      const layer =
+        camera && cameraAt >= 0 && cameraAt < cameraEnd
+          ? await readers.get(camera)!.at(cameraAt)
+          : undefined;
+      const frame = main
+        ? Object.assign(main, {
+            layers: { camera: layer as unknown as HTMLVideoElement },
+          })
+        : blank;
+      draw(g, frame as unknown as Frame, p.edit, t);
+    };
+    return {
+      canvas,
+      sequential,
+      paint: paintAt,
+      close() {
+        signal.removeEventListener("abort", release);
+        release();
+      },
+    };
+  } catch (e) {
+    signal.removeEventListener("abort", release);
+    release();
+    throw e;
+  }
+}
+
 export async function exportMovie(
   p: Project,
   preset: Preset,
@@ -504,61 +588,9 @@ export async function exportMovie(
       });
       audioEncoder.configure(job.audio!);
     }
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const g = canvas.getContext("2d", { alpha: false });
-    if (!g) throw Error("No export canvas is available.");
-    // Sequential decoding when every picture source supports it.
-    const readers = new Map<string, FrameReader>();
-    const pictures = new Set(p.edit.clips.map((c) => c.source));
-    for (const c of p.edit.clips) {
-      const cam = p.sources.find((s) => s.id === c.source)?.tracks?.camera;
-      if (cam) pictures.add(cam);
-    }
-    for (const id of pictures) {
-      const s = p.sources.find((x) => x.id === id);
-      const r = s && (await FrameReader.open(await media(s)));
-      if (!r) break;
-      readers.set(id, r);
-    }
-    const sequential = readers.size === pictures.size;
-    if (!sequential) for (const r of readers.values()) r.close();
-    scope.signal.addEventListener(
-      "abort",
-      () => readers.forEach((r) => r.close()),
-      { once: true },
-    );
-    const deck = sequential ? undefined : await load(p.sources, scope.signal);
-    const blank = {
-      videoWidth: 0,
-      videoHeight: 0,
-      readyState: 0,
-    } as unknown as Frame;
-    const picture = async (t: number) => {
-      if (deck) return paint(deck, g, p.edit, t, signal);
-      const { clip, at } = locate(p.edit.clips, t);
-      const target = Math.max(clip.start, Math.min(at, clip.end - 1e-6));
-      const main = await readers.get(clip.source)!.at(target);
-      const camera = p.sources.find((s) => s.id === clip.source)?.tracks
-        ?.camera;
-      // A track offset can place the camera outside its file: no overlay.
-      const cameraAt = camera
-        ? target - trackOffset(p.edit, camera)
-        : -1;
-      const cameraEnd =
-        p.sources.find((s) => s.id === camera)?.duration ?? 0;
-      const layer =
-        camera && cameraAt >= 0 && cameraAt < cameraEnd
-          ? await readers.get(camera)!.at(cameraAt)
-          : undefined;
-      const frame = main
-        ? Object.assign(main, {
-            layers: { camera: layer as unknown as HTMLVideoElement },
-          })
-        : blank;
-      draw(g, frame as unknown as Frame, p.edit, t);
-    };
+    const painter = await openPainter(p, width, height, scope.signal);
+    const { canvas, sequential } = painter;
+    const picture = painter.paint;
     let mixed = 0;
     const window = rate;
     const encodeAudio = async (until: number) => {

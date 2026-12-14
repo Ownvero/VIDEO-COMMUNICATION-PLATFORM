@@ -60,11 +60,15 @@ export function SpeechModels({ changed }: { changed: () => void }) {
   useEffect(() => {
     if (!open) return;
     let stopped = false,
-      timer = 0;
+      timer = 0,
+      failures = 0;
     const poll = async () => {
       try {
         const state = await call();
         if (stopped) return;
+        // A dropped poll during a download is retried; clear its warning.
+        if (failures) warn("");
+        failures = 0;
         if (Array.isArray(state.models)) list(state.models);
         track(state.job);
         if (
@@ -76,11 +80,17 @@ export function SpeechModels({ changed }: { changed: () => void }) {
         if (state.job?.state === "downloading")
           timer = window.setTimeout(poll, 500);
       } catch (e) {
-        if (!stopped)
-          warn(
-            e instanceof Error && !(e instanceof TypeError)
-              ? e.message
-              : "Cannot reach the local model service.",
+        if (stopped) return;
+        warn(
+          e instanceof Error && !(e instanceof TypeError)
+            ? e.message
+            : "Cannot reach the local model service.",
+        );
+        // Keep following a download through a brief outage.
+        if (previous.current?.state === "downloading")
+          timer = window.setTimeout(
+            poll,
+            Math.min(10000, 1000 * 2 ** failures++),
           );
       }
     };

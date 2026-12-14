@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import {
+  utimesSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -115,8 +117,22 @@ test("A verified download is streamed to a private temporary file and renamed", 
   // Replacing the bytes invalidates the model until it verifies again.
   const tampered = Buffer.from(payload);
   tampered[0] ^= 1;
-  await delay(20); // let the modification time advance past the cache entry
+  // Overwrite in place with no delay, then put the old timestamps back: only
+  // the change time can show the file was rewritten.
+  const before = statSync(path, { bigint: true });
   writeFileSync(path, tampered);
+  const ns = before.mtimeNs;
+  try {
+    // GNU touch restores the exact nanosecond time.
+    execFileSync("touch", [
+      "-m",
+      "-d",
+      "@" + ns / 1000000000n + "." + String(ns % 1000000000n).padStart(9, "0"),
+      path,
+    ]);
+  } catch {
+    utimesSync(path, before.atime, before.mtime);
+  }
   assert.equal(await verifiedModel(dir, "tiny", fake), null);
   assert.equal((await listModels(dir, fake))[0].installed, false);
 });
@@ -226,10 +242,12 @@ async function launch(t, mirror) {
     else process.env.OWNVERO_WHISPER_MODEL_BASE = saved;
   }
   t.after(async () => {
-    const closed = once(server, "close");
-    server.close();
-    server.closeAllConnections();
-    await closed;
+    if (server.listening) {
+      const closed = once(server, "close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    }
     await server.closedDatabase;
     rmSync(dir, { recursive: true, force: true });
   });
@@ -259,6 +277,7 @@ async function launch(t, mirror) {
   });
   const cookie = auth.headers.get("set-cookie").split(";")[0];
   return {
+    server,
     models: join(dir, "data", "models"),
     call: (method, body, headers) => call(method, body, { cookie, ...headers }),
   };
@@ -331,4 +350,19 @@ test("Studio installs only allow-listed models from the loopback origin and refu
   for (let i = 0; i < 200 && leftovers(models).length; i++) await delay(10);
   assert.deepEqual(leftovers(models), []);
   assert.deepEqual(requests, ["/ggml-tiny.en.bin", "/ggml-tiny.en.bin"]);
+});
+
+test("Closing the server stops a running download and removes its partial file", async (t) => {
+  const mirror = await serve(t, (req, res) => {
+    res.writeHead(200, { "Content-Length": catalog["tiny.en"].bytes });
+    res.write(Buffer.alloc(4096)); // then stall
+  });
+  const { call, models, server } = await launch(t, mirror);
+  assert.equal((await call("POST", { name: "tiny.en" })).status, 202);
+  for (let i = 0; i < 300 && !leftovers(models).length; i++) await delay(10);
+  assert.equal(leftovers(models).length, 1);
+  server.close();
+  server.closeAllConnections();
+  for (let i = 0; i < 200 && leftovers(models).length; i++) await delay(10);
+  assert.deepEqual(leftovers(models), []);
 });

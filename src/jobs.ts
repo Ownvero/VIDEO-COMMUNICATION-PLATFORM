@@ -5,8 +5,9 @@
 import type { Project } from "./contracts.ts";
 import { describeSound } from "./sound.ts";
 import { exportMovie, type Preset, type Report } from "./exporter.ts";
-import { clearExports, removeExport } from "./sink.ts";
+import { clearExports, lockedExports, removeExport } from "./sink.ts";
 import { download } from "./store.ts";
+import { exportBundle } from "./stills.ts";
 
 export type JobState =
   "running" | "done" | "failed" | "cancelled" | "interrupted";
@@ -23,6 +24,7 @@ export type Job = {
   report?: Report;
   blob?: Blob;
   name: string;
+  edit?: Project["edit"]; // snapshot for the captions bundle; not journalled
 };
 
 const journalKey = "ownvero.exports";
@@ -52,7 +54,11 @@ function journal(): Entry[] {
     return [];
   }
 }
+// The journal is shared by every tab: keep entries this page neither started
+// nor took over as interrupted.
+const ours = new Set<string>();
 function record() {
+  const others = journal().filter((e) => !ours.has(e.id) && !jobs.has(e.id));
   const running = [...jobs.values()]
     .filter((j) => j.state === "running")
     .map(({ id, title, projectId, preset, started, name }) => ({
@@ -64,7 +70,7 @@ function record() {
       name,
     }));
   try {
-    localStorage.setItem(journalKey, JSON.stringify(running));
+    localStorage.setItem(journalKey, JSON.stringify([...others, ...running]));
   } catch {
     // Storage full: the job still runs; only crash detection is lost.
   }
@@ -75,8 +81,10 @@ let recovered = false;
 export async function recover() {
   if (recovered) return;
   recovered = true;
+  // A job whose file another open tab still holds is running there.
+  const elsewhere = await lockedExports();
   for (const e of journal())
-    if (!jobs.has(e.id))
+    if (!jobs.has(e.id) && !elsewhere.has(e.id))
       jobs.set(e.id, {
         ...e,
         state: "interrupted",
@@ -118,7 +126,9 @@ export function start(
     name: project.title + "." + ext,
   };
   const p = structuredClone(project);
+  job.edit = p.edit;
   const controller = new AbortController();
+  ours.add(id);
   controllers.set(id, controller);
   jobs.set(id, job);
   record();
@@ -171,6 +181,16 @@ export function save(id: string) {
   const j = jobs.get(id);
   if (j?.blob) download(j.blob, j.name);
 }
+// The movie with its SRT and VTT captions and chapter list in one ZIP.
+export async function saveBundle(id: string) {
+  const j = jobs.get(id);
+  if (!j?.blob || !j.edit) return;
+  const blob = await exportBundle(j.blob, j.name, j.edit);
+  const dot = j.name.lastIndexOf(".");
+  download(blob, (dot > 0 ? j.name.slice(0, dot) : j.name) + ".zip");
+}
+export const bundled = (j: Job) =>
+  !!j.edit && (j.edit.cues.length > 0 || (j.edit.chapters?.length ?? 0) > 0);
 // Remove a finished job. Its file is released with the last reference.
 export function dismiss(id: string) {
   if (jobs.get(id)?.state === "running") return;

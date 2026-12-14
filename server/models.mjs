@@ -54,21 +54,24 @@ export async function digest(path, signal) {
 }
 
 // A model is usable only after its bytes match the pinned digest. Remember a
-// verified file by identity so later checks only re-hash a replaced file.
+// verified file by identity so later checks only re-hash a replaced or
+// rewritten file. Nanosecond times, and the change time that every write and
+// every utimes call moves, catch a same-size overwrite in place.
 const verified = new Map();
+const identityOf = (file, sha256) =>
+  [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs, sha256].join(":");
 export async function verifiedModel(dir, name, list = catalog) {
   if (!dir || !known(name, list)) return null;
   const path = fileFor(dir, name),
     entry = list[name];
   let file;
   try {
-    file = await stat(path);
+    file = await stat(path, { bigint: true });
   } catch {
     return null;
   }
-  if (!file.isFile() || file.size !== entry.bytes) return null;
-  const identity = [file.dev, file.ino, file.size, file.mtimeMs, entry.sha256];
-  const key = identity.join(":");
+  if (!file.isFile() || file.size !== BigInt(entry.bytes)) return null;
+  const key = identityOf(file, entry.sha256);
   if (verified.get(path) === key) return path;
   if ((await digest(path)) !== entry.sha256) return null;
   verified.set(path, key);
@@ -166,16 +169,9 @@ export async function installModel({
     closed = true;
     signal?.throwIfAborted();
     await rename(temporary, target);
-    const installed = await stat(target);
     verified.set(
       target,
-      [
-        installed.dev,
-        installed.ino,
-        installed.size,
-        installed.mtimeMs,
-        entry.sha256,
-      ].join(":"),
+      identityOf(await stat(target, { bigint: true }), entry.sha256),
     );
     return target;
   } finally {

@@ -8,15 +8,16 @@
 
 | Command | Result |
 | --- | --- |
-| `TEST_GIF_BROWSER=1 npm test` | 103 passed, 0 failed, 0 skipped |
+| `TEST_GIF_BROWSER=1 npm test` | 108 passed, 0 failed, 0 skipped |
 | `npm run package` | Succeeded |
-| `npx playwright test` | 31 passed |
-| Real speech journey (see below) | Passed |
-| `cd native/linux && go vet ./... && go test ./...` | Passed |
-| `node scripts/bench-export.mjs` quick and long tiers | Passed on the export engine of 79577ff ([report](docs/benchmark.md)) |
+| `npx playwright test` | 33 passed |
+| Real speech journey (see below) | Passed (6 of 6 transcription journeys with whisper.cpp c331e9ca and `ggml-base.en.bin`) |
+| `cd native/linux && go vet ./... && go test ./...` | Passed at 2174dd8; unchanged since |
+| `node scripts/bench-export.mjs --quick`, `--only 4gib`, `--only 10m-mp4` | Passed ([re-run](docs/benchmark.md#re-run-after-the-shared-picture-path)) |
+| 30 and 60-minute exports | Passed on the export engine of 79577ff; not repeated since the picture path was shared with stills |
 | Native Mac editor checks | Not run since 0.3.0 (needs macOS and Swift) |
 
-The commit that added this file is the one these results describe.
+The commit that added this table is the one these results describe.
 
 ## Continue
 
@@ -77,8 +78,8 @@ cd native/linux && go vet ./... && go test ./...
 1. Mac on Apple Silicon and Intel: run the ten native editor checks and the [Mac checklist](docs/macos.md). Decide whether to raise the five-minute native export limit with segmented AVFoundation rendering.
 2. Find the source of browser memory growth during long exports ([D-021](DEFECT_REGISTER.md)) and run a two-hour export.
 3. Linux recorder on GNOME and KDE with real hardware and a person at the picker ([D-023](DEFECT_REGISTER.md)).
-4. Remaining export formats: MP3 (needs a licensed encoder decision), image sequences, ZIP bundles. Resume a crashed export from its last frame.
+4. Remaining export formats: MP3 (needs an encoder decision: write one, or add a dependency), animated WebP or APNG, image sequences as background jobs. Resume a crashed export from its last frame.
 5. Windows (Graphics Capture), iOS (ReplayKit) and Android (MediaProjection) companions. These need their own hosts; none exists here.
 6. Real-device capture journeys, signing, notarisation and the owner's release decision. Do not publish a stable release without approval.
 
-Give `playwright.config.mjs` a free port before running suites from several worktrees on one host ([D-018](DEFECT_REGISTER.md)).
+The browser suite picks a free port for each run; set `OWNVERO_E2E_PORT` to choose one.
