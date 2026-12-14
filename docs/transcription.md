@@ -6,6 +6,12 @@ Existing captions remain editable throughout. Applying a draft replaces every cu
 
 Open a **confidence** disclosure in the draft to review individual words. Ownvero averages Whisper’s subword probabilities for each word, then averages word scores for the cue. It underlines words scoring below 70% as a review aid. These scores are uncalibrated and may be high even when the transcript is wrong. Unaligned tokens or missing scores leave the caption unscored. Confidence is visible only during review and stays out of saved projects, subtitles and shared pages.
 
+## Make notes from a transcript
+
+In **Notes**, select **Draft from transcript**, choose **Summary**, **Meeting notes** or **Action items**, then select **Append draft**. These tools also work with imported captions, without a speech model. Summaries keep up to six timestamped excerpts, favouring repeated topics and distinct wording. Meeting notes list possible decisions and follow-ups separately. Action items quote likely requests and commitments. Edit the private draft before sharing it.
+
+The rules recognise English phrasing. They can miss tasks, include negated commitments or split context across cues. Matching common email addresses or secrets masks them in the draft only. Check sensitive material manually in the recording, transcript and notes.
+
 ## Enable the local service
 
 Use Node 22.22 or later, a trusted [whisper.cpp CLI](https://github.com/ggml-org/whisper.cpp) with full JSON support (`-ojf`), its runtime libraries and a matching [GGML model](https://huggingface.co/ggerganov/whisper.cpp). Verify their provenance, licence and checksums. The portable packages omit these files. Ownvero does not download a model or call a speech provider.
@@ -81,7 +87,6 @@ To include real inference in the browser test, export the three service variable
 
 On 12 December 2026, Chromium and Apple Silicon macOS passed the edited-mix test with CPU-only whisper.cpp c331e9ca and [tiny.en weights](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en.bin) verified against SHA-256 `921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f`. The standalone WAV to WebVTT and AAC/M4A to SRT checks also passed. The latter used a separate FFmpeg 38a0c7b6 build with networking and dependency auto-detection disabled. Its licence output reported LGPL 2.1 or later. Long-form and multilingual accuracy remain unmeasured.
 
-
 ### Linux recovery check, 14 December 2026
 
 The CPU-only run used Node 24.22.3, Chromium 156.0.8078.79, FFmpeg 7.1.5 and [whisper.cpp v1.8.2](https://github.com/ggml-org/whisper.cpp/tree/4979e04f5dcaccb36057e059bbaed8a2f5288315). Both `tiny.en` and `tiny` passed the catalogue digest check. To repeat on Linux with those weights installed as above, build the trusted CLI and synthesise an English recording outside the repository.
@@ -103,4 +108,4 @@ npx playwright test tests/e2e/transcription.spec.mjs
 
 All 13 Node checks and all five Chromium checks passed. The 7.11 s recording was cut to 4.5 s. Studio posted the edited waveform, displayed a scored draft, accepted a correction and exported SRT. In an earlier concurrent run the initial weight checks took over eight seconds, exceeding the browser assertion. Starting verification at launch and using 1 MiB read buffers cleared that failure without changing the assertion.
 
-On the same 4.5 s cut, multilingual `tiny` with English selected returned a final timestamp at 7 s and transcribed “steps” as “tech”. The word scored 6.8%. The API and standalone PCM WAV converter now bound cue times to the supplied audio. Accurate wording still requires human review. This short English test does not establish accuracy across languages, accents or long sessions.
+On the same 4.5 s cut, multilingual `tiny` with English selected returned a final timestamp at 7 s and transcribed “steps” as “tech”. The word scored 6.8%. The API and standalone PCM WAV converter now bound cue times to the supplied audio. Repeating the browser test with only `tiny` in the directory and the language set to `en` passed. The standalone WebVTT export ended at 4.500 s. Accurate wording still requires human review. This short English test does not establish accuracy across languages, accents or long sessions.

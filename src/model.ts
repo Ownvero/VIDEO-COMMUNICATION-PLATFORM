@@ -212,23 +212,82 @@ export function parseCues(raw: string, total: number): Cue[] {
   if (!result.length) throw Error("No timed cues found within this timeline.");
   return result.sort((a, b) => a.start - b.start);
 }
+const decision =
+  /\b(?:agreed|decided|decision|approved|confirmed|chose|settled on|resolved to)\b/i;
+const action =
+  /\b(?:will|must|needs? to|follow[ -]?up|action items?|to[ -]?do|please|next steps?|assigned to|due (?:by|on)|(?:can|could) you|(?:i|we|they|you)['’]ll)\b/i;
+const common = new Set(
+  "a an and are as at be but by can for from he i in is it of on or our she that the this to was we were will with you".split(
+    " ",
+  ),
+);
+
+// Select whole, cited excerpts. Prefer recurring subjects, decisions and
+// requests, discounting terms already covered by an earlier selection.
+// Six linear passes keep work bounded on long transcripts.
+function highlights(lines: string[]) {
+  const frequency = new Map<string, number>();
+  const seen = new Set<string>();
+  const candidates = lines.flatMap((line, index) => {
+    const text = line
+      .slice(line.indexOf("]") + 1)
+      .trim()
+      .toLowerCase();
+    if (!text || seen.has(text)) return [];
+    seen.add(text);
+    const terms = new Set(text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu));
+    for (const word of terms) {
+      if (common.has(word)) terms.delete(word);
+      else frequency.set(word, (frequency.get(word) ?? 0) + 1);
+    }
+    return [
+      { index, terms, priority: decision.test(text) || action.test(text) },
+    ];
+  });
+  const chosen = new Set<number>();
+  const used = new Set<string>();
+  while (chosen.size < 6) {
+    let best,
+      highest = 0;
+    for (const candidate of candidates) {
+      if (chosen.has(candidate.index)) continue;
+      let weight = 0;
+      for (const word of candidate.terms)
+        if (!used.has(word)) weight += 1 + Math.log(frequency.get(word)!);
+      const score =
+        (weight / Math.sqrt(candidate.terms.size || 1)) *
+        (candidate.priority ? 2 : 1);
+      if (score > highest) {
+        highest = score;
+        best = candidate;
+      }
+    }
+    if (!best) break;
+    chosen.add(best.index);
+    for (const word of best.terms) used.add(word);
+  }
+  return chosen.size
+    ? lines.filter((_, i) => chosen.has(i)).join("\n")
+    : lines[0];
+}
+
 export function draft(cues: Cue[], format: string) {
+  if (!cues.length) return "No timed transcript available.";
   const quote = (c: Cue) =>
     "[" +
     fmt(c.start) +
     "] " +
     c.text.replaceAll(
-      /\b(?:[\w.-]+@[\w.-]+\.\w+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*\S+|sk-[\w-]{10,})/gi,
+      /\b(?:[\w.+-]+@[\w.-]+\.\w+|(?:password|token|secret|api[_-]?key)\s*[:=]\s*\S+|sk-[\w-]{10,})/gi,
       "[redacted]",
     );
   const lines = cues.map(quote);
   const selected = (re: RegExp) =>
     lines.filter((line) => re.test(line)).join("\n") ||
     "No matching statements found.";
+  if (format === "Action items")
+    return "# Possible action items\n\n" + selected(action);
   const steps = lines.map((v, i) => i + 1 + ". " + v).join("\n");
-  const summary = lines
-    .filter((_, i) => i % Math.max(1, Math.ceil(lines.length / 6)) === 0)
-    .join("\n");
   if (format === "Bug report")
     return (
       "# Bug report draft\n\n## Evidence in recording order\n" +
@@ -241,11 +300,11 @@ export function draft(cues: Cue[], format: string) {
   if (format === "Meeting notes")
     return (
       "# Meeting notes draft\n\n## Highlights\n" +
-      summary +
+      highlights(lines) +
       "\n\n## Possible decisions\n" +
-      selected(/agreed?|decid|decision/i) +
+      selected(decision) +
       "\n\n## Possible actions\n" +
-      selected(/will |need to|follow.up|action|todo|must /i)
+      selected(action)
     );
   if (format === "Agent instructions")
     return (
@@ -258,7 +317,10 @@ export function draft(cues: Cue[], format: string) {
       steps
     );
   return (
-    "# " + lines[0].slice(0, 80) + "\n\n## Transcript highlights\n" + summary
+    "# " +
+    lines[0].slice(0, 80) +
+    "\n\n## Transcript highlights\n" +
+    highlights(lines)
   );
 }
 

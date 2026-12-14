@@ -78,3 +78,38 @@ test("transcript lookup only returns cited matches", () => {
     /abc/,
   );
 });
+
+test("Summaries cover distinct subjects, decisions and follow-ups with redacted source timestamps", () => {
+  const cues = [
+    "Welcome to our call.",
+    "We decided to use local storage.",
+    "Camera setup and lighting.",
+    "Please review release notes by Friday.",
+    "Camera setup and lighting.",
+    "I’ll contact sam+reviews@example.org about local storage.",
+    "Audio levels and playback.",
+    "The demo gained traction.",
+    "Archive exports and backups.",
+    "There was disagreement about the date.",
+    "Closing remarks.",
+    "Camera setup and lighting.",
+  ].map((text, start) => ({ start, end: start + 1, text }));
+  const summary = draft(cues, "Summary");
+  assert.equal(summary, draft(cues, "Summary"));
+  const cited = summary.split("## Transcript highlights\n")[1].split("\n");
+  assert.ok(cited.length <= 6);
+  assert.equal(new Set(cited.map((c) => c.slice(8))).size, cited.length);
+  assert.deepEqual(cited, cited.toSorted());
+  assert.match(summary, /\[00:01\] We decided/);
+  assert.match(summary, /\[00:03\] Please review/);
+  assert.doesNotMatch(summary, /sam\+reviews/);
+  const actions = draft(cues, "Action items");
+  assert.match(actions, /\[00:05\] I’ll contact \[redacted\]/);
+  assert.match(actions, /\[00:03\] Please review/);
+  assert.doesNotMatch(actions, /traction|disagreement|sam\+reviews/);
+  const decisions = draft(cues, "Meeting notes")
+    .split("## Possible decisions\n")[1]
+    .split("\n\n")[0];
+  assert.equal(decisions, "[00:01] We decided to use local storage.");
+  assert.equal(draft([], "Summary"), "No timed transcript available.");
+});
