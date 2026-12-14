@@ -15,7 +15,9 @@ const help = `node tools/ownvero.mjs COMMAND [options]
   cut INPUT OUTPUT --start N --end N
   stage FILE --duration N --confirm-upload [options]
   publish FILE --duration N --confirm-publish [options]
-  status ID | complete ID --confirm-publish | cancel ID --confirm-cancel
+  status ID | complete ID --confirm-publish [--background] | cancel ID --confirm-cancel
+  publication ID
+Use --background with publish or complete for durable asynchronous publication.
   revoke TOKEN --confirm-revoke
 Options for stage and publish
   --title TEXT --expires SECONDS --captions FILE --password --download --job NAME
@@ -37,6 +39,7 @@ async function main() {
   const tokenCommands = [
     "status",
     "complete",
+    "publication",
     "cancel",
     "show",
     "summary",
@@ -58,6 +61,7 @@ async function main() {
     allowPositionals: true,
     options: {
       help: bool,
+      background: bool,
       title: string,
       duration: string,
       expires: string,
@@ -96,8 +100,9 @@ async function main() {
     download: ["password"],
     cut: ["start", "end"],
     stage: [...uploadOptions, "confirm-upload"],
-    publish: [...uploadOptions, "confirm-publish"],
-    complete: ["confirm-publish"],
+    publish: [...uploadOptions, "confirm-publish", "background"],
+    complete: ["confirm-publish", "background"],
+    publication: [],
     cancel: ["confirm-cancel"],
     revoke: ["confirm-revoke"],
   };
@@ -129,6 +134,7 @@ async function main() {
         )
         .map(({ cues, ...row }) => row);
     if (command === "status") return await api.status(arg);
+    if (command === "publication") return await api.publication(arg);
     if (command === "cancel") {
       return await api.cancel(arg);
     }
@@ -191,6 +197,7 @@ async function main() {
       if (command === "stage") return staged;
       id = staged.id;
     }
+    if (v.background) return await api.queuePublication(id);
     const result = await api.complete(id);
     return { url: api.viewerURL(result.token), expiresAt: result.expiresAt };
   } finally {

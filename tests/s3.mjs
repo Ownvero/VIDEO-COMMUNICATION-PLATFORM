@@ -339,3 +339,65 @@ if (process.env.TEST_RCLONE) {
     );
   });
 }
+
+if (process.env.TEST_RCLONE) {
+  test(
+    "Queued S3 publication resumes automatically after denied storage access and restart",
+    { timeout: 30000 },
+    async (t) => {
+      const { base, options } = await rclone(t);
+      const root = join(base, "queue");
+      const env = {
+        MEDIA_S3_FILE: join(base, "service.json"),
+        PUBLISH_KEY: key(),
+      };
+      await writeFile(
+        env.MEDIA_S3_FILE,
+        JSON.stringify({ ...options, secretKey: key() }),
+        { mode: 0o600 },
+      );
+      async function wait(api, id, state) {
+        for (let i = 0; i < 200; i++) {
+          const info = await api.publication(id);
+          if (info.state === state) return info;
+          await delay(60);
+        }
+        assert.fail("Timed out waiting for " + state);
+      }
+      const id = await serve(
+        root,
+        async (api) => {
+          await api.login(env.PUBLISH_KEY);
+          const { id } = await api.stage(
+            new Blob([fixture], { type: "video/webm" }),
+            { title: "Retry me", duration: 0.3, download: true },
+          );
+          assert.equal((await api.queuePublication(id)).state, "queued");
+          const retry = await wait(api, id, "retrying");
+          assert.ok(Number.isSafeInteger(retry.retryAt));
+          assert.equal(retry.attempts, 1);
+          assert.deepEqual(await api.list(), []);
+          return id;
+        },
+        env,
+      );
+      await writeFile(env.MEDIA_S3_FILE, JSON.stringify(options));
+      await serve(
+        root,
+        async (api) => {
+          await api.login(env.PUBLISH_KEY);
+          const { token } = await wait(api, id, "published");
+          assert.deepEqual(
+            Buffer.from(await (await api.download(token)).arrayBuffer()),
+            fixture,
+          );
+          assert.equal((await api.list()).length, 1);
+          assert.equal((await api.complete(id)).token, token);
+          await api.revoke(token);
+          await assert.rejects(api.publication(id), { status: 404 });
+        },
+        env,
+      );
+    },
+  );
+}

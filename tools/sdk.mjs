@@ -125,6 +125,17 @@ export class Ownvero {
   complete(id) {
     return this.#request(upload(id) + "/complete", "POST", {});
   }
+  queuePublication(id) {
+    return this.#request(
+      upload(id) + "/complete",
+      "POST",
+      {},
+      { Prefer: "respond-async" },
+    );
+  }
+  publication(id) {
+    return this.#request(upload(id) + "/publication");
+  }
 
   // With a job name, bind the resume key to the actual bytes so a different
   // same-size file cannot append to an earlier interrupted upload.

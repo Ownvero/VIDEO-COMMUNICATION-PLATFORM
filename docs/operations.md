@@ -130,3 +130,26 @@ The routes are [Studio ZIP](http://127.0.0.1:4173/downloads/Ownvero-self-hosted.
 The CLI, S3 uploader, project cutter and encrypted snapshot utility read bounded byte ranges with 64-bit file positions. Each read checks the open file's identity, byte count and change times. Keep input files unchanged until processing completes. A file modified during transfer requires a fresh upload. Use the CLI's `--job` option to tie a resumable staging key to a hash of all input bytes. Leave enough local storage for staging even when S3 serves the finished recordings.
 
 To exercise the large backup path, run `TEST_LARGE_BACKUP=1 node --test tests/server-files.mjs` with at least 9 GiB of free temporary storage. The test writes a sparse file, encrypts a stopped SQLite snapshot, reads back and authenticates every block, restores into a fresh directory and checks a random marker beyond byte 4,294,967,296. This tests file handling independently of media decoding.
+
+## Durable publication
+
+A staged upload stays private. After all bytes reach the server, a publisher can explicitly schedule publication in the service. This works independently of browser export, which still needs an open tab. Running a queue requires the same single service process and durable volume as synchronous publication.
+
+```sh
+node tools/ownvero.mjs publish demo.mp4 --duration 45 --job demo-take-1 --background --confirm-publish
+node tools/ownvero.mjs publication UPLOAD_ID
+```
+
+For an already staged file, run `node tools/ownvero.mjs complete UPLOAD_ID --background --confirm-publish`. Keep the returned ID private. Use `OWNVERO_URL` and `OWNVERO_KEY` as in the [developer guide](developer.md). The HTTP equivalent is a POST to `/api/uploads/{id}/complete` with `Prefer: respond-async` and the normal publishing headers. A 202 response acknowledges the durable request. Poll the authenticated `Location` at `GET /api/uploads/{id}/publication` for the outcome. The Node SDK provides `queuePublication(id)` and `publication(id)`. Existing synchronous clients continue to receive a finished share.
+
+| State | What to do |
+| --- | --- |
+| staged | Finish uploading and choose whether to publish. |
+| queued or publishing | Poll until the link is ready. An owner or the original publisher may cancel an idle upload. If it is busy, poll again and revoke any resulting share. |
+| retrying | Check disk, database and object storage availability. The next attempt is scheduled for `retryAt` in Unix milliseconds. |
+| failed | Check `reason`. Replace damaged media, or restore service access and authorise a new attempt with the current publishing key. |
+| published | The result includes the share token and expiry. Follow the configured audience and password policy. |
+
+The database stores the approval fingerprint and retry deadline. A single worker revalidates the approving account, role and credential on restart and resumes from committed S3 parts. A key change, account removal or role change invalidates that approval. Logging out ends the session and leaves intentionally queued work in place. Failed media validation stops retries. Storage retries use exponential backoff from five seconds to five minutes, with at most ten attempts. The worker removes the queue row in the transaction that publishes the token. Unpublished jobs follow the seven-day abandoned upload policy.
+
+Set `PUBLICATION_WORKER=0` to pause dispatch, including before bringing up a restored backup. Review the audit events `publication.queued`, `publication.failed` and `share.published`, reconcile pending work, revoked links and credential changes, and keep the instance isolated until the restore is approved. Restart with `PUBLICATION_WORKER=1` to resume processing.

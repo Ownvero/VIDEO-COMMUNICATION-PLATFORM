@@ -14,6 +14,7 @@ import {
   editReview,
 } from "./review.mjs";
 import { MediaStorage } from "./storage.mjs";
+import { ensureJobs, PublicationJobs } from "./jobs.mjs";
 import { connect } from "./database.mjs";
 import { mkdirSync } from "node:fs";
 import { statfs, rm } from "node:fs/promises";
@@ -75,6 +76,8 @@ export class Store {
     this.query = this.db.query;
     this.atomic = this.db.atomic;
     await this.atomic(ensureReviews);
+    await this.atomic(ensureJobs);
+    this.jobs = new PublicationJobs(this);
     await this.storage.open(this.query, this.media);
   }
   async audit(user, event, id, query = this.query) {
@@ -174,9 +177,12 @@ export class Store {
       return { id, offset: 0 };
     });
   }
-  async owned(user, id) {
+  async owned(user, id, withJob = false) {
     const row = await this.query(
-      "SELECT * FROM uploads WHERE workspace=? AND id=?",
+      withJob
+        ? `SELECT uploads.*, j.attempts, j.available, j.failure FROM uploads
+          LEFT JOIN publication_jobs j ON j.upload=uploads.id WHERE workspace=? AND id=?`
+        : "SELECT * FROM uploads WHERE workspace=? AND id=?",
     ).get(user.workspace, id);
     check(
       row &&
@@ -219,38 +225,42 @@ export class Store {
       return { offset: offset + bytes.length };
     });
   }
-  complete(user, id) {
-    return this.exclusive(id, async () => {
-      const row = await this.owned(user, id);
-      if (row.token) return present(await this.find(row.token));
-      check(row.size === row.offset, 409, "Missing upload parts.");
-      await validateFile(this.path(id), row);
-      await this.storage.publish(row, this.path(id));
-      const result = await this.atomic(async (query) => {
-        const now = Date.now();
-        row.expiresAt = row.ttl ? now + row.ttl * 1000 : null;
-        row.token = randomId();
-        await query(
-          'UPDATE uploads SET token=?, touched=?, "expiresAt"=? WHERE id=?',
-        ).run(row.token, now, row.expiresAt, id);
-        await this.audit(user, "share.published", id, query);
-        const seed = await query(
-          "SELECT settings FROM review_settings WHERE upload=?",
-        ).get(id);
-        // An upload can be paused for days. The request starts at publication.
-        const settings = seed && JSON.parse(seed.settings);
-        if (settings?.decision) {
-          settings.decision.requested = now;
-          await query(
-            "UPDATE review_settings SET settings=? WHERE upload=?",
-          ).run(JSON.stringify(settings), id);
-          await this.audit(user, "review.requested", id, query);
-        }
-        return present(row);
-      });
-      await this.storage.release(id, this.path(id));
-      return result;
+  async complete(user, id) {
+    await this.owned(user, id);
+    return this.exclusive(id, () => this.finalize(user, id));
+  }
+  async finalize(user, id) {
+    const row = await this.owned(user, id);
+    if (row.token) return present(await this.find(row.token));
+    check(row.size === row.offset, 409, "Missing upload parts.");
+    await validateFile(this.path(id), row);
+    await this.storage.publish(row, this.path(id));
+    const result = await this.atomic(async (query) => {
+      const now = Date.now();
+      row.expiresAt = row.ttl ? now + row.ttl * 1000 : null;
+      row.token = randomId();
+      await query(
+        'UPDATE uploads SET token=?, touched=?, "expiresAt"=? WHERE id=?',
+      ).run(row.token, now, row.expiresAt, id);
+      await query("DELETE FROM publication_jobs WHERE upload=?").run(id);
+      await this.audit(user, "share.published", id, query);
+      const seed = await query(
+        "SELECT settings FROM review_settings WHERE upload=?",
+      ).get(id);
+      // An upload can be paused for days. The request starts at publication.
+      const settings = seed && JSON.parse(seed.settings);
+      if (settings?.decision) {
+        settings.decision.requested = now;
+        await query("UPDATE review_settings SET settings=? WHERE upload=?").run(
+          JSON.stringify(settings),
+          id,
+        );
+        await this.audit(user, "review.requested", id, query);
+      }
+      return present(row);
     });
+    await this.storage.release(id, this.path(id));
+    return result;
   }
   async list(user) {
     return (

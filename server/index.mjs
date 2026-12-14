@@ -230,12 +230,22 @@ async function request(req, res, auth, store, releases, speech) {
       await store.begin(user, body, req.headers["idempotency-key"]),
     );
   }
-  const upload = /^\/api\/uploads\/([\w-]{32})(\/complete)?$/.exec(path);
+  const upload =
+    /^\/api\/uploads\/([\w-]{32})(\/complete|\/publication)?$/.exec(path);
   if (upload) {
     requirePublisher();
     const [, id, finish] = upload;
-    if (finish && method === "POST")
+    if (finish === "/publication" && method === "GET")
+      return json(res, await store.jobs.status(user, id));
+    if (finish === "/complete" && method === "POST") {
+      if (req.headers.prefer === "respond-async") {
+        const job = await store.jobs.enqueue(user, id);
+        res.setHeader("Preference-Applied", "respond-async");
+        res.setHeader("Location", "/api/uploads/" + id + "/publication");
+        return json(res, job, job.state === "published" ? 200 : 202);
+      }
       return json(res, await store.complete(user, id));
+    }
     check(!finish, ...absent);
     if (method === "GET") return json(res, await store.status(user, id));
     if (method === "PATCH") {
@@ -436,7 +446,7 @@ export async function start(options = config()) {
   );
   server.on("close", () => {
     clearInterval(cleanup);
-    server.closedDatabase = store.db.close();
+    server.closedDatabase = store.jobs.stop().then(() => store.db.close());
   });
   try {
     await new Promise((ok, fail) => {
@@ -451,6 +461,7 @@ export async function start(options = config()) {
     await store.db.close();
     throw error;
   }
+  store.jobs.wake();
   return server;
 }
 

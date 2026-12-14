@@ -137,6 +137,7 @@ function pgQuery(connection) {
           "offset",
           "ttl",
           "touched",
+          "available",
           "expiresAt",
           "created",
           "total",

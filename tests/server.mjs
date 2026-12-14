@@ -63,7 +63,7 @@ async function setup(t, env = {}, accounts) {
     pgUrl.pathname = "/" + database;
     env.POSTGRES_URL = pgUrl.href;
   }
-  const options = config({ ...env, PORT: "0", DATA_DIR: data });
+  let options;
   let server;
   const stop = async () => {
     const closed = once(server, "close");
@@ -71,8 +71,9 @@ async function setup(t, env = {}, accounts) {
     await closed;
     await server.closedDatabase;
   };
-  const restart = async () => {
+  const restart = async (overrides = {}) => {
     if (server) await stop();
+    options = config({ ...env, ...overrides, PORT: "0", DATA_DIR: data });
     server = await start(options);
   };
   t.after(async () => {
@@ -474,4 +475,144 @@ test("connection lost midway through a chunk never advances the cursor", async (
     (await call("GET", shares + "/" + token + "/media")).value,
     webm,
   );
+});
+
+async function awaitPublication(call, path, headers, state) {
+  for (let i = 0; i < 200; i++) {
+    const { value } = await call(
+      "GET",
+      path + "/publication",
+      undefined,
+      headers,
+    );
+    if (value.state === state) return value;
+    await delay(50);
+  }
+  assert.fail("Timed out waiting for " + state);
+}
+
+test("Durable publication is explicit, isolated, cancellable and resumes only with the original publishing grant", async (t) => {
+  const accounts = [
+    { actor: "editor", workspace: "room", role: "publisher", key: randomId() },
+    { actor: "other", workspace: "room", role: "publisher", key: randomId() },
+    { actor: "boss", workspace: "other", role: "owner", key: randomId() },
+    { actor: "manager", workspace: "room", role: "owner", key: randomId() },
+    { actor: "viewer", workspace: "room", role: "reviewer", key: randomId() },
+  ];
+  const { call, patch, restart, data } = await setup(
+    t,
+    { PUBLICATION_WORKER: "0" },
+    accounts,
+  );
+  const login = async (i) => ({
+    cookie: (await call("POST", session, { key: accounts[i].key })).cookie,
+  });
+  const editor = await login(0);
+  const owner = await login(3);
+  const details = { ...publication, audience: "team" };
+  const prepare = async () => {
+    const {
+      value: { id },
+    } = await call("POST", upload, details, editor);
+    const url = upload + "/" + id;
+    await call(
+      "POST",
+      url + "/complete",
+      {},
+      { ...editor, prefer: "respond-async" },
+      409,
+    );
+    await patch(id, 0, webm, editor);
+    const unqueued = (
+      await call("GET", url + "/publication", undefined, editor)
+    ).value;
+    assert.equal(unqueued.state, "staged");
+    return url;
+  };
+  const queue = async (url, user, status = 202) =>
+    call(
+      "POST",
+      url + "/complete",
+      {},
+      { ...user, prefer: "respond-async" },
+      status,
+    );
+  const unlisted = await prepare();
+  const cancelled = await prepare();
+  const removed = await prepare();
+  const authorized = await prepare();
+  for (const [index, code] of [
+    [1, 404],
+    [2, 404],
+    [4, 403],
+  ]) {
+    const denied = await login(index);
+    await queue(removed, denied, code);
+    await call("GET", removed + "/publication", undefined, denied, code);
+  }
+  await queue(cancelled, editor);
+  await call("DELETE", cancelled, undefined, editor);
+  await queue(removed, editor);
+  const queued = await queue(authorized, owner);
+  assert.equal(queued.headers.location, authorized + "/publication");
+  assert.equal(queued.headers["preference-applied"], "respond-async");
+  assert.equal(queued.value.state, "queued");
+  assert.deepEqual((await queue(authorized, editor)).value, queued.value);
+  assert.deepEqual((await call("GET", shares, undefined, owner)).value, []);
+  accounts[0].key = randomId();
+  writeFileSync(join(data, "keys"), JSON.stringify(accounts));
+  await restart({ PUBLICATION_WORKER: "1" });
+  const refreshed = await login(0);
+  await call("GET", cancelled + "/publication", undefined, refreshed, 404);
+  const done = await awaitPublication(call, authorized, refreshed, "published");
+  assert.equal(
+    (await queue(authorized, refreshed, 200)).value.token,
+    done.token,
+  );
+  const failed = await awaitPublication(call, removed, refreshed, "failed");
+  assert.equal(failed.reason, "authorization");
+  assert.equal(
+    (await call("GET", unlisted + "/publication", undefined, refreshed)).value
+      .state,
+    "staged",
+  );
+  assert.equal(
+    (await call("GET", shares, undefined, refreshed)).value.length,
+    1,
+  );
+  await queue(removed, refreshed);
+  const retried = await awaitPublication(call, removed, refreshed, "published");
+  assert.notEqual(done.token, retried.token);
+  const media = shares + "/" + retried.token + "/media";
+  await call("GET", media, undefined, {}, 403);
+  assert.deepEqual(
+    (await call("GET", media, undefined, refreshed)).value,
+    webm,
+  );
+  const history = (await call("GET", "/api/audit", undefined, await login(3)))
+    .value;
+  assert.equal(
+    history.filter(({ event }) => event === "share.published").length,
+    2,
+  );
+  assert.equal(
+    history.filter(({ event }) => event === "publication.failed").length,
+    1,
+  );
+});
+
+test("Invalid media in the publication queue stays private and reports a terminal failure", async (t) => {
+  const { call, patch } = await setup(t);
+  const {
+    value: { id },
+  } = await call("POST", upload, publication);
+  await patch(id, 0, Buffer.alloc(webm.length));
+  const path = upload + "/" + id;
+  await call("POST", path + "/complete", {}, { prefer: "respond-async" }, 202);
+  assert.equal(
+    (await awaitPublication(call, path, {}, "failed")).reason,
+    "media",
+  );
+  assert.deepEqual((await call("GET", shares)).value, []);
+  await call("DELETE", path);
 });

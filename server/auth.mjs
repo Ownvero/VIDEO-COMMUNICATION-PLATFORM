@@ -119,6 +119,13 @@ export function config(env = process.env) {
   }
   if ((publicOrigin || file) && !keys.size)
     throw Error("Publishing keys required.");
+  if (
+    env.PUBLICATION_WORKER !== undefined &&
+    !["0", "1"].includes(env.PUBLICATION_WORKER)
+  )
+    throw Error(
+      "Use PUBLICATION_WORKER=0 to pause queued publications or 1 to run them.",
+    );
   const quota = Number(env.QUOTA_BYTES || 50 * 2 ** 30);
   const reserve = Number(env.RESERVE_BYTES || 128 * 2 ** 20);
   const retention = Number(env.RETENTION_DAYS || 0);
@@ -144,6 +151,7 @@ export function config(env = process.env) {
     downloadDirectory: env.OWNVERO_DOWNLOAD_DIR,
     data: env.DATA_DIR || "data",
     views: env.COUNT_VIEWS !== "0",
+    publicationWorker: env.PUBLICATION_WORKER !== "0",
   };
 }
 

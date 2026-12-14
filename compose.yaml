@@ -14,6 +14,7 @@ services:
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:?Set the public HTTPS origin, without trailing slash}"
       WORKSPACES_FILE: /run/secrets/workspaces
       RETENTION_DAYS: "${RETENTION_DAYS:-0}"
+      PUBLICATION_WORKER: "${PUBLICATION_WORKER:-1}"
       COUNT_VIEWS: "${COUNT_VIEWS:-1}"
       QUOTA_BYTES: "${QUOTA_BYTES:-53687091200}"
       RESERVE_BYTES: "${RESERVE_BYTES:-134217728}"
