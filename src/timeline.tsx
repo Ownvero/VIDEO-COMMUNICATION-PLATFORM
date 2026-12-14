@@ -279,7 +279,20 @@ export function Timeline({
     order.splice(to, 0, ...order.splice(from, 1));
     change(arrange(edit, order), duration(order.slice(0, to)) + 0.001);
   }
-  const ticks = zoom * (window.innerWidth < 650 ? 4 : 8);
+  // Measure the timeline itself. A viewport resize or inspector change can
+  // leave a paused player with more timestamps than will fit.
+  const [viewportWidth, resize] = useState(window.innerWidth);
+  useEffect(() => {
+    const viewport = ruler.current!.parentElement!;
+    const observer = new ResizeObserver(([entry]) =>
+      resize(entry.contentRect.width),
+    );
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
+  const labelSpace = total >= 3600 ? 95 : 76;
+  const ticks =
+    zoom * Math.max(2, Math.min(8, Math.floor(viewportWidth / labelSpace)));
   return (
     <div className="tracks">
       <div style={{ width: zoom * 100 + "%" }} className="ruler" ref={ruler}>

@@ -379,15 +379,23 @@ export async function exportMovie(
     }
   }
   const sound = mix ? job.sound : "none";
-  const priming = mix ? await measureDelay(job.audio!, signal) : 0;
-
-  const sink = options.sink ?? (await openSink(options.name));
+  let priming = 0,
+    sink: Sink;
+  try {
+    signal.throwIfAborted();
+    if (mix) priming = await measureDelay(job.audio!, signal);
+    sink = options.sink ?? (await openSink(options.name));
+  } catch (error) {
+    mix?.close();
+    throw error;
+  }
   const scope = new AbortController();
   const release = () => scope.abort();
   signal.addEventListener("abort", release, { once: true });
   let videoEncoder: VideoEncoder | undefined,
     audioEncoder: AudioEncoder | undefined;
   try {
+    signal.throwIfAborted();
     let failure: unknown;
     const queue: Packet[] = [];
     let mp4: MovieWriter | undefined, webm: WebmWriter | undefined;
@@ -492,8 +500,8 @@ export async function exportMovie(
             samples:
               sound === "aac"
                 ? 1024
-                : opusSamples(data) ??
-                  Math.round(((chunk.duration ?? 20000) * rate) / 1e6),
+                : (opusSamples(data) ??
+                  Math.round(((chunk.duration ?? 20000) * rate) / 1e6)),
           });
         },
         error: (e) => (failure = e),
@@ -539,12 +547,17 @@ export async function exportMovie(
       const camera = p.sources.find((s) => s.id === clip.source)?.tracks
         ?.camera;
       const when = camera
-        ? trackTime(p.edit.layout.mix, "camera", target,
-            p.sources.find((s) => s.id === camera)!.duration)
+        ? trackTime(
+            p.edit.layout.mix,
+            "camera",
+            target,
+            p.sources.find((s) => s.id === camera)!.duration,
+          )
         : undefined;
-      const layer = camera && when !== undefined
-        ? await readers.get(camera)!.at(when)
-        : undefined;
+      const layer =
+        camera && when !== undefined
+          ? await readers.get(camera)!.at(when)
+          : undefined;
       const frame = main
         ? Object.assign(main, {
             layers: { camera: layer as unknown as HTMLVideoElement },
@@ -687,6 +700,7 @@ export async function verify(
     signal: AbortSignal;
   },
 ) {
+  expect.signal.throwIfAborted();
   const checks: string[] = [];
   const fail = (why: string) => {
     throw Error("The finished file failed verification: " + why);
@@ -712,6 +726,7 @@ export async function verify(
     const reader = new StreamReader(blob, audio!, rate);
     try {
       for (const at of [0, Math.max(0, expect.seconds - 1)]) {
+        expect.signal.throwIfAborted();
         const pcm = await reader.read(Math.round(at * rate), rate / 2);
         if (pcm.some((c) => c.some((v) => !Number.isFinite(v))))
           fail("sound did not decode.");
@@ -724,14 +739,43 @@ export async function verify(
   const v = document.createElement("video");
   v.muted = true;
   const url = URL.createObjectURL(blob);
-  try {
-    const ready = new Promise<void>((done, reject) => {
-      v.onloadedmetadata = () => done();
-      v.onerror = () =>
-        reject(Error("The browser cannot open the finished file."));
+  // Metadata and seek events may never arrive when a decoder or backing
+  // file becomes unavailable. Keep cancellation responsive during readback.
+  function waitFor(event: "loadedmetadata" | "seeked", action: () => void) {
+    const { signal } = expect;
+    signal.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      const finish = (error?: unknown) => {
+        clearTimeout(timer);
+        v.removeEventListener(event, ready);
+        v.removeEventListener("error", failed);
+        signal.removeEventListener("abort", cancel);
+        if (error) reject(error);
+        else resolve();
+      };
+      const ready = () => finish();
+      const failed = () =>
+        finish(Error("The browser cannot decode the finished file."));
+      const cancel = () => finish(signal.reason);
+      const timer = setTimeout(
+        () =>
+          finish(Error("The browser timed out checking the finished file.")),
+        30000,
+      );
+      signal.addEventListener("abort", cancel, { once: true });
+      v.addEventListener("error", failed);
+      v.addEventListener(event, ready);
+      try {
+        action();
+      } catch (e) {
+        finish(e);
+      }
     });
-    v.src = url;
-    await ready;
+  }
+  try {
+    await waitFor("loadedmetadata", () => {
+      v.src = url;
+    });
     if (v.videoWidth !== expect.width || v.videoHeight !== expect.height)
       fail("picture size " + v.videoWidth + "×" + v.videoHeight + ".");
     if (
@@ -759,13 +803,9 @@ export async function verify(
       expect.seconds / 2,
       Math.max(0, expect.seconds - 0.05),
     ]) {
-      expect.signal.throwIfAborted();
-      const seeked = new Promise<void>((done, reject) => {
-        v.onseeked = () => done();
-        v.onerror = () => reject(Error("A picture failed to decode."));
+      await waitFor("seeked", () => {
+        v.currentTime = at;
       });
-      v.currentTime = at;
-      await seeked;
     }
     checks.push("pictures decoded at start, middle and end");
   } finally {

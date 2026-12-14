@@ -24,9 +24,11 @@ const json = async (path) => JSON.parse(await readFile(path, "utf8"));
 const format = (obj) => JSON.stringify(obj, null, 2) + "\n";
 const pkg = await json("package.json");
 const manifest = await json("extension/manifest.json");
-if (manifest.version !== pkg.version.split("-")[0] ||
-    (manifest.version_name ?? manifest.version) !== pkg.version ||
-    manifest.manifest_version !== 3)
+if (
+  manifest.version !== pkg.version.split("-")[0] ||
+  (manifest.version_name ?? manifest.version) !== pkg.version ||
+  manifest.manifest_version !== 3
+)
   throw Error("Check extension release version.");
 const app = await readFile("dist/app.js", "utf8");
 const match = app.match(
@@ -164,7 +166,6 @@ try {
   ])
     await copy(item, web);
   await copyModules("node_modules/postgres/src", ".js");
-  const modules = await readdir("server");
   for (const name of [
     "auth",
     "database",
@@ -174,9 +175,9 @@ try {
     "review",
     "transcription",
     "store",
-    ...["audience", "storage", "whisperModels"].filter((name) =>
-      modules.includes(name + ".mjs"),
-    ),
+    "audience",
+    "storage",
+    "whisperModels",
   ])
     await copy("server/" + name + ".mjs", web);
   for (const name of [
@@ -203,6 +204,7 @@ try {
     "protocol",
     "recording",
     "studio",
+    "versions",
     "transcription",
   ])
     await copy("docs/" + name + ".md", web);
