@@ -251,11 +251,113 @@ test("independent microphone, system and camera shifts survive autosave and rend
     }, result.toString("base64"));
     expect(Math.min(...colours)).toBeGreaterThan(140);
   } else {
-    test
-      .info()
-      .annotations.push({
-        type: "capability",
-        description: await page.locator(".precise .plan").innerText(),
-      });
+    test.info().annotations.push({
+      type: "capability",
+      description: await page.locator(".precise .plan").innerText(),
+    });
   }
+});
+
+test("relink checks duration, replaces a linked microphone, and preserves original audio in saved versions", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await upload(page, await linkedArchive());
+  await expect(button(page, "Play")).toBeEnabled();
+  await click(page, "Edit history");
+  await page.getByLabel("Version name").fill("Original sound");
+  await click(page, "Save version");
+  await click(page, "Close");
+  await saved(page);
+  const assets = page.locator(".asset");
+  await click(assets.first(), "Relink source");
+  await page
+    .getByLabel("Replacement file")
+    .setInputFiles("tests/server-colours.mp4");
+  await click(page, "Update current cut");
+  await expect(page.getByRole("alert")).toContainText("shorter");
+  await click(page, "Close");
+  await expect(assets).toHaveCount(4);
+  await click(assets.nth(2), "Relink source");
+  await page.getByLabel("Replacement file").setInputFiles({
+    name: "dub.wav",
+    mimeType: "audio/wav",
+    buffer: pulse(0.75),
+  });
+  await click(page, "Update current cut");
+  await expect(assets).toHaveCount(5);
+  await expect(button(page, "Play")).toBeEnabled();
+  const checkMix = async (at) => {
+    const wav = await download(page, "WAV");
+    const peaks = [];
+    for (let i = 44; i < wav.length; i += 4)
+      if (Math.abs(wav.readInt16LE(i)) > 10000) peaks.push((i - 44) / 4);
+    expect(peaks).toEqual([Math.round(44100 * at), 44100 * 1.5]);
+  };
+  await checkMix(0.75);
+  await click(page, "Undo");
+  await checkMix(0.25);
+  await click(page, "Redo");
+  await saved(page);
+  const archive = await download(page, "Editable project");
+  await click(page, "Back to library");
+  await upload(page, {
+    name: "relinked.ownvero",
+    buffer: archive,
+    mimeType: "application/octet-stream",
+  });
+  await expect(button(page, "Play")).toBeEnabled();
+  await checkMix(0.75);
+  await click(page, "Edit history");
+  confirm(page);
+  await click(page, "Restore Original sound");
+  await checkMix(0.25);
+});
+
+test("reconnecting missing source fragments repairs saved versions and undo history", async ({
+  page,
+}) => {
+  await open(page);
+  await click(page, "Edit history");
+  await page.getByLabel("Version name").fill("Clean");
+  await click(page, "Save version");
+  await click(page, "Close");
+  await page.getByLabel("Text overlay").fill("Draft");
+  await saved(page);
+  await click(page, "Back to library");
+  // Remove the sole imported fragment in this isolated browser context.
+  await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open("ownvero");
+        req.onsuccess = () => {
+          const tx = req.result.transaction("chunks", "readwrite");
+          tx.objectStore("chunks").clear();
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+  );
+  await page.locator("article .open").click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Missing media fragments",
+  );
+  await click(page, "Relink source");
+  await page
+    .getByLabel("Replacement file")
+    .setInputFiles("tests/native-fixture.mp4");
+  await click(page, "Reconnect all versions");
+  await expect(button(page, "Play")).toBeEnabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await click(page, "Undo");
+  await expect(page.getByLabel("Text overlay")).toHaveValue("");
+  await saved(page);
+  await page.reload();
+  await page.locator("article .open").click();
+  await click(page, "Edit history");
+  confirm(page);
+  await click(page, "Restore Clean");
+  await click(page, "Play");
+  await expect(button(page, "Pause")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
