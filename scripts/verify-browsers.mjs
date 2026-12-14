@@ -88,7 +88,16 @@ try {
           opus: await audio("opus"),
         };
       });
+      if (result.capabilities.recorder) {
+        await expect(button("Start recording")).toBeEnabled();
+      } else {
+        await expect(button("Start recording")).toHaveCount(0);
+        await expect(
+          page.getByText(/This browser cannot record/),
+        ).toBeVisible();
+      }
       await capture("library");
+      await fits(320, 640);
       await fits(375, 740);
       await capture("library-mobile");
       await fits(1380, 880);
@@ -105,6 +114,7 @@ try {
           .catch(() => {});
       await expect(button("Play")).toBeEnabled({ timeout: 20000 });
       await capture("studio");
+      await fits(320, 640);
       await fits(375, 740);
       await expect
         .poll(() =>

@@ -41,7 +41,7 @@ export const initial: CaptureOptions = {
   position: "Bottom right",
 };
 export function mimeFor(audio = false, mp4 = false) {
-  if (!("MediaRecorder" in window)) return "";
+  if (typeof MediaRecorder === "undefined") return "";
   const options = audio
     ? ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"]
     : mp4

@@ -23,6 +23,7 @@ import {
   initial,
   micConstraints,
   supportsVp9,
+  mimeFor,
   permissionError,
   type Preparation,
 } from "./capture.ts";
@@ -684,6 +685,14 @@ export function Recorder({
   const scope = useRef<AbortController | null>(null);
   const change = (v: Partial<CaptureOptions>) => set({ ...o, ...v });
   const display = o.mode.startsWith("Screen");
+  const unavailable = !navigator.mediaDevices
+    ? "For recording, open Ownvero on HTTPS or localhost. You can still import a file."
+    : !mimeFor(o.mode === "Audio") &&
+        !(o.mode !== "Audio" && o.codec === "vp9" && supportsVp9())
+      ? "This browser cannot record in this mode. Import a file or record with desktop Chrome."
+      : display && !navigator.mediaDevices.getDisplayMedia
+        ? "Screen capture is unavailable here. Choose Camera or Audio, or import a file."
+        : "";
   function cancel() {
     scope.current?.abort();
     scope.current = null;
@@ -748,55 +757,63 @@ export function Recorder({
       <section className="recorder" aria-label="Recorder">
         <div className="recordControls">
           <h2>New recording</h2>
-          <div className="row inputs">
-            <label className="mode">
-              {display ? (
-                <Monitor />
-              ) : o.mode === "Camera" ? (
-                <Camera />
-              ) : (
-                <AudioLines />
+          {typeof MediaRecorder !== "undefined" && navigator.mediaDevices && (
+            <div className="row inputs">
+              <label className="mode">
+                {display ? (
+                  <Monitor />
+                ) : o.mode === "Camera" ? (
+                  <Camera />
+                ) : (
+                  <AudioLines />
+                )}
+                <select
+                  aria-label="Recording mode"
+                  value={o.mode}
+                  onChange={(e) => change({ mode: e.target.value as Mode })}
+                >
+                  {modes.map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+                <ChevronDown />
+              </label>
+              {o.mode !== "Audio" && (
+                <button
+                  aria-pressed={o.mic}
+                  onClick={() => change({ mic: !o.mic })}
+                >
+                  {o.mic ? <Mic /> : <MicOff />}
+                  <span>
+                    Microphone{" "}
+                    <span aria-hidden="true">{o.mic ? "on" : "off"}</span>
+                  </span>
+                </button>
               )}
-              <select
-                aria-label="Recording mode"
-                value={o.mode}
-                onChange={(e) => change({ mode: e.target.value as Mode })}
-              >
-                {modes.map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-              <ChevronDown />
-            </label>
-            {o.mode !== "Audio" && (
-              <button
-                aria-pressed={o.mic}
-                onClick={() => change({ mic: !o.mic })}
-              >
-                {o.mic ? <Mic /> : <MicOff />}
-                <span>
-                  Microphone{" "}
-                  <span aria-hidden="true">{o.mic ? "on" : "off"}</span>
-                </span>
+              <Icon label="Recording settings" onClick={() => open(true)}>
+                <SlidersHorizontal />
+              </Icon>
+            </div>
+          )}
+          {unavailable ? (
+            <p className="captureUnavailable" role="status">
+              {unavailable}
+            </p>
+          ) : (
+            <div className="row">
+              <button className="recordButton" onClick={start}>
+                <span />
+                Start recording
               </button>
-            )}
-            <Icon label="Recording settings" onClick={() => open(true)}>
-              <SlidersHorizontal />
-            </Icon>
-          </div>
-          <div className="row">
-            <button className="recordButton" onClick={start}>
-              <span />
-              Start recording
-            </button>
-            <small>
-              {o.mode !== "Audio" && o.height + "p · " + o.fps + " fps"}
-              {o.mode === "Audio" && "Microphone"}
-              {o.mode !== "Audio" && o.codec === "vp9" && " · VP9"}
-              {o.countdown > 0 && " · " + o.countdown + "s delay"}
-              {o.mode !== "Audio" && o.markup && " · Markup"}
-            </small>
-          </div>
+              <small>
+                {o.mode !== "Audio" && o.height + "p · " + o.fps + " fps"}
+                {o.mode === "Audio" && "Microphone"}
+                {o.mode !== "Audio" && o.codec === "vp9" && " · VP9"}
+                {o.countdown > 0 && " · " + o.countdown + "s delay"}
+                {o.mode !== "Audio" && o.markup && " · Markup"}
+              </small>
+            </div>
+          )}
         </div>
         <button
           className="tourLaunch"
