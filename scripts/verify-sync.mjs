@@ -2,6 +2,7 @@
 // Tests StreamReader, FrameReader, and full exportMovie (MP4 & WebM) against
 // FFmpeg ground truth across clean, stream-copied, offset, B-frame, paused-gap,
 // and VFR fixtures.
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +10,6 @@ import { tmpdir } from "node:os";
 import { chromium } from "@playwright/test";
 import esbuild from "esbuild";
 
-const dir = mkdtempSync(join(tmpdir(), "ownvero-sync-"));
 const ff = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
 
 // Generate a reference fixture with simultaneous white visual flashes (1 frame)
@@ -23,7 +23,10 @@ export function makeCleanFixture(
 ) {
   const times = pulseTimes.filter((t) => t < duration - 0.1);
   const vExpr = times
-    .map((t) => `between(t,${(t - 0.0005).toFixed(4)},${(t + 1 / fps - 0.0005).toFixed(4)})`)
+    .map(
+      (t) =>
+        `between(t,${(t - 0.0005).toFixed(4)},${(t + 1 / fps - 0.0005).toFixed(4)})`,
+    )
     .join("+");
   const aExpr = times
     .map(
@@ -92,7 +95,11 @@ export function measureFile(file) {
   const frameBytes = 16 * 9;
   const flashes = [];
   let inFlash = false;
-  for (let i = 0; i < vInfo.length && (i + 1) * frameBytes <= rawGray.length; i++) {
+  for (
+    let i = 0;
+    i < vInfo.length && (i + 1) * frameBytes <= rawGray.length;
+    i++
+  ) {
     let sum = 0;
     for (let k = 0; k < frameBytes; k++) sum += rawGray[i * frameBytes + k];
     const mean = sum / frameBytes;
@@ -130,7 +137,19 @@ export function measureFile(file) {
     ).frames;
     const rawPcm = execFileSync(
       "ffmpeg",
-      ["-v", "error", "-i", file, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"],
+      [
+        "-v",
+        "error",
+        "-i",
+        file,
+        "-ac",
+        "1",
+        "-ar",
+        "48000",
+        "-f",
+        "f32le",
+        "-",
+      ],
       { maxBuffer: 128 * 1024 * 1024 },
     );
     const pcm = new Float32Array(
@@ -140,7 +159,9 @@ export function measureFile(file) {
     );
     // Map contiguous PCM index -> actual container PTS using decoded audio frame table
     const firstAPts = aFrames.length
-      ? Number(aFrames[0].best_effort_timestamp_time ?? aFrames[0].pts_time ?? 0)
+      ? Number(
+          aFrames[0].best_effort_timestamp_time ?? aFrames[0].pts_time ?? 0,
+        )
       : aStart;
     // Detect if audio frames have timestamp gaps
     let cumulative = 0;
@@ -249,7 +270,40 @@ function makeVfrWebm(outFile) {
   );
 }
 
+// For an intentionally delayed track, compare the *change* in offset with
+// respect to the independently decoded source. Also check absolute timing so
+// a matched shift, a duplicate pulse or a missing final pulse cannot pass.
+function check(label, reference, pictures, sounds, from, until) {
+  const flashes = reference.flashes.filter(
+    (f) => f.pts >= from && f.pts < until,
+  );
+  const bursts = reference.bursts.filter(
+    (b) => b.time >= from && b.time < until,
+  );
+  assert.ok(flashes.length > 1, label + " insufficient reference pulses");
+  assert.equal(flashes.length, bursts.length, label + " source mismatch");
+  assert.equal(pictures.length, flashes.length, label + " flash count");
+  assert.equal(sounds.length, bursts.length, label + " burst count");
+  let maxError = 0;
+  for (let i = 0; i < flashes.length; i++) {
+    const dv = pictures[i] + from - flashes[i].pts;
+    const da = sounds[i] + from - bursts[i].time;
+    const drift = Math.abs(da - dv) * 1000;
+    const error = Math.max(Math.abs(dv) * 1000, Math.abs(da) * 1000, drift);
+    assert.ok(error <= 2.5, label + " pulse " + i + " error " + error + " ms");
+    if (Math.abs(flashes[i].pts - bursts[i].time) < 0.0025)
+      assert.ok(
+        Math.abs(pictures[i] - sounds[i]) <= 0.0025,
+        label + " raw A/V error",
+      );
+    maxError = Math.max(maxError, error);
+  }
+  return +maxError.toFixed(4);
+}
+
 if (import.meta.main) {
+  const dir = mkdtempSync(join(tmpdir(), "ownvero-sync-"));
+  let browser;
   const bundle = await esbuild.build({
     stdin: {
       contents: `
@@ -258,7 +312,9 @@ if (import.meta.main) {
         import * as demux from "./src/demux.ts";
         import * as frames from "./src/frames.ts";
         import * as model from "./src/model.ts";
-        window.OWN = { exporter, pcm, demux, frames, model };
+        import * as store from "./src/store.ts";
+        import * as sink from "./src/sink.ts";
+        window.OWN = { exporter, pcm, demux, frames, model, store, sink };
       `,
       resolveDir: process.cwd(),
       loader: "ts",
@@ -271,25 +327,63 @@ if (import.meta.main) {
   try {
     const webm20 = join(dir, "clean20.webm");
     makeCleanFixture(webm20, [
-      "-c:v", "libvpx-vp9", "-deadline", "realtime", "-g", "60",
-      "-c:a", "libopus", "-b:a", "128k",
+      "-c:v",
+      "libvpx-vp9",
+      "-deadline",
+      "realtime",
+      "-g",
+      "60",
+      "-c:a",
+      "libopus",
+      "-b:a",
+      "128k",
     ]);
     const mp4Opus20 = join(dir, "clean20-opus.mp4");
     makeCleanFixture(mp4Opus20, [
-      "-c:v", "libx264", "-profile:v", "baseline", "-preset", "ultrafast", "-g", "60",
-      "-c:a", "libopus", "-b:a", "128k",
+      "-c:v",
+      "libx264",
+      "-profile:v",
+      "baseline",
+      "-preset",
+      "ultrafast",
+      "-g",
+      "60",
+      "-c:a",
+      "libopus",
+      "-b:a",
+      "128k",
     ]);
     const mp4AacB20 = join(dir, "clean20-aac-bframes.mp4");
     makeCleanFixture(mp4AacB20, [
-      "-c:v", "libx264", "-profile:v", "main", "-bf", "2", "-preset", "ultrafast", "-g", "60",
-      "-c:a", "aac", "-b:a", "128k",
+      "-c:v",
+      "libx264",
+      "-profile:v",
+      "main",
+      "-bf",
+      "2",
+      "-preset",
+      "ultrafast",
+      "-g",
+      "60",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
     ]);
     const mp4Offset = join(dir, "offset-33ms.mp4");
     ff(
-      "-itsoffset", "0.033333", "-i", mp4Opus20,
-      "-i", mp4Opus20,
-      "-map", "0:v:0", "-map", "1:a:0",
-      "-c", "copy",
+      "-itsoffset",
+      "0.033333",
+      "-i",
+      mp4Opus20,
+      "-i",
+      mp4Opus20,
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+      "-c",
+      "copy",
       mp4Offset,
     );
     const webmSlice = join(dir, "slice-ss2.webm");
@@ -299,7 +393,16 @@ if (import.meta.main) {
     const vfrWebm = join(dir, "vfr.webm");
     makeVfrWebm(vfrWebm);
 
+    const fractional = join(dir, "fractional.webm");
+    makeCleanFixture(
+      fractional,
+      ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-c:a", "libopus"],
+      4,
+      30,
+      [32 / 30, 61 / 30, 92 / 30],
+    );
     const cases = [
+      ["fractional.webm", fractional, "video/webm", 4],
       ["clean20.webm", webm20, "video/webm", 20],
       ["clean20-opus.mp4", mp4Opus20, "video/mp4", 20],
       ["clean20-aac-bframes.mp4", mp4AacB20, "video/mp4", 20],
@@ -313,6 +416,16 @@ if (import.meta.main) {
     const truth = new Map();
     for (const [label, f] of cases) {
       const m = measureFile(f);
+      if (label === "slice-ss2.webm") {
+        // The keyframe chosen by -ss with stream copy depends on the demuxer.
+        // Match the shared source origin used by the browser, even when
+        // FFmpeg kept the original non-zero start in the container.
+        const origin = Math.min(m.aStart, m.vStart);
+        if (origin > 0.05) {
+          for (const v of m.flashes) v.pts -= origin;
+          for (const a of m.bursts) a.time -= origin;
+        }
+      }
       truth.set(label, m);
       console.log(
         label,
@@ -324,13 +437,15 @@ if (import.meta.main) {
           flashes: m.flashes.map((x) => +x.pts.toFixed(4)),
           bursts: m.bursts.map((x) => +x.time.toFixed(4)),
           avMs: m.flashes.map((x, i) =>
-            m.bursts[i] ? +((m.bursts[i].time - x.pts) * 1000).toFixed(2) : null,
+            m.bursts[i]
+              ? +((m.bursts[i].time - x.pts) * 1000).toFixed(2)
+              : null,
           ),
         }),
       );
     }
 
-    const browser = await chromium.launch({
+    browser = await chromium.launch({
       executablePath: process.env.OWNVERO_CHROMIUM || undefined,
       headless: true,
     });
@@ -346,7 +461,14 @@ if (import.meta.main) {
     await page.goto("http://127.0.0.1:49999/");
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
 
-    console.log("\n=== 2. CHROMIUM StreamReader & Full Export (forced stream) ===");
+    const rendered = join(dir, "rendered");
+    await page.route("http://127.0.0.1:49999/output", async (route) => {
+      writeFileSync(rendered, route.request().postDataBuffer());
+      await route.fulfill({ status: 204 });
+    });
+    console.log(
+      "\n=== 2. CHROMIUM StreamReader & Full Export (forced stream) ===",
+    );
     for (const [label, file, mime, dur] of cases) {
       const b64 = readFileSync(file).toString("base64");
       const res = await page.evaluate(
@@ -358,7 +480,9 @@ if (import.meta.main) {
           const pkt = await demux.packetCounts(blob);
 
           // Test StreamReader directly
-          const sr = await pcm.openReader(blob, mime, dur, 48000, { stream: true });
+          const sr = await pcm.openReader(blob, mime, dur, 48000, {
+            stream: true,
+          });
           const streamBursts = [];
           let cooldown = 0;
           for (let sec = 0; sec < Math.ceil(dur); sec++) {
@@ -399,7 +523,7 @@ if (import.meta.main) {
                 for (let k = 0; k < d.length; k += 4) sum += d[k];
                 bright = sum / (16 * 9) > 120;
               }
-              if (bright && !inFlash) videoFlashes.push(+(t).toFixed(4));
+              if (bright && !inFlash) videoFlashes.push(+t.toFixed(4));
               inFlash = bright;
             }
             fr.close();
@@ -423,13 +547,92 @@ if (import.meta.main) {
       );
       const src = truth.get(label);
       const srcAvMs = src.flashes.map((x, i) =>
-        src.bursts[i] ? +((src.bursts[i].time - x.pts) * 1000).toFixed(2) : null,
+        src.bursts[i]
+          ? +((src.bursts[i].time - x.pts) * 1000).toFixed(2)
+          : null,
       );
-      console.log(label, JSON.stringify({ ...res, expectedAvMs: srcAvMs }));
+      const readerErrorMs = check(
+        label,
+        src,
+        res.videoFlashes,
+        res.streamBursts,
+        0,
+        dur,
+      );
+      console.log(
+        label,
+        JSON.stringify({ ...res, expectedAvMs: srcAvMs, readerErrorMs }),
+      );
+      const from = label === "clean20.webm" ? 2 : 0;
+      for (const container of ["mp4", "webm"]) {
+        const report = await page.evaluate(
+          async ({ b64, mime, dur, from, container }) => {
+            const { store, model, exporter, sink } = window.OWN;
+            const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+            const source = await store.importSource(
+              new File([bytes], "sync", { type: mime }),
+            );
+            const p = model.project(source);
+            p.edit.clips[0].start = from;
+            p.edit.clips[0].end = dur;
+            await store.save(p);
+            try {
+              const { blob, report } = await exporter.exportMovie(
+                p,
+                { ...exporter.defaultPreset, container },
+                {
+                  name: "sync",
+                  signal: new AbortController().signal,
+                  allowSilent: () => false,
+                  progress: () => {},
+                },
+              );
+              if (!(await fetch("/output", { method: "POST", body: blob })).ok)
+                throw Error("Output transfer failed");
+              return report;
+            } finally {
+              await sink.removeExport("sync");
+              await store.erase(p);
+            }
+          },
+          { b64, mime, dur, from, container },
+        );
+        const out = measureFile(rendered);
+        assert.equal(out.vFrames, (dur - from) * 30, label + " output frames");
+        assert.ok(
+          Math.abs(out.duration - (dur - from)) < 0.025,
+          label + " duration",
+        );
+        const pictures = out.flashes.map((f) => f.pts);
+        const sounds = out.bursts.map((b) => b.time);
+        const errorMs = check(
+          label + " " + container,
+          src,
+          pictures,
+          sounds,
+          from,
+          dur,
+        );
+        const avMs = pictures.map(
+          (t, i) => +((sounds[i] - t) * 1000).toFixed(4),
+        );
+        console.log(
+          "SYNC",
+          JSON.stringify({
+            label,
+            container,
+            from,
+            frames: report.frames,
+            video: report.video,
+            audio: report.audio,
+            errorMs,
+            avMs,
+          }),
+        );
+      }
     }
-
-    await browser.close();
   } finally {
+    await browser?.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }

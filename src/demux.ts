@@ -49,8 +49,13 @@ export class BlobReader {
   private start = 0;
   private data = new Uint8Array(0);
   readonly blob: Blob;
-  constructor(blob: Blob) {
+  private readonly readAhead: number;
+  constructor(blob: Blob, readAhead = window) {
+    this.readAhead = readAhead;
     this.blob = blob;
+  }
+  release() {
+    this.data = new Uint8Array(0);
   }
   get size() {
     return this.blob.size;
@@ -60,7 +65,10 @@ export class BlobReader {
       throw RangeError("Read beyond the end of the file.");
     if (at < this.start || at + length > this.start + this.data.length) {
       this.start = at;
-      const end = Math.min(this.blob.size, at + Math.max(length, window));
+      const end = Math.min(
+        this.blob.size,
+        at + Math.max(length, this.readAhead),
+      );
       this.data = new Uint8Array(await this.blob.slice(at, end).arrayBuffer());
     }
     return this.data.subarray(at - this.start, at - this.start + length);

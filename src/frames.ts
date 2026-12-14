@@ -1,7 +1,7 @@
 // Sequential picture access for export. Decoding forward with WebCodecs
 // avoids the media element's per-seek decode from the previous keyframe, and
 // presentation timestamps select exactly the picture shown at each time.
-import { packetCounts, type AudioIndex } from "./demux.ts";
+import { BlobReader, packetCounts, type AudioIndex } from "./demux.ts";
 import { tick } from "./pcm.ts";
 
 export type Picture = VideoFrame & {
@@ -17,11 +17,11 @@ export class FrameReader {
   private failure: unknown;
   private frames: VideoFrame[] = []; // decoded, ascending timestamps
   private current?: Picture;
-  private readonly blob: Blob;
+  private readonly packets: BlobReader;
   private readonly index: AudioIndex;
   private readonly config: VideoDecoderConfig;
   constructor(blob: Blob, index: AudioIndex, config: VideoDecoderConfig) {
-    this.blob = blob;
+    this.packets = new BlobReader(blob, 256 * 1024);
     this.index = index;
     this.config = config;
   }
@@ -83,9 +83,7 @@ export class FrameReader {
     }
     const at = this.index.offsets[this.next],
       size = this.index.sizes[this.next];
-    const data = new Uint8Array(
-      await this.blob.slice(at, at + size).arrayBuffer(),
-    );
+    const data = await this.packets.bytes(at, size);
     decoder.decode(
       new EncodedVideoChunk({
         type: this.index.keys[this.next] ? "key" : "delta",
@@ -150,6 +148,7 @@ export class FrameReader {
     return this.current;
   }
   close() {
+    this.packets.release();
     if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
     this.decoder = undefined;
     for (const f of this.frames) f.close();

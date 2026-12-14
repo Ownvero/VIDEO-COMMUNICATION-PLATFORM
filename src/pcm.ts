@@ -1,10 +1,10 @@
 // Random-access stereo PCM at a fixed rate for one source, without decoding
 // the whole recording into memory.
 //
-// Small sources keep the established `decodeAudioData` path. Larger ones are
-// indexed (demux.ts), decoded on demand by WebCodecs and resampled with a
+// Sources with supported sample tables are indexed, decoded on demand by
+// WebCodecs and resampled with a
 // stateless filter, so sequential windows reproduce a one-pass result.
-import { audioIndex, type AudioIndex } from "./demux.ts";
+import { BlobReader, audioIndex, type AudioIndex } from "./demux.ts";
 import { inputSpan, ratio, resample, type Ratio } from "./resample.ts";
 
 export type PcmReader = {
@@ -91,10 +91,10 @@ export class StreamReader implements PcmReader {
   private start = 0;
   private length = 0;
   private data = [new Float32Array(0), new Float32Array(0)];
-  private readonly blob: Blob;
+  private readonly packets: BlobReader;
   private readonly index: AudioIndex;
   constructor(blob: Blob, index: AudioIndex, rate: number) {
-    this.blob = blob;
+    this.packets = new BlobReader(blob, 256 * 1024);
     this.index = index;
     this.rate = rate;
     this.r = ratio(index.sampleRate, rate);
@@ -162,7 +162,7 @@ export class StreamReader implements PcmReader {
     }
   }
   private seek(target: number) {
-    this.decoder?.close();
+    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
     const t =
       (target - preroll * this.index.sampleRate + this.index.skip) /
       this.index.sampleRate;
@@ -177,9 +177,9 @@ export class StreamReader implements PcmReader {
     this.ended = this.index.count === 0;
     this.pending = [];
     this.cursor = undefined;
-    this.start = this.index.count
-      ? Math.min(target, this.position(this.next))
-      : target;
+    // Decode preroll for codec state, but do not allocate the silent region
+    // between a packet before a gap and a seek into that gap.
+    this.start = target;
     this.length = 0;
     for (const d of this.data) d.fill(0);
     this.failure = undefined;
@@ -226,7 +226,12 @@ export class StreamReader implements PcmReader {
       for (const d of this.data) d.fill(0, this.length);
       this.start += drop;
     }
+    if (!this.length) this.start = first;
     const decoder = this.decoder!;
+    // A long pause must not cause a correspondingly large PCM allocation.
+    // Drain delayed output before returning implicit silence. The next
+    // window can feed the first packet after the gap when it comes into range.
+    const horizon = last + Math.ceil(this.index.sampleRate * 0.15);
     let stalled = 0;
     while (this.start + this.length < last && !this.ended) {
       if (this.failure) throw this.failure;
@@ -235,15 +240,18 @@ export class StreamReader implements PcmReader {
         this.ended = true;
         break;
       }
+      if (this.position(this.next) > horizon) {
+        if (this.pending.length) await decoder.flush();
+        break;
+      }
       // Feed a few packets ahead, then wait for decoded output.
       const before = this.length;
       const beforeCursor = this.cursor;
       for (let i = 0; i < 8 && this.next < this.index.count; i++, this.next++) {
+        if (this.position(this.next) > horizon) break;
         const at = this.index.offsets[this.next],
           size = this.index.sizes[this.next];
-        const data = new Uint8Array(
-          await this.blob.slice(at, at + size).arrayBuffer(),
-        );
+        const data = await this.packets.bytes(at, size);
         this.pending.push(this.position(this.next));
         decoder.decode(
           new EncodedAudioChunk({
@@ -254,9 +262,18 @@ export class StreamReader implements PcmReader {
         );
       }
       while (decoder.decodeQueueSize > 0) await tick();
-      if (this.length === before && this.cursor === beforeCursor) {
+      if (
+        this.length === before &&
+        this.cursor === beforeCursor &&
+        this.next < this.index.count &&
+        this.position(this.next) <= horizon
+      ) {
         await this.output();
-        if (this.length === before && this.cursor === beforeCursor && ++stalled > 50)
+        if (
+          this.length === before &&
+          this.cursor === beforeCursor &&
+          ++stalled > 50
+        )
           throw Error("The audio decoder stopped producing output.");
       } else stalled = 0;
     }
@@ -271,6 +288,7 @@ export class StreamReader implements PcmReader {
   }
   // Releases the decoder and decoded audio; the index stays for later reads.
   close() {
+    this.packets.release();
     if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
     this.decoder = undefined;
     this.pending = [];
