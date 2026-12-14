@@ -132,6 +132,12 @@ A native Mac build requires Apple tooling and is excluded. No model weights
 or cloud accounts are bundled. See Studio/docs/transcription.md.
 Engineering contains the release source, test scripts and evidence.
 SHA256SUMS at this folder's root covers each file except itself.
+
+Optional offline evidence review
+From this folder run node Engineering/scripts/verify-rc3-evidence.mjs Downloads
+to check the five distribution files, test totals and archived measurements.
+A successful check confirms the recorded evidence, including failed capture
+gates. It does not qualify your machine. Check the outer ZIP checksum first.
 """, encoding="utf-8")
         files = sorted(p for p in root.rglob("*") if p.is_file())
         sums = root / "SHA256SUMS"

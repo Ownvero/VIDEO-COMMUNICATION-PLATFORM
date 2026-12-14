@@ -1,0 +1,30 @@
+Deterministic exports 20 worst error in ms 1.1042
+Long exports 9 windows avDiffMs 0.041666666675155284
+Long exports 9 windows audioErrMs 1.0416666667651953
+Long exports 9 windows videoErrMs 0
+Large MP4 in bytes 4534378557
+loaded-720p30-600s.json integrity true cadence false
+1080p30-12s.json integrity false cadence false
+1080p60-12s.json integrity false cadence false
+2160p30-12s.json integrity false cadence false
+2160p60-12s.json integrity true cadence false
+720p30-12s--recover.json integrity false cadence null
+720p30-12s.json integrity false cadence false
+720p30-600s.json integrity true cadence false
+720p60-12s.json integrity false cadence false
+active-sink-720p30-12s.json integrity true cadence false
+normal.json integrity true cadence false
+active.json integrity true cadence false
+Chromium tab capture issues [
+  'Below 99% of nominal fps',
+  'Missing or ambiguous pulse pairs',
+  'Peak pulse offset unmeasured or at least 50 ms',
+  'Pulse drift unmeasured or at least 50 ms'
+]
+Linux pause and resume spread in ms 81.3
+reg-close 211 passed
+pg 29 passed
+chromium 98 passed
+firefox 21 passed
+webkit 21 passed
+Five tested downloads match. Production HOLD. See docs/remaining-actions.md.
