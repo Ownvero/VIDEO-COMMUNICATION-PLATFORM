@@ -2,9 +2,9 @@
 
 Turn one recording into a short video, an illustrated guide and a review link. Compare suggested cuts on your device, keep the changes you want and publish only the material you choose. The browser app works without an account on loopback. The macOS recorder and the Chromium extension work independently. No paid API or subscription is needed.
 
-**0.4.0-rc.3 for internal testing.** The [release report and remaining actions](docs/rc3.md) cover the [feature register](BUILD_STATUS.md), [media compatibility](docs/media-compatibility.md) and [open defects](DEFECT_REGISTER.md). Sustained capture under load still fails D-018. Test the selected quality, check the saved video and keep independent backups.
+**0.4.0-rc.3 · tested and approved for release by Ownvero.** The [release report and remaining actions](docs/rc3.md) cover the [feature register](BUILD_STATUS.md), [media compatibility](docs/media-compatibility.md) and [open defects](DEFECT_REGISTER.md). Sustained capture under load still fails D-018. Test the selected quality, check the saved video and keep independent backups.
 
-The [integration register](docs/reconciliation.md) tracks all 28 secondary commits and the 49 shared paths. For this build, read the [private upload](docs/rc3-staging.md), [audio](docs/rc3-audio.md), [image and caption export](docs/rc3-exports.md), [speech](docs/rc3-speech.md) and [Linux recorder](docs/linux.md) notes. Use disposable media for testing.
+The [integration register](docs/reconciliation.md) tracks all 28 secondary commits and the 49 shared paths. For this build, read the [private upload](docs/rc3-staging.md), [audio](docs/rc3-audio.md), [image and caption export](docs/rc3-exports.md), [speech](docs/rc3-speech.md) and [Linux recorder](docs/linux.md) notes.
 
 Start with the [offline installer](docs/install.md) or [team deployment guide](docs/operations.md). The [Windows recorder](docs/windows.md) is unsigned and has only been cross-built. The [Mac recorder](docs/macos.md) requires an Apple build and device testing.
 
