@@ -110,19 +110,41 @@ export const remove = (name: Store, key: string) =>
   transaction([name], true, (t) => t(name).delete(key));
 const range = (key: string) =>
   IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]);
-// Some private WebKit sessions support IndexedDB but reject Blob and File
-// values. Test a real write once per tab, with no persistent probe record.
-// Quota, permission and unexpected failures must still reach the caller.
+// Some private WebKit sessions reject Blob values outright, and real macOS
+// Safari can silently lose or corrupt sliced MediaRecorder Blobs persisted in
+// IndexedDB across transactions. Store ArrayBuffer chunks directly on WebKit,
+// and verify a full sliced-Blob round-trip on other browsers.
 const partSize = 4 * 1024 * 1024;
 let blobSupport: Promise<boolean> | undefined;
+function isWebKitBrowser() {
+  const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  return (
+    /AppleWebKit/i.test(ua) &&
+    !/Chrome|Chromium|Edg|CriOS|FxiOS|Android/i.test(ua)
+  );
+}
 function canStoreBlobs() {
-  return (blobSupport ??= transaction(["chunks"], true, (t) => {
+  if (isWebKitBrowser()) return (blobSupport ??= Promise.resolve(false));
+  return (blobSupport ??= (async () => {
     const key = [id(), 0];
-    t("chunks").put(new Blob(["x"]), key);
-    return t("chunks").delete(key);
-  }).then(
-    () => true,
-    (error) => {
+    const probe = new Blob([Uint8Array.of(120, 121)]).slice(0, 1);
+    try {
+      await transaction(["chunks"], true, (t) => t("chunks").put(probe, key));
+      const stored = await transaction<Part | undefined>(
+        ["chunks"],
+        false,
+        (t) => t("chunks").get(key),
+      );
+      await transaction(["chunks"], true, (t) => t("chunks").delete(key)).catch(
+        () => {},
+      );
+      if (!(stored instanceof Blob) || stored.size !== 1) return false;
+      const bytes = new Uint8Array(await stored.arrayBuffer());
+      return bytes.length === 1 && bytes[0] === 120;
+    } catch (error: any) {
+      await transaction(["chunks"], true, (t) => t("chunks").delete(key)).catch(
+        () => {},
+      );
       if (
         error?.name === "DataCloneError" ||
         (error?.name === "UnknownError" &&
@@ -131,8 +153,8 @@ function canStoreBlobs() {
         return false;
       blobSupport = undefined;
       throw error;
-    },
-  ));
+    }
+  })());
 }
 
 type Part = Blob | ArrayBuffer;
@@ -308,16 +330,18 @@ export async function verifiedFragments(row: Pending, prefix = false) {
   const { source: s } = row;
   if (!row.integrity && !prefix) return media(s);
   const parts: Blob[] = [];
-  const expected = row.integrity
-    ? await transaction<string[]>(["history"], false, (t) =>
-        t("history").getAll(hashes(s.id)),
-      )
-    : [];
   for (let i = 0; i < s.chunks; i++) {
-    const part = await transaction<Part | undefined>(["chunks"], false, (t) =>
-      t("chunks").get([s.id, i]),
-    );
-    if (!part || (row.integrity && (await digest(part)) !== expected[i])) {
+    const [part, expected] = await Promise.all([
+      transaction<Part | undefined>(["chunks"], false, (t) =>
+        t("chunks").get([s.id, i]),
+      ),
+      row.integrity
+        ? transaction<string | undefined>(["history"], false, (t) =>
+            t("history").get(hashKey(s.id, i)),
+          )
+        : Promise.resolve(undefined),
+    ]);
+    if (!part || (row.integrity && (!expected || (await digest(part)) !== expected))) {
       if (prefix && parts.length) break;
       throw Error(
         "Fragment " +
@@ -347,7 +371,11 @@ export async function media(s: Source) {
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        chunks.push(new Blob([cursor.value]));
+        chunks.push(
+          cursor.value instanceof Blob
+            ? cursor.value
+            : new Blob([cursor.value]),
+        );
         cursor.continue();
       };
       return request;
