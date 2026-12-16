@@ -136,6 +136,20 @@ const Film = memo(function Film({
           <span aria-hidden="true" id={"film-" + clipNumber}>
             {" · "}
             {s.name} · {fmt(c.end - c.start, true)}
+            {c.cameraLayout && c.cameraLayout !== "bubble" && (
+              <span className="clipBadge">
+                {c.cameraLayout === "split"
+                  ? "Split"
+                  : c.cameraLayout === "full"
+                    ? "Full cam"
+                    : "No cam"}
+              </span>
+            )}
+            {c.transition && c.transition !== "none" && (
+              <span className="clipBadge">
+                {c.transition[0].toUpperCase() + c.transition.slice(1)}
+              </span>
+            )}
           </span>
         </b>
       </div>

@@ -36,6 +36,7 @@ export function punchIn(
   clip: Clip,
   at: number,
   point: { x: number; y: number },
+  magnification = 2,
 ) {
   const keys = clip.focus ?? [];
   const a = Math.max(clip.start, keys.findLast((k) => k.at <= at)?.at ?? 0);
@@ -45,12 +46,13 @@ export function punchIn(
   const start = clamp(at - 0.35, a + 0.001, b - span - 0.001);
   const ease = Math.min(0.38, span * 0.28);
   const x = 100 * point.x,
-    y = 100 * point.y;
+    y = 100 * point.y,
+    scale = clamp(magnification, 1.1, 4);
   return [
     ...keys,
     { at: start, x, y, scale: 1 },
-    { at: start + ease, x, y, scale: 2 },
-    { at: start + span - ease, x, y, scale: 2 },
+    { at: start + ease, x, y, scale },
+    { at: start + span - ease, x, y, scale },
     { at: start + span, x, y, scale: 1 },
   ].sort((a, b) => a.at - b.at);
 }

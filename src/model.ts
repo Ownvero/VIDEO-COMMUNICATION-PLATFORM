@@ -2,6 +2,7 @@ import type {
   Clip,
   Edit,
   Layout,
+  Mix,
   Source,
   Project,
   Cue,
@@ -36,7 +37,7 @@ export const clip = (s: Source): Clip => ({
   start: 0,
   end: s.duration,
 });
-export const defaultMix = {
+export const defaultMix: Mix = {
   mic: 1,
   system: 1,
   size: 22,

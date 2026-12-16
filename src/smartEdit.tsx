@@ -10,9 +10,11 @@ import {
   Pause,
   Play,
   Sparkles,
+  Wand2,
 } from "lucide-react";
 import type { Project, Edit } from "./contracts.ts";
 import { fmt, duration } from "./model.ts";
+import { findFillers } from "./fillers.ts";
 import { Modal, Icon, Notice, errorText } from "./ui.tsx";
 import { load, paint, play, dimensions, type Deck } from "./render.ts";
 import { inspectTimeline } from "./analyze.ts";
@@ -177,6 +179,7 @@ export function SmartEdit({
     () => (edit.chapters?.length ? [] : suggestChapters(edit, data?.scenes)),
     [edit, data],
   );
+  const fillerCount = useMemo(() => findFillers(edit.cues).total, [edit.cues]);
   const changes = useMemo(
     () => ({
       pauses: (data?.pauses ?? []).filter(
@@ -187,8 +190,9 @@ export function SmartEdit({
       ),
       finish: enabled("finish") && !!data?.frames && !edit.layout.padding,
       chapters: enabled("chapters") ? chapters : [],
+      fillers: enabled("fillers") && fillerCount > 0,
     }),
-    [data, disabled, edit, chapters],
+    [data, disabled, edit, chapters, fillerCount],
   );
   const draft = useMemo(() => applyChoices(edit, changes), [edit, changes]);
   const before = duration(edit.clips),
@@ -357,6 +361,17 @@ export function SmartEdit({
                     )}
                   </>
                 )}
+                {fillerCount > 0 &&
+                  row(
+                    "fillers",
+                    Wand2,
+                    "Clean filler words",
+                    "Remove " +
+                      fillerCount +
+                      " detected filler " +
+                      (fillerCount === 1 ? "word" : "words") +
+                      " from captions and cut filler-only pauses.",
+                  )}
                 {data.frames > 0 &&
                   !edit.layout.padding &&
                   row(

@@ -146,64 +146,65 @@ export function draw(
     ctx.fillStyle = grad;
   } else ctx.fillStyle = l.background;
   ctx.fillRect(0, 0, w, h);
-  if (v.videoWidth && v.readyState >= 2) {
-    const { clip, at } = locate(edit.clips, t);
-    const f = focusAt(clip.focus, at);
-    const { sw, sh, x, y, dw, dh, dx, dy } = geometry(
-      w,
-      h,
-      v.videoWidth,
-      v.videoHeight,
-      l,
-      f,
-    );
+  function drawCamCover(
+    cam: HTMLVideoElement,
+    bx: number,
+    by: number,
+    bw: number,
+    bh: number,
+    rad: number,
+    mirror: boolean,
+    shadow: boolean,
+    ring: boolean,
+  ) {
+    const camRatio = cam.videoWidth / cam.videoHeight;
+    const boxRatio = bw / bh;
+    let sx = 0,
+      sy = 0,
+      swCam = cam.videoWidth,
+      shCam = cam.videoHeight;
+    if (camRatio > boxRatio) {
+      swCam = cam.videoHeight * boxRatio;
+      sx = (cam.videoWidth - swCam) / 2;
+    } else {
+      shCam = cam.videoWidth / boxRatio;
+      sy = (cam.videoHeight - shCam) / 2;
+    }
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(x, y, sw, sh, (l.radius * h) / 720);
-    if (l.padding) {
-      ctx.shadowColor = "#0007";
-      ctx.shadowBlur = h * 0.05;
-      ctx.shadowOffsetY = h * 0.02;
+    ctx.roundRect(bx, by, bw, bh, rad);
+    if (shadow) {
+      ctx.shadowColor = "rgba(0,0,0,0.42)";
+      ctx.shadowBlur = Math.max(8, Math.min(bw, bh) * 0.14);
+      ctx.shadowOffsetY = Math.max(3, Math.min(bw, bh) * 0.045);
+      ctx.fillStyle = "#111";
       ctx.fill();
       ctx.shadowColor = "transparent";
     }
-    if (l.border) {
-      ctx.strokeStyle = "#ffffffbd";
-      ctx.lineWidth = h / 180;
-      ctx.stroke();
-    }
     ctx.clip();
-    ctx.drawImage(v, dx, dy, dw, dh);
-    const cam = v.layers?.camera,
-      mix = l.mix ?? defaultMix;
-    if (
-      cam?.videoWidth &&
-      cam.readyState >= 2 &&
-      mix.size > 0 &&
-      (!(cam instanceof HTMLVideoElement) ||
-        trackTime(mix, "camera", at, cam.duration, cam.sourceId) !== undefined)
-    ) {
-      const d = (Math.min(sw, sh) * mix.size) / 100,
-        left = x + ((sw - d) * mix.x) / 100,
-        top = y + ((sh - d) * mix.y) / 100;
-      const edge = Math.min(cam.videoWidth, cam.videoHeight);
+    if (mirror) {
+      ctx.translate(bx + bw, by);
+      ctx.scale(-1, 1);
+      ctx.drawImage(cam, sx, sy, swCam, shCam, 0, 0, bw, bh);
+    } else {
+      ctx.drawImage(cam, sx, sy, swCam, shCam, bx, by, bw, bh);
+    }
+    ctx.restore();
+    if (ring) {
       ctx.save();
       ctx.beginPath();
-      ctx.roundRect(left, top, d, d, mix.square ? d * 0.1 : d / 2);
-      ctx.clip();
-      ctx.drawImage(
-        cam,
-        (cam.videoWidth - edge) / 2,
-        (cam.videoHeight - edge) / 2,
-        edge,
-        edge,
-        left,
-        top,
-        d,
-        d,
-      );
+      ctx.roundRect(bx, by, bw, bh, rad);
+      ctx.strokeStyle = "rgba(255,255,255,0.72)";
+      ctx.lineWidth = Math.max(1.5, h / 260);
+      ctx.stroke();
       ctx.restore();
     }
+  }
+  function drawMasks(dx: number, dy: number, dw: number, dh: number) {
+    if (!l.masks.length) return;
+    ctx.save();
+    // Privacy masks must remain 100% opaque even during clip fade transitions.
+    ctx.globalAlpha = 1;
     ctx.fillStyle = "#000";
     for (const m of l.masks) {
       // Round outward so fractional edge samples are also occluded.
@@ -216,15 +217,194 @@ export function draw(
     }
     ctx.restore();
   }
-  const size = Math.min(w / 20, h / 24);
-  ctx.font = "600 " + size + "px system-ui";
+  if (v.videoWidth && v.readyState >= 2) {
+    const { clip, at } = locate(edit.clips, t);
+    const f = focusAt(clip.focus, at);
+    const cam = v.layers?.camera,
+      mix = l.mix ?? defaultMix;
+    const camActive =
+      !!cam?.videoWidth &&
+      cam.readyState >= 2 &&
+      (!(cam instanceof HTMLVideoElement) ||
+        trackTime(mix, "camera", at, cam.duration, cam.sourceId) !== undefined);
+    const camMode = clip.cameraLayout ?? "bubble";
+    const radius = (l.radius * h) / 720;
+    const trans = clip.transition ?? "none";
+    const clipLen = clip.end - clip.start;
+    const transDur = Math.min(0.35, clipLen * 0.3);
+    const inTrans =
+      trans !== "none" && transDur > 0.01 && at - clip.start < transDur;
+    const p = inTrans
+      ? Math.max(0, Math.min(1, (at - clip.start) / transDur))
+      : 1;
+    const ease = 1 - (1 - p) ** 3;
+    ctx.save();
+    if (inTrans) {
+      ctx.globalAlpha = ease;
+      if (trans === "zoom") {
+        const sc = 0.94 + 0.06 * ease;
+        ctx.translate(w / 2, h / 2);
+        ctx.scale(sc, sc);
+        ctx.translate(-w / 2, -h / 2);
+      } else if (trans === "slide") {
+        ctx.translate(w * 0.045 * (1 - ease), 0);
+      }
+    }
+    if (camActive && camMode === "full") {
+      const { sw, sh, x, y } = geometry(
+        w,
+        h,
+        v.videoWidth,
+        v.videoHeight,
+        l,
+        { at, scale: 1, x: 50, y: 50 },
+      );
+      drawCamCover(
+        cam!,
+        x,
+        y,
+        sw,
+        sh,
+        radius,
+        !!mix.mirror,
+        l.padding > 0,
+        !!l.border,
+      );
+    } else if (camActive && camMode === "split") {
+      const padFrac = Math.max(l.padding, 3) / 100;
+      const outerX = w * padFrac,
+        outerY = h * padFrac,
+        outerW = w - outerX * 2,
+        outerH = h - outerY * 2;
+      const gap = Math.max(10, Math.round(outerW * 0.02));
+      const screenBoxW = (outerW - gap) * 0.68;
+      const camBoxW = outerW - gap - screenBoxW;
+      const screenScale = Math.min(
+        screenBoxW / v.videoWidth,
+        outerH / v.videoHeight,
+      );
+      const sw = v.videoWidth * screenScale,
+        sh = v.videoHeight * screenScale;
+      const totalW = sw + gap + camBoxW;
+      const x = (w - totalW) / 2,
+        y = (h - sh) / 2;
+      const dw = sw * f.scale,
+        dh = sh * f.scale,
+        dx = x + ((sw - dw) * f.x) / 100,
+        dy = y + ((sh - dh) * f.y) / 100;
+      const panelRadius = Math.max(radius, h * 0.016);
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, y, sw, sh, panelRadius);
+      ctx.shadowColor = "#0007";
+      ctx.shadowBlur = h * 0.045;
+      ctx.shadowOffsetY = h * 0.018;
+      ctx.fillStyle = "#111";
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      if (l.border) {
+        ctx.strokeStyle = "#ffffffbd";
+        ctx.lineWidth = h / 180;
+        ctx.stroke();
+      }
+      ctx.clip();
+      ctx.drawImage(v, dx, dy, dw, dh);
+      drawMasks(dx, dy, dw, dh);
+      ctx.restore();
+      drawCamCover(
+        cam!,
+        x + sw + gap,
+        y,
+        camBoxW,
+        sh,
+        panelRadius,
+        !!mix.mirror,
+        true,
+        !!l.border,
+      );
+    } else {
+      const { sw, sh, x, y, dw, dh, dx, dy } = geometry(
+        w,
+        h,
+        v.videoWidth,
+        v.videoHeight,
+        l,
+        f,
+      );
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, y, sw, sh, radius);
+      if (l.padding) {
+        ctx.shadowColor = "#0007";
+        ctx.shadowBlur = h * 0.05;
+        ctx.shadowOffsetY = h * 0.02;
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+      }
+      if (l.border) {
+        ctx.strokeStyle = "#ffffffbd";
+        ctx.lineWidth = h / 180;
+        ctx.stroke();
+      }
+      ctx.clip();
+      ctx.drawImage(v, dx, dy, dw, dh);
+      if (camActive && camMode !== "hidden" && mix.size > 0) {
+        const d = (Math.min(sw, sh) * mix.size) / 100,
+          left = x + ((sw - d) * mix.x) / 100,
+          top = y + ((sh - d) * mix.y) / 100;
+        const shape = mix.shape ?? (mix.square ? "square" : "circle");
+        const camRadius =
+          shape === "circle"
+            ? d / 2
+            : shape === "rounded"
+              ? d * 0.22
+              : d * 0.1;
+        drawCamCover(
+          cam!,
+          left,
+          top,
+          d,
+          d,
+          camRadius,
+          !!mix.mirror,
+          mix.shadow !== false,
+          mix.shadow !== false,
+        );
+      }
+      drawMasks(dx, dy, dw, dh);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  const baseSize = Math.min(w / 20, h / 24);
+  const capSize = baseSize * (l.captionScale ?? 1);
+  ctx.font = "600 " + baseSize + "px system-ui";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   function label(
     text: string,
     y: number,
-    style: typeof l.captionStyle = "Classic",
+    style:
+      | NonNullable<typeof l.captionStyle>
+      | NonNullable<typeof l.titleStyle> = "Classic",
+    size = baseSize,
   ) {
+    ctx.font = "600 " + size + "px system-ui";
+    if (style === "Modern" || style === "Minimal") {
+      ctx.save();
+      ctx.lineJoin = "round";
+      ctx.miterLimit = 2;
+      ctx.lineWidth = Math.max(2, size * 0.16);
+      ctx.strokeStyle = "rgba(0,0,0,0.88)";
+      ctx.shadowColor = "rgba(0,0,0,0.65)";
+      ctx.shadowBlur = size * 0.28;
+      ctx.shadowOffsetY = size * 0.08;
+      ctx.strokeText(text, w / 2, y, w * 0.9);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(text, w / 2, y, w * 0.9);
+      ctx.restore();
+      return;
+    }
     const bw = Math.min(w * 0.94, ctx.measureText(text).width + size);
     ctx.fillStyle =
       style === "Highlight"
@@ -233,7 +413,7 @@ export function draw(
           ? "#fffffff2"
           : "rgba(0,0,0,0.85)";
     ctx.beginPath();
-    ctx.roundRect((w - bw) / 2, y - size * 0.85, bw, size * 1.7, size * 0.2);
+    ctx.roundRect((w - bw) / 2, y - size * 0.85, bw, size * 1.7, size * 0.24);
     ctx.fill();
     ctx.fillStyle = style === "Classic" ? "white" : "#13141b";
     ctx.fillText(text, w / 2, y, w * 0.9);
@@ -242,10 +422,19 @@ export function draw(
     ctx.fillStyle = "#fff";
     ctx.fillText("Audio  /  " + Math.floor(t) + "s", w / 2, h / 2);
   }
-  if (l.title) label(l.title, h * 0.1);
+  if (l.title) {
+    const titleY =
+      l.titlePosition === "center"
+        ? h * 0.5
+        : l.titlePosition === "bottom"
+          ? h * 0.89
+          : h * 0.1;
+    label(l.title, titleY, l.titleStyle ?? "Classic", baseSize);
+  }
   if (l.captions) {
     const cue = edit.cues.find((c) => c.start <= t && t < c.end);
     if (cue) {
+      ctx.font = "600 " + capSize + "px system-ui";
       const lines: string[] = [];
       for (const para of cue.text.split(/\r?\n/)) {
         let line = "";
@@ -258,16 +447,85 @@ export function draw(
         }
         if (line) lines.push(line);
       }
-      const max = Math.max(1, Math.floor((h * 0.72) / (size * 1.78)));
+      const max = Math.max(1, Math.floor((h * 0.72) / (capSize * 1.78)));
       const scale = Math.min(1, max / lines.length);
       if (lines.length) {
+        const anchorY = l.captionPosition === "top" ? h * 0.13 : h * 0.89;
         ctx.save();
-        ctx.translate(w / 2, h * 0.89);
+        ctx.translate(w / 2, anchorY);
         ctx.scale(scale, scale);
         ctx.translate(-w / 2, 0);
-        lines.forEach((line, i) =>
-          label(line, -(lines.length - 1 - i) * size * 1.78, l.captionStyle),
-        );
+        if (l.captionStyle === "Karaoke") {
+          const allWords = lines.flatMap((line) => line.split(" "));
+          const prog = Math.max(
+            0,
+            Math.min(
+              0.9999,
+              (t - cue.start) / Math.max(0.05, cue.end - cue.start),
+            ),
+          );
+          const activeWord = Math.floor(prog * allWords.length);
+          let wordCursor = 0;
+          lines.forEach((line, i) => {
+            const ly =
+              l.captionPosition === "top"
+                ? i * capSize * 1.78
+                : -(lines.length - 1 - i) * capSize * 1.78;
+            ctx.font = "700 " + capSize + "px system-ui";
+            const words = line.split(" ");
+            const lineWidth = ctx.measureText(line).width;
+            const bw = Math.min(w * 0.94, lineWidth + capSize * 1.1);
+            ctx.fillStyle = "rgba(18,18,24,0.88)";
+            ctx.beginPath();
+            ctx.roundRect(
+              (w - bw) / 2,
+              ly - capSize * 0.88,
+              bw,
+              capSize * 1.76,
+              capSize * 0.3,
+            );
+            ctx.fill();
+            const spaceW = ctx.measureText(" ").width;
+            const fit = lineWidth > w * 0.88 ? (w * 0.88) / lineWidth : 1;
+            let cx = w / 2 - (lineWidth * fit) / 2;
+            ctx.save();
+            ctx.textAlign = "left";
+            for (const word of words) {
+              const ww = ctx.measureText(word).width * fit;
+              const isCurrent = wordCursor === activeWord;
+              const isPast = wordCursor < activeWord;
+              if (isCurrent) {
+                ctx.fillStyle = "#ff715c";
+                ctx.beginPath();
+                ctx.roundRect(
+                  cx - capSize * 0.16,
+                  ly - capSize * 0.66,
+                  ww + capSize * 0.32,
+                  capSize * 1.32,
+                  capSize * 0.22,
+                );
+                ctx.fill();
+              }
+              ctx.fillStyle = isCurrent
+                ? "#141114"
+                : isPast
+                  ? "#ffffff"
+                  : "rgba(255,255,255,0.68)";
+              ctx.fillText(word, cx, ly, ww + 1);
+              cx += ww + spaceW * fit;
+              wordCursor++;
+            }
+            ctx.restore();
+          });
+        } else {
+          lines.forEach((line, i) => {
+            const ly =
+              l.captionPosition === "top"
+                ? i * capSize * 1.78
+                : -(lines.length - 1 - i) * capSize * 1.78;
+            label(line, ly, l.captionStyle ?? "Classic", capSize);
+          });
+        }
         ctx.restore();
       }
     }
@@ -478,6 +736,8 @@ export function original(p: Project) {
   return (
     p.edit.clips.length === 1 &&
     !c.focus?.length &&
+    (!c.cameraLayout || c.cameraLayout === "bubble") &&
+    (!c.transition || c.transition === "none") &&
     !s.tracks &&
     s.id === c.source &&
     c.start === 0 &&

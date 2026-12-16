@@ -1,8 +1,21 @@
 // Times use seconds except explicit millisecond adjustments. A clip is a half-open interval of a source.
 export type Cue = { start: number; end: number; text: string };
 export type Focus = { at: number; scale: number; x: number; y: number };
+export type CameraLayout = "bubble" | "split" | "full" | "hidden";
+export type CameraShape = "circle" | "rounded" | "square";
+export type ClipTransition = "none" | "fade" | "zoom" | "slide";
+export type CaptionStyle =
+  | "Classic"
+  | "Paper"
+  | "Highlight"
+  | "Modern"
+  | "Karaoke";
+export type TitleStyle = "Classic" | "Paper" | "Highlight" | "Minimal";
+export type TitlePosition = "top" | "center" | "bottom";
 export type Clip = {
   focus?: Focus[];
+  cameraLayout?: CameraLayout;
+  transition?: ClipTransition;
   id: string;
   source: string;
   start: number;
@@ -19,6 +32,9 @@ export type Mix = {
   y: number;
   size: number;
   square: boolean;
+  shape?: CameraShape;
+  mirror?: boolean;
+  shadow?: boolean;
 };
 export type Layout = {
   effects?: import("./audio.ts").Effects;
@@ -26,7 +42,11 @@ export type Layout = {
   background: string;
   gradient?: string;
   border?: boolean;
-  captionStyle?: "Classic" | "Paper" | "Highlight";
+  captionStyle?: CaptionStyle;
+  captionPosition?: "bottom" | "top";
+  captionScale?: number;
+  titleStyle?: TitleStyle;
+  titlePosition?: TitlePosition;
   padding: number;
   radius: number;
   ratio: number;

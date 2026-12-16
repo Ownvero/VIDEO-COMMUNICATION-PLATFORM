@@ -1,7 +1,20 @@
-import { AudioLines, Check, LockKeyhole, RefreshCw, X } from "lucide-react";
+import {
+  AudioLines,
+  Check,
+  LockKeyhole,
+  Mic,
+  RefreshCw,
+  Square,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Cue, Project } from "./contracts.ts";
 import { duration, fmt } from "./model.ts";
+import {
+  browserSpeechSupported,
+  startBrowserSpeech,
+  type LiveCaptionSession,
+} from "./liveCaptions.ts";
 import {
   appendWindow,
   maxSpeechSeconds,
@@ -14,7 +27,7 @@ import { media } from "./store.ts";
 import { SpeechModels } from "./speechModels.tsx";
 import "./transcription.css";
 
-type Props = { p: Project; setCues: (cues: Cue[]) => void };
+type Props = { p: Project; time?: number; setCues: (cues: Cue[]) => void };
 type SpeechModel = { id: string; language: string };
 const endpoint = "/api/transcription";
 const local =
@@ -55,7 +68,108 @@ const languageName = (value: string) =>
     ? "Detect automatically"
     : (new Intl.DisplayNames(["en"], { type: "language" }).of(value) ?? value);
 
-export function Transcription({ p, setCues }: Props) {
+function BrowserSpeech({
+  p,
+  time = 0,
+  setCues,
+}: {
+  p: Project;
+  time?: number;
+  setCues: (cues: Cue[]) => void;
+}) {
+  const total = duration(p.edit.clips);
+  const [listening, setListening] = useState(false);
+  const [interim, setInterim] = useState("");
+  const [error, warn] = useState("");
+  const [lang, setLang] = useState(() => navigator.language || "en-US");
+  const session = useRef<LiveCaptionSession | null>(null);
+  const cuesRef = useRef(p.edit.cues);
+  const anchorRef = useRef({ base: time, started: 0 });
+  cuesRef.current = p.edit.cues;
+  useEffect(() => () => session.current?.stop(), []);
+  function toggle() {
+    if (listening) {
+      session.current?.stop();
+      session.current = null;
+      setListening(false);
+      setInterim("");
+      return;
+    }
+    warn("");
+    anchorRef.current = { base: time, started: performance.now() };
+    try {
+      session.current = startBrowserSpeech({
+        lang,
+        clock: () =>
+          anchorRef.current.base +
+          (performance.now() - anchorRef.current.started) / 1000,
+        onCue: (cue) => {
+          const start = Math.min(cue.start, Math.max(0, total - 0.1));
+          const end = Math.min(total, Math.max(start + 0.2, cue.end));
+          if (start >= end) return;
+          setCues(
+            [...cuesRef.current, { ...cue, start, end }].sort(
+              (a, b) => a.start - b.start,
+            ),
+          );
+        },
+        onInterim: setInterim,
+        onError: (msg) => {
+          warn(msg);
+          setListening(false);
+        },
+      });
+      setListening(true);
+    } catch (e) {
+      warn(e instanceof Error ? e.message : "Could not start dictation.");
+    }
+  }
+  return (
+    <div className="liveSpeechCard">
+      <strong>
+        <Mic /> Browser speech captions (free)
+      </strong>
+      <small>
+        Dictate captions at the playhead using your browser&apos;s built-in
+        speech recognition, or enable Live captions in Recording settings before
+        recording.
+      </small>
+      <label>
+        Language
+        <select
+          disabled={listening}
+          value={lang}
+          onChange={(e) => setLang(e.target.value)}
+        >
+          {[
+            ["en-US", "English (US)"],
+            ["en-GB", "English (UK)"],
+            ["es-ES", "Spanish"],
+            ["fr-FR", "French"],
+            ["de-DE", "German"],
+            ["it-IT", "Italian"],
+            ["pt-BR", "Portuguese"],
+            ["ja-JP", "Japanese"],
+            ["zh-CN", "Chinese"],
+            ["ar-SA", "Arabic"],
+          ].map(([code, label]) => (
+            <option key={code} value={code}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button onClick={toggle} disabled={total < 0.2}>
+        {listening ? <Square fill="currentColor" /> : <Mic />}
+        {listening ? "Stop dictating" : "Dictate captions from " + fmt(time, true)}
+      </button>
+      {interim && <div className="interim">{interim}</div>}
+      {error && <small role="alert">{error}</small>}
+    </div>
+  );
+}
+
+export function Transcription({ p, time, setCues }: Props) {
   if (!["http:", "https:"].includes(location.protocol)) return null;
   if (
     !local ||
@@ -64,10 +178,12 @@ export function Transcription({ p, setCues }: Props) {
     typeof AbortSignal.timeout !== "function" ||
     typeof Intl.DisplayNames !== "function"
   )
-    return (
+    return browserSpeechSupported() ? (
+      <BrowserSpeech p={p} time={time} setCues={setCues} />
+    ) : (
       <p className="speechUnavailable">
-        Automatic captions require a supported browser on the local Ownvero
-        server. You can still import timed text.
+        Automatic captions require Chrome/Edge live captions or a local Ownvero
+        Whisper server. You can still import SRT or VTT timed text.
       </p>
     );
   // Discard an in-flight result as soon as its timing or mix becomes stale.

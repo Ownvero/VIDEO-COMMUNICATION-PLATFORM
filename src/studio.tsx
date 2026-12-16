@@ -13,6 +13,12 @@ import { nativeStudio } from "./runtime.ts";
 import { Timeline } from "./timeline.tsx";
 import { AudioProcessing } from "./audioProcessing.tsx";
 import { Looks, Draw, type Tool } from "./canvasTools.tsx";
+import { punchIn } from "./framing.ts";
+import {
+  cleanFillerCues,
+  cutFillerSections,
+  findFillers,
+} from "./fillers.ts";
 import "./editor.css";
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
@@ -20,14 +26,19 @@ import {
   Sparkles,
   BookOpen,
   BookmarkPlus,
+  Columns2,
+  EyeOff,
   Magnet,
   History,
+  PictureInPicture2,
   Replace,
   Link2,
   MousePointerClick,
   ArrowLeftToLine,
   Redo2,
   Undo2,
+  UserSquare2,
+  Wand2,
   ZoomIn,
   ZoomOut,
   Scissors,
@@ -46,7 +57,19 @@ import {
   SquareDashed,
   FolderOpen,
 } from "lucide-react";
-import type { Project, Edit, Source, Layout, Cue, Focus } from "./contracts.ts";
+import type {
+  Project,
+  Edit,
+  Source,
+  Layout,
+  Cue,
+  Focus,
+  CameraLayout,
+  CameraShape,
+  ClipTransition,
+  TitlePosition,
+  TitleStyle,
+} from "./contracts.ts";
 import {
   fmt,
   bytes,
@@ -167,7 +190,7 @@ function Export({
             <p>
               {nativeStudio
                 ? "Edited MP4 uses local H.264 up to 1080p and 24 fps for timelines up to 5 minutes. Keep Studio open."
-                : "Save on this device. Keep Studio visible for standard WebM and MP4 exports."}
+                : "Quick download saves immediately on this device. Keep Studio visible for standard WebM and MP4 exports."}
             </p>
             <div className="row wrap">
               {formats.map((f) => (
@@ -239,6 +262,14 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
       ...edit,
       clips: edit.clips.map((c, i) => (index === i ? { ...c, focus } : c)),
     });
+  const updateClip = (patch: Partial<typeof part>) =>
+    change({
+      ...edit,
+      clips: edit.clips.map((c, i) => (index === i ? { ...c, ...patch } : c)),
+    });
+  const fillers = useMemo(() => findFillers(cues), [cues]);
+  const fillerOnlyCount = fillers.hits.filter((h) => h.fillerOnly).length;
+  const hasCamera = p.sources.some((s) => s.tracks?.camera);
   const frame = (patch: Partial<Focus>) =>
     setKeys(
       [
@@ -357,6 +388,90 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
               onChange={(e) => layout({ title: e.target.value })}
             />
           </label>
+          {!!l.title.trim() && (
+            <div className="row fields">
+              <label>
+                Title style
+                <select
+                  value={l.titleStyle ?? "Classic"}
+                  onChange={(e) =>
+                    layout({ titleStyle: e.target.value as TitleStyle })
+                  }
+                >
+                  <option value="Classic">Classic</option>
+                  <option value="Minimal">Minimal</option>
+                  <option value="Highlight">Highlight</option>
+                  <option value="Paper">Paper</option>
+                </select>
+              </label>
+              <label>
+                Title position
+                <select
+                  value={l.titlePosition ?? "top"}
+                  onChange={(e) =>
+                    layout({ titlePosition: e.target.value as TitlePosition })
+                  }
+                >
+                  <option value="top">Top</option>
+                  <option value="center">Center</option>
+                  <option value="bottom">Bottom</option>
+                </select>
+              </label>
+            </div>
+          )}
+          <div className="stack tight">
+            <strong>Clip {index + 1} scene</strong>
+            <label>
+              Clip transition
+              <select
+                value={part.transition ?? "none"}
+                onChange={(e) =>
+                  updateClip({
+                    transition:
+                      e.target.value === "none"
+                        ? undefined
+                        : (e.target.value as ClipTransition),
+                  })
+                }
+              >
+                <option value="none">None</option>
+                <option value="fade">Fade in</option>
+                <option value="zoom">Zoom in</option>
+                <option value="slide">Slide in</option>
+              </select>
+            </label>
+            {hasCamera && (
+              <>
+                <span>Scene camera layout</span>
+                <div className="sceneGrid">
+                  {(
+                    [
+                      ["bubble", "Bubble", PictureInPicture2],
+                      ["split", "Split screen", Columns2],
+                      ["full", "Full camera", UserSquare2],
+                      ["hidden", "Hide camera", EyeOff],
+                    ] as const
+                  ).map(([value, name, Glyph]) => (
+                    <button
+                      key={value}
+                      aria-pressed={(part.cameraLayout ?? "bubble") === value}
+                      onClick={() =>
+                        updateClip({
+                          cameraLayout:
+                            value === "bubble"
+                              ? undefined
+                              : (value as CameraLayout),
+                        })
+                      }
+                    >
+                      <Glyph />
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           {p.sources.some((s) => s.tracks) && (
             <>
               <hr />
@@ -391,7 +506,7 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                     />
                   ),
               )}
-              {p.sources.some((s) => s.tracks?.camera) && (
+              {hasCamera && (
                 <>
                   {(["size", "x", "y"] as const).map((key, i) => (
                     <Slider
@@ -412,20 +527,58 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                       }
                     />
                   ))}
+                  <label>
+                    Camera shape
+                    <select
+                      value={
+                        (l.mix ?? defaultMix).shape ??
+                        ((l.mix ?? defaultMix).square ? "square" : "circle")
+                      }
+                      onChange={(e) => {
+                        const shape = e.target.value as CameraShape;
+                        layout({
+                          mix: {
+                            ...(l.mix ?? defaultMix),
+                            shape,
+                            square: shape === "square",
+                          },
+                        });
+                      }}
+                    >
+                      <option value="circle">Circle</option>
+                      <option value="rounded">Rounded</option>
+                      <option value="square">Square</option>
+                    </select>
+                  </label>
                   <label className="check">
                     <input
                       type="checkbox"
-                      checked={(l.mix ?? defaultMix).square}
+                      checked={!!(l.mix ?? defaultMix).mirror}
                       onChange={(e) =>
                         layout({
                           mix: {
                             ...(l.mix ?? defaultMix),
-                            square: e.target.checked,
+                            mirror: e.target.checked,
                           },
                         })
                       }
                     />
-                    Square camera
+                    Mirror camera
+                  </label>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={(l.mix ?? defaultMix).shadow !== false}
+                      onChange={(e) =>
+                        layout({
+                          mix: {
+                            ...(l.mix ?? defaultMix),
+                            shadow: e.target.checked,
+                          },
+                        })
+                      }
+                    />
+                    Camera shadow
                   </label>
                 </>
               )}
@@ -470,6 +623,31 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
                   change={(v) => frame({ [k]: v })}
                 />
               ))}
+              <div className="zoomQuick">
+                {[1.5, 2, 2.5].map((scale) => (
+                  <button
+                    key={scale}
+                    disabled={keys.length >= 996}
+                    onClick={() => {
+                      const next = punchIn(
+                        part,
+                        at,
+                        { x: focus.x / 100, y: focus.y / 100 },
+                        scale,
+                      );
+                      if (next) setKeys(next);
+                      else
+                        run(async () => {
+                          throw Error(
+                            "Leave at least 0.4s between zoom keyframes.",
+                          );
+                        });
+                    }}
+                  >
+                    Quick {scale}×
+                  </button>
+                ))}
+              </div>
               <button onClick={() => frame({})} disabled={keys.length >= 1000}>
                 Set keyframe at {fmt(time, true)}
               </button>
@@ -599,11 +777,35 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
         <>
           <Transcription
             p={p}
+            time={time}
             setCues={(c) => {
               search("");
               setCues(c);
             }}
           />
+          {fillers.total > 0 && (
+            <div className="fillerBar">
+              <strong>
+                <Wand2 /> {fillers.total}{" "}
+                {fillers.total === 1 ? "filler word" : "filler words"} found
+              </strong>
+              <small>
+                Removes hesitation words (um, uh, like, repeated words). Undo
+                restores everything.
+              </small>
+              <div className="row">
+                <button onClick={() => setCues(cleanFillerCues(cues))}>
+                  Clean text
+                </button>
+                {fillerOnlyCount > 0 && (
+                  <button onClick={() => change(cutFillerSections(edit))}>
+                    Cut {fillerOnlyCount}{" "}
+                    {fillerOnlyCount === 1 ? "pause" : "pauses"}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           <input
             hidden
             ref={file}
@@ -653,21 +855,48 @@ function Inspector({ p, change, jump, time, update }: InspectorProps) {
             Burn into video
           </label>
           {l.captions && (
-            <label>
-              Caption style
-              <select
-                value={l.captionStyle ?? "Classic"}
-                onChange={(e) =>
-                  layout({
-                    captionStyle: e.target.value as Layout["captionStyle"],
-                  })
-                }
-              >
-                <option>Classic</option>
-                <option>Highlight</option>
-                <option>Paper</option>
-              </select>
-            </label>
+            <>
+              <label>
+                Caption style
+                <select
+                  value={l.captionStyle ?? "Classic"}
+                  onChange={(e) =>
+                    layout({
+                      captionStyle: e.target.value as Layout["captionStyle"],
+                    })
+                  }
+                >
+                  <option>Classic</option>
+                  <option>Highlight</option>
+                  <option>Paper</option>
+                  <option>Modern</option>
+                  <option>Karaoke</option>
+                </select>
+              </label>
+              <label>
+                Caption position
+                <select
+                  value={l.captionPosition ?? "bottom"}
+                  onChange={(e) =>
+                    layout({
+                      captionPosition: e.target.value as "bottom" | "top",
+                    })
+                  }
+                >
+                  <option value="bottom">Bottom</option>
+                  <option value="top">Top</option>
+                </select>
+              </label>
+              <Slider
+                name="Caption size"
+                value={Math.round((l.captionScale ?? 1) * 100)}
+                min={75}
+                max={140}
+                step={5}
+                suffix="%"
+                change={(v) => layout({ captionScale: v / 100 })}
+              />
+            </>
           )}
           {!!cues.length && (
             <input

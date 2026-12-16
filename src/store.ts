@@ -679,6 +679,10 @@ function validateEdit(edit: Edit) {
           (v) => Number.isFinite(v) && v >= 0 && v <= 1,
         ) ||
         (l.mix.offsets !== undefined && !validOffsets(l.mix.offsets)) ||
+        (l.mix.shape !== undefined &&
+          !["circle", "rounded", "square"].includes(l.mix.shape)) ||
+        (l.mix.mirror !== undefined && typeof l.mix.mirror !== "boolean") ||
+        (l.mix.shadow !== undefined && typeof l.mix.shadow !== "boolean") ||
         typeof l.mix.square !== "boolean")) ||
     typeof l.captions !== "boolean" ||
     l.padding > 35 ||
@@ -691,7 +695,19 @@ function validateEdit(edit: Edit) {
         !/^#[0-9a-f]{6}$/i.test(l.gradient))) ||
     (l.border !== undefined && typeof l.border !== "boolean") ||
     (l.captionStyle !== undefined &&
-      !["Paper", "Classic", "Highlight"].includes(l.captionStyle)) ||
+      !["Paper", "Classic", "Highlight", "Modern", "Karaoke"].includes(
+        l.captionStyle,
+      )) ||
+    (l.captionPosition !== undefined &&
+      !["bottom", "top"].includes(l.captionPosition)) ||
+    (l.captionScale !== undefined &&
+      (!Number.isFinite(l.captionScale) ||
+        l.captionScale < 0.5 ||
+        l.captionScale > 2)) ||
+    (l.titleStyle !== undefined &&
+      !["Classic", "Paper", "Highlight", "Minimal"].includes(l.titleStyle)) ||
+    (l.titlePosition !== undefined &&
+      !["top", "center", "bottom"].includes(l.titlePosition)) ||
     !Array.isArray(l.masks) ||
     l.masks.length > 100 ||
     l.masks.some(
@@ -797,12 +813,24 @@ export async function unpack(file: File) {
             ))
         )
           throw Error("Invalid zoom keyframes");
+        if (
+          c.cameraLayout !== undefined &&
+          !["bubble", "split", "full", "hidden"].includes(c.cameraLayout)
+        )
+          throw Error("Invalid clip camera layout");
+        if (
+          c.transition !== undefined &&
+          !["none", "fade", "zoom", "slide"].includes(c.transition)
+        )
+          throw Error("Invalid clip transition");
         return {
           id: id(),
           source: s.id,
           start: c.start,
           end: c.end,
           focus: c.focus,
+          ...(c.cameraLayout ? { cameraLayout: c.cameraLayout } : {}),
+          ...(c.transition ? { transition: c.transition } : {}),
         };
       });
       return {

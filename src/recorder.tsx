@@ -9,6 +9,7 @@ import {
   ArrowUpRight,
   Camera,
   ChevronDown,
+  Layers,
   Mic,
   MicOff,
   Monitor,
@@ -16,6 +17,7 @@ import {
   Play,
   SlidersHorizontal,
   Square,
+  Subtitles,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -32,10 +34,16 @@ import {
 import { CaptureProbe } from "./captureProbe.tsx";
 import { FloatingControls } from "./floating.tsx";
 import { PrepareFrame, LiveTools } from "./recordingTools.tsx";
+import {
+  browserSpeechSupported,
+  startBrowserSpeech,
+  type LiveCaptionSession,
+} from "./liveCaptions.ts";
 import "./recording.css";
 import type { CaptureOptions, Session, Mode } from "./capture.ts";
-import { fmt } from "./model.ts";
-import type { Project } from "./contracts.ts";
+import { duration, fmt } from "./model.ts";
+import { save } from "./store.ts";
+import type { Cue, Project } from "./contracts.ts";
 import {
   Icon,
   extension,
@@ -429,6 +437,22 @@ function Options({
               </small>
             </>
           )}
+        {mic && browserSpeechSupported() && (
+          <div className="recordFeature">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!o.liveCaptions}
+                onChange={(e) => change({ liveCaptions: e.target.checked })}
+              />
+              Live browser captions (free)
+            </label>
+            <small>
+              Automatically transcribes your microphone into timed Studio
+              captions while recording.
+            </small>
+          </div>
+        )}
         <label>
           Speaker notes
           <textarea
@@ -557,7 +581,17 @@ function AudioPreview({
   );
 }
 
-function Active({ session, script }: { session: Session; script: string }) {
+function Active({
+  session,
+  script,
+  liveCaptions = false,
+  onCues,
+}: {
+  session: Session;
+  script: string;
+  liveCaptions?: boolean;
+  onCues?: (cues: Cue[]) => void;
+}) {
   const [marks, count] = useState(0),
     [from, begin] = useState(0);
   const [time, show] = useState(0),
@@ -566,22 +600,52 @@ function Active({ session, script }: { session: Session; script: string }) {
     [speed, rate] = useState(20),
     [stopped, stop] = useState(false),
     [warning, warn] = useState(""),
+    [interim, setInterim] = useState(""),
     [quality, updateQuality] = useState(session.status()),
     [staging, report] = useState(session.staging?.()),
     [resolution, setResolution] = useState("");
   const video = useRef<HTMLVideoElement>(null),
-    notes = useRef<HTMLDivElement>(null);
+    notes = useRef<HTMLDivElement>(null),
+    speech = useRef<LiveCaptionSession | null>(null);
   const [, redraw] = useState(0);
+  useEffect(() => {
+    if (!liveCaptions || !browserSpeechSupported()) return;
+    try {
+      const s = startBrowserSpeech({
+        clock: () => session.elapsed(),
+        onCue: () => onCues?.(s.cues()),
+        onInterim: setInterim,
+      });
+      speech.current = s;
+      return () => {
+        s.stop();
+        onCues?.(s.cues());
+        speech.current = null;
+      };
+    } catch {
+      return;
+    }
+  }, [session, liveCaptions]);
   function mute(source: Session["sounds"][number]) {
     source.track.enabled = !source.track.enabled;
     redraw((value) => value + 1);
   }
   const toggle = () => {
     if (stopped) return;
-    paused ? session.resume() : session.pause();
+    if (paused) {
+      session.resume();
+      speech.current?.resume();
+    } else {
+      session.pause();
+      speech.current?.pause();
+    }
     pause(!paused);
   };
   function finish() {
+    if (speech.current) {
+      speech.current.stop();
+      onCues?.(speech.current.cues());
+    }
     session.stop();
     stop(true);
   }
@@ -700,6 +764,11 @@ function Active({ session, script }: { session: Session; script: string }) {
           ) : (
             <AudioPreview session={session} paused={paused} />
           )}
+          {interim && (
+            <p className="hint" role="status">
+              <Subtitles /> {interim}
+            </p>
+          )}
           <div className="captureActions">
             <div className="row wrap">
               {session.sounds.map((s) => (
@@ -730,7 +799,10 @@ function Active({ session, script }: { session: Session; script: string }) {
                       "Keep recording from here? Studio will trim the earlier take and reset chapter marks. Undo in Studio restores the original recording. The full source stays in your editable archive.",
                     )
                   ) {
-                    begin(session.keepFromHere());
+                    const startAt = session.keepFromHere();
+                    begin(startAt);
+                    speech.current?.reset(startAt);
+                    onCues?.([]);
                     count(0);
                   }
                 }}
@@ -796,6 +868,7 @@ export function Recorder({
     [setup, prepare] = useState<Preparation>(),
     [error, warn] = useState("");
   const scope = useRef<AbortController | null>(null);
+  const capturedCues = useRef<Cue[]>([]);
   const change = (v: Partial<CaptureOptions>) =>
     set((old) => ({
       ...old,
@@ -846,9 +919,31 @@ export function Recorder({
         void s.done.catch(() => {});
         return;
       }
+      capturedCues.current = [];
       active(s);
       wait("");
-      const p = await s.done;
+      let p = await s.done;
+      if (capturedCues.current.length) {
+        const total = duration(p.edit.clips);
+        const cues = capturedCues.current
+          .map((c) => ({
+            ...c,
+            start: Math.max(0, Math.min(c.start, total)),
+            end: Math.max(0, Math.min(c.end, total)),
+          }))
+          .filter((c) => c.end > c.start && c.text.trim());
+        if (cues.length) {
+          p = {
+            ...p,
+            edit: {
+              ...p.edit,
+              cues,
+              layout: { ...p.edit.layout, captions: true },
+            },
+          };
+          await save(p);
+        }
+      }
       active(undefined);
       const early = s.stopReason();
       const reason = [early, s.qualityWarning()].filter(Boolean).join(" ");
@@ -910,6 +1005,16 @@ export function Recorder({
                   </span>
                 </button>
               )}
+              {o.mode === "Screen + camera" && (
+                <button
+                  aria-pressed={o.separate}
+                  title="Keep screen and camera as editable tracks for split-screen and layout switching in Studio"
+                  onClick={() => change({ separate: !o.separate })}
+                >
+                  <Layers />
+                  <span>Separate tracks</span>
+                </button>
+              )}
               <Icon label="Recording settings" onClick={() => open(true)}>
                 <SlidersHorizontal />
               </Icon>
@@ -931,6 +1036,7 @@ export function Recorder({
                 {o.mode !== "Audio" && o.codec === "vp9" && " · VP9"}
                 {o.countdown > 0 && " · " + o.countdown + "s delay"}
                 {o.mode !== "Audio" && o.markup && " · Markup"}
+                {o.liveCaptions && (o.mic || o.mode === "Audio") && " · Live captions"}
                 {o.stagingOwner && (
                   <>
                     {" "}
@@ -974,7 +1080,16 @@ export function Recorder({
         </Modal>
       )}
       {setup && <PrepareFrame setup={setup} cancel={cancel} />}
-      {session && <Active session={session} script={o.script} />}
+      {session && (
+        <Active
+          session={session}
+          script={o.script}
+          liveCaptions={!!o.liveCaptions && (o.mic || o.mode === "Audio")}
+          onCues={(cues) => {
+            capturedCues.current = cues;
+          }}
+        />
+      )}
       {saved && (
         <Modal
           title={

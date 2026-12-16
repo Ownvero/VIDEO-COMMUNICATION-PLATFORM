@@ -1,6 +1,7 @@
 import type { Chapter, Edit, Clip, Box } from "./contracts.ts";
 import { duration, locate, cut, fmt, narration } from "./model.ts";
 import { punchIn } from "./framing.ts";
+import { cutFillerSections } from "./fillers.ts";
 export type Gap = { start: number; end: number };
 export type Interest = { time: number; x: number; y: number; score: number };
 export type Findings = {
@@ -16,6 +17,7 @@ export type Choices = {
   pauses: Gap[];
   chapters: Chapter[];
   finish: boolean;
+  fillers?: boolean;
 };
 export function compareFrames(
   before: Uint8ClampedArray,
@@ -235,12 +237,13 @@ export function afterCuts(t: number, pauses: Gap[]) {
 }
 export function applyChoices(edit: Edit, options: Choices) {
   let next = edit;
-  const { moves, chapters, pauses, finish } = options;
+  const { moves, chapters, pauses, finish, fillers } = options;
   if (chapters.length) next = { ...next, chapters };
   // Apply cuts on the original clock, latest first, then re-locate focal
   // points on the resulting source fragments so no zoom crosses a cut.
   for (const gap of [...pauses].sort((a, b) => b.start - a.start))
     next = cut(next, gap.start, gap.end);
+  if (fillers) next = cutFillerSections(next);
   if (moves.length) {
     const clips: Clip[] = next.clips.slice();
     for (const m of moves) {

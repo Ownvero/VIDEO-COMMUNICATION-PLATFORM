@@ -528,10 +528,11 @@ main > .error {
   position: relative;
 }
 .mode select {
+  -webkit-appearance: none;
   appearance: none;
   background: none;
   border: 0;
-  padding: 0 26px 0 8px;
+  padding: 0 28px 0 8px;
   margin: 0;
   z-index: 1;
   width: auto;

@@ -19,6 +19,7 @@ export type CaptureOptions = {
   adaptive: boolean;
   stagingOwner?: string;
   separate: boolean;
+  liveCaptions?: boolean;
   markup: boolean;
   cleanupMic: boolean;
   mic: boolean;
@@ -38,6 +39,7 @@ export const initial: CaptureOptions = {
   codec: "auto",
   adaptive: true,
   separate: false,
+  liveCaptions: false,
   markup: false,
   cleanupMic: true,
   mic: false,

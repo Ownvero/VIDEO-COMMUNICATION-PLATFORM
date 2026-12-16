@@ -43,7 +43,9 @@ function rgb(path, n) {
       "error",
       "-i",
       path,
-      ...(n === undefined ? [] : ["-vf", `select=eq(n\\,${n})`, "-vsync", "0"]),
+      ...(n === undefined
+        ? []
+        : ["-vf", `select=eq(n\\,${n})`, "-fps_mode", "passthrough"]),
       "-frames:v",
       "1",
       "-f",
